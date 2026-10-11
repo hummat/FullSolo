@@ -32,7 +32,7 @@ Keep FullSolo separate from BetterBots. Changes to sibling repositories need the
 
 Prefer a bounded experiment over a speculative framework. State observable acceptance criteria before behavior changes, implement only the current milestone, and reuse existing engine paths where their contracts fit.
 
-No language, dependencies or test runner have been chosen. Add them when the first executable experiment requires them. Keep probes runnable and record the exact command and observed result; do not add placeholder methods, fake-success responses or permanent tests that only check wiring.
+The probe mod is Lua: `make check` parses it with LuaJIT, runs luacheck from the sibling BetterBots checkout and runs the capture redaction test in `tests/`, and `make package` builds `build/FullSoloProbe.zip`. No language, dependencies or test runner have been chosen for an offline runtime; add them when the first runtime experiment requires them. Keep probes runnable and record the exact command and observed result; do not add placeholder methods, fake-success responses or permanent tests that only check wiring.
 
 Mock only engine members verified in the decompiled source or a runtime dump. Bug fixes in maintained code need a regression that fails before the fix and passes afterward. Account isolation and destructive operations require boundary tests even during early development.
 

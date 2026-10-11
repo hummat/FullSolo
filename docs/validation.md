@@ -2,7 +2,7 @@
 
 ## Current state
 
-FullSolo contains documentation and one logging-only probe mod, `mods/FullSoloProbe`. No backend adapter, offline runtime or runtime test exists. No milestone below has passed.
+FullSolo contains documentation and one probe mod, `mods/FullSoloProbe`, which logs backend calls and captures raw responses to a local file without changing game behavior. No backend adapter, offline runtime or runtime test exists. No milestone below has passed.
 
 ## 1. Map the cold-boot dependencies
 
@@ -10,7 +10,7 @@ Trace Steam startup, DMF loading, account sign-in, profile hydration and entry i
 
 Acceptance: identify a concrete path for a predefined character into one normal mission, or name the exact unresolved native requirement. Source inspection must not count as a successful boot.
 
-DMF load timing has a static answer in [Mod load timing](architecture.md#mod-load-timing). The [dependency map](dependency-map.md) lists the Lua-visible backend boundaries from the title screen through a SoloPlay mission and back to the main menu. The probe below tests both with one logging-only run under normal online conditions.
+DMF load timing has a static answer in [Mod load timing](architecture.md#mod-load-timing). The [dependency map](dependency-map.md) lists the Lua-visible backend boundaries from the title screen through a SoloPlay mission and back to the main menu. Four online probe runs tested both; see the [runtime record](#runtime-record).
 
 ### FullSoloProbe run
 
@@ -29,7 +29,7 @@ The capture is the account owner's own data: ids, names, inventory and bodies st
 Build and check on the workstation:
 
 ```sh
-make check      # luajit parse + luacheck
+make check      # luajit parse, luacheck, capture redaction test (tests/capture_redaction.lua)
 make package    # build/FullSoloProbe.zip
 ```
 
@@ -157,3 +157,5 @@ Observed:
 - Capture frame and state are taken when a promise settles, not when the request is issued. Bodies are sampled (five per path, three per method), so the capture alone cannot show that a request did not happen; the console log's `title_request` lines are the complete request list.
 
 SoloPlay returned to the hub from the end screen in runs 3 and 4, so **Exit to main menu** was only taken from the hub.
+
+After run 4 the probe was removed from the test machine: its line was deleted from `mods/mod_load_order.txt` (now SoloPlay, Tertium4Or5, BetterBots) and `mods/FullSoloProbe` was deleted. The remote capture was deleted after its local copy was redacted. The fixes from the review of run 4 (commit `5c5922e`: secret-named results, write errors, source-only packaging) have passed mock tests but no game run. To run the probe again, follow the steps above.

@@ -2,10 +2,11 @@ PROBE_FILES := $(shell find mods/FullSoloProbe -name '*.lua' -o -name '*.mod')
 
 .PHONY: check package
 
-# Parse-only check with the game's Lua dialect, then luacheck from the sibling BetterBots checkout.
+# Parse-only check with the game's Lua dialect, luacheck from the sibling BetterBots checkout, then the redaction test.
 check:
 	@for f in $(PROBE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
-	../BetterBots/bin/luacheck --config .luacheckrc $(filter %.lua,$(PROBE_FILES))
+	../BetterBots/bin/luacheck --config .luacheckrc $(filter %.lua,$(PROBE_FILES)) tests/capture_redaction.lua
+	luajit tests/capture_redaction.lua
 
 package:
 	@mkdir -p build

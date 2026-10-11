@@ -12,6 +12,8 @@ local SECRET_KEYS = {
 	"token", "ticket", "jwt", "password", "secret", "authorization", "cookie",
 	"credential", "signature", "policy", "key-pair", "pem", "cert", "invite_code",
 }
+-- Exact keys that contain a secret substring but hold ordinary game data (legal acceptance state).
+local NON_SECRET_KEYS = { privacy_policy = true }
 
 local file, path, open_error, seq, disabled = nil, nil, nil, 0, false
 local context = function()
@@ -20,6 +22,10 @@ end
 
 local function is_secret_key(key)
 	local lower = string.lower(key)
+
+	if NON_SECRET_KEYS[lower] then
+		return false
+	end
 
 	for i = 1, #SECRET_KEYS do
 		if lower:find(SECRET_KEYS[i], 1, true) then

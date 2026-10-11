@@ -24,17 +24,20 @@ local encoded = capture.encode({
 	game_udp_cert = "SECRET-6",
 	neutral = jwt,
 	vocation = { talents = talents },
+	data = { { value = { privacy_policy = "ACCEPTED-1" } } },
+	url_params = { Policy = "SECRET-7", ["Key-Pair-Id"] = "SECRET-8" },
 })
 
-for i = 1, 6 do
+for i = 1, 8 do
 	check(not contains(encoded, "SECRET-" .. i), "secret-key value " .. i .. " leaked")
 end
 
 check(not contains(encoded, jwt), "JWT value under a neutral key leaked")
 check(contains(encoded, talents), "long non-secret game string was removed")
+check(contains(encoded, "ACCEPTED-1"), "legal privacy_policy acceptance value was removed")
 
-local url = capture.clean_url("/data/x/account?platform=steam&ticket=SECRET-7&limit=5")
-check(not contains(url, "SECRET-7"), "secret query parameter leaked")
+local url = capture.clean_url("/data/x/account?platform=steam&ticket=SECRET-9&limit=5")
+check(not contains(url, "SECRET-9"), "secret query parameter leaked")
 check(contains(url, "platform=steam") and contains(url, "limit=5"), "ordinary query parameters were removed")
 
 -- Scalar promise results of secret-named methods (invite code embeds the invite token).
@@ -54,12 +57,12 @@ local function settle(label, value)
 	capture.attach(promise, "promise", label, nil)
 end
 
-settle("PartyImmateriumManager.get_your_standing_invite_code", "i:party:SECRET-8")
-settle("PartyImmateriumManager._hot_join_ticket", "SECRET-9")
+settle("PartyImmateriumManager.get_your_standing_invite_code", "i:party:SECRET-10")
+settle("PartyImmateriumManager._hot_join_ticket", "SECRET-11")
 settle("PartyImmateriumManager.hot_join_party_hub_server", "aws-asg--session")
 
-check(not contains(written["PartyImmateriumManager.get_your_standing_invite_code"], "SECRET-8"), "invite code leaked")
-check(not contains(written["PartyImmateriumManager._hot_join_ticket"], "SECRET-9"), "hot-join ticket leaked")
+check(not contains(written["PartyImmateriumManager.get_your_standing_invite_code"], "SECRET-10"), "invite code leaked")
+check(not contains(written["PartyImmateriumManager._hot_join_ticket"], "SECRET-11"), "hot-join ticket leaked")
 check(contains(written["PartyImmateriumManager.hot_join_party_hub_server"], "aws-asg--session"), "non-secret scalar result was removed")
 
 if failures > 0 then

@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Extract the captured title-to-mission data into ignored repository-local files."""
+
+import argparse
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+LOCAL = REPOSITORY / "local"
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+HTTP_ENTRIES = {
+    "/data/<id>/account": "account",
+    "/data/<id>/account/data/core": "account_core",
+    "/data/<id>/account/data/legal": "account_legal",
+    "/data/<id>/account/migrations/status": "account_migrations",
+    "/data/<id>/account/traits/": "account_traits",
+    "/data/<id>/characters": "characters",
+    "/data/<id>/progression": "progression",
+    "/game-settings": "game_settings",
+    "/gameplay/config/sessions": "session_settings",
+    "/game-version/status": "version_status",
+    "/data/account/crafting/costs": "crafting_costs",
+    "/data/crafting/costs/traits/purchase": "crafting_trait_costs",
+    "/data/crafting/settings/mastery": "crafting_mastery_settings",
+    "/data/havoc/settings": "havoc_settings",
+    "/immaterium/connectioninfo": "immaterium_connection_info",
+    "/master-data/meta/items": "master_items_metadata",
+    "/data/<id>/characters/<id>/data/narrative": "character_narrative",
+}
+PROMISE_ENTRIES = {
+    "BackendManager.authenticate": "authentication",
+    "AccountService.signin": "signin",
+    "Account.get_selected_character": "selected_character",
+    "ProfilesService.fetch_all_profiles": "profiles",
+    "Gear.fetch": "gear",
+}
+DUMP_ENTRIES = {
+    "master_items": "master_items",
+    "local_player_profile": "local_player_profile",
+}
+
+
+def select_record(record: dict) -> tuple[str, str, object] | None:
+    kind = record.get("kind")
+    label = record.get("label", "")
+    data = record.get("data")
+    if kind == "dump" and label in DUMP_ENTRIES and isinstance(data, dict):
+        return DUMP_ENTRIES[label], label, data
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return None
+    value = data.get("value")
+    if kind == "promise" and label in PROMISE_ENTRIES:
+        return PROMISE_ENTRIES[label], label, value
+    if kind != "http" or record.get("method", "GET").upper() != "GET":
+        return None
+    if not isinstance(value, dict) or "body" not in value:
+        return None
+    status = value.get("status")
+    if status is not None and not 200 <= int(status) < 300:
+        return None
+    url = urlsplit(record.get("path", ""))
+    path = UUID.sub("<id>", url.path)
+    entry = HTTP_ENTRIES.get(path)
+    if path == "/data/<id>/account/commendations":
+        query = parse_qs(url.query)
+        if query.get("includeStats") == ["true"]:
+            entry, path = "stats", path + "?includeStats=true&includeAll=false"
+        elif query.get("includeAll") == ["true"]:
+            entry, path = "commendations", path + "?includeStats=false&includeAll=true"
+    if label == "BackendManager.url_request" and url.path.startswith("/items/versions/"):
+        entry, path = "master_items_download", "/items/versions/<version>/<catalogue>.json"
+    if entry:
+        return entry, path, value["body"]
+    return None
+
+
+def redacted_paths(value: object, entry: str, path: str = "") -> list[str]:
+    """Return JSON pointers while refusing credential-like string values."""
+    if isinstance(value, str):
+        if value.startswith(("eyJ", "Bearer ")) or re.match(r"^i:[^:]+:.+", value):
+            raise ValueError(f"credential-like value in {entry}; no files written")
+        return [path] if value == "<redacted>" or re.fullmatch(r"<opaque len=\d+>", value) else []
+    result = []
+    if isinstance(value, dict):
+        children = value.items()
+    elif isinstance(value, list):
+        children = enumerate(value)
+    else:
+        return result
+    for key, child in children:
+        pointer = str(key).replace("~", "~0").replace("/", "~1")
+        result.extend(redacted_paths(child, entry, path + "/" + pointer))
+    return result
+
+
+def local_path(path: Path) -> Path:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(LOCAL):
+        raise ValueError("output must resolve inside the repository's local/ directory")
+    return resolved
+
+
+def extract(capture: Path, out: Path) -> None:
+    out = local_path(out)
+    digest = hashlib.sha256()
+    selected = {}
+    game_version = None
+    records = 0
+    with capture.open("rb") as source:
+        for line in source:
+            digest.update(line)
+            records += 1
+            record = json.loads(line)
+            chosen = select_record(record)
+            if chosen is None:
+                continue
+            entry, key, value = chosen
+            previous = selected.get(entry)
+            if previous is None or record["seq"] > previous["seq"]:
+                selected[entry] = {
+                    "seq": record["seq"], "kind": record["kind"],
+                    "label": record["label"], "key": key, "value": value,
+                }
+                if entry == "version_status":
+                    game_version = parse_qs(urlsplit(record["path"]).query).get("gameVersion", [None])[0]
+    if not selected:
+        raise ValueError("capture contains no selected successful records")
+    profile = selected.get("local_player_profile")
+    if profile is not None and "loadout" in profile["value"]:
+        selected["loadout_items"] = dict(profile, value=profile["value"]["loadout"])
+    sha256 = digest.hexdigest()
+    destination = local_path(out / sha256[:12])
+    files = {}
+    for entry, source in sorted(selected.items()):
+        filename = entry + ".json"
+        local_path(destination / filename)
+        files[filename] = {
+            key: source[key] for key in ("seq", "kind", "label", "key")
+        }
+        files[filename]["redacted_fields"] = redacted_paths(source["value"], entry)
+    local_path(destination / "manifest.json")
+    manifest = {
+        "source_capture": capture.name,
+        "capture_sha256": sha256,
+        "extracted_at": datetime.now(timezone.utc).isoformat(),
+        "game_version": game_version,
+        "records_read": records,
+        "files": files,
+    }
+    destination.mkdir(parents=True, exist_ok=True)
+    for entry, source in sorted(selected.items()):
+        with local_path(destination / (entry + ".json")).open("w", encoding="utf-8") as output:
+            json.dump(source["value"], output, ensure_ascii=False, indent=2)
+            output.write("\n")
+    with local_path(destination / "manifest.json").open("w", encoding="utf-8") as output:
+        json.dump(manifest, output, ensure_ascii=False, indent=2)
+        output.write("\n")
+    print(f"Read {records} records; wrote {len(files)} data files and 1 manifest: {destination}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("capture", type=Path)
+    parser.add_argument("--out", type=Path, default=REPOSITORY / "local" / "data")
+    args = parser.parse_args()
+    try:
+        extract(args.capture, args.out)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"Extraction failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

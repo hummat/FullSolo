@@ -71,6 +71,71 @@ Acceptance criteria:
 
 Hot reload and online startup followed by disconnecting do not satisfy these criteria. If the process makes blocked service calls, record them and any effect on completion; do not claim complete service decoupling.
 
+### Blocked-boot observation run
+
+This first blocked run observes the stock sign-in failure. It installs no backend adapter and is not expected to reach a mission or pass milestone 2. Keep Steam online and leave Steam, Tailscale, OpenSSH and Moonlight unblocked.
+
+Executable scope and launch uncertainty:
+
+- Fatshark's [launcher troubleshooting guide](https://support.fatshark.se/hc/en-us/articles/7709665369501--PC-How-to-Resolve-Darktide-Launcher-Issues) identifies `binaries\Darktide.exe` and `launcher\Launcher.exe`. The script requires both files and blocks both. Rules belong to group `FullSolo`, use display-name prefix `FullSolo - Darktide - `, and apply to these program paths on every firewall profile, protocol and address. Outbound blocking stops the game's direct service requests; inbound blocking also prevents unsolicited connections to the selected processes.
+- Runs 1-4 record normal cold launches, but the retained evidence does not establish the parent process or exact launch command. Neither DML `4bd075a` (`../Darktide-Mod-Loader/README.md:7-11`) nor dtkit-patch `3297d28` (`../dtkit-patch/README.md:4-13`) documents `-bypasslauncher`. The installation's launcher configuration has not been inspected here. Do not introduce an unverified bypass flag or change Steam launch options for this run. Use Steam's normal Play action, and record whether the launcher appears.
+- Fatshark staff [confirmed a crash reporter retrying uploads](https://forums.fatsharkgames.com/t/game-launch-error/124879/2) and documented `SendCrashReports = false` in `launcher.config`. The [launcher issue topic](https://forums.fatsharkgames.com/t/known-issue-darktide-launcher-erroring-or-not-appearing-or-stuck-on-launching-screens/62816) also names `CrashifyUploader.exe`. The script finds exact filenames `CrashReporter.exe` and `CrashifyUploader.exe` within the game installation and blocks each discovered path. Their current locations and participation in these four runs are unknown. Record missing helpers and any reporter process outside these paths; do not submit a crash report. In-process Crashify transport falls under the `Darktide.exe` rule.
+
+Steam behavior, verified contracts and assumptions:
+
+- Valve's [API overview](https://partner.steamgames.com/doc/sdk/api) documents the Windows `steam_api[64].dll` linkage and requires a running Steam client, the correct App ID, a license and matching OS user context. [GetIPCCallCount](https://partner.steamgames.com/doc/api/ISteamUtils#GetIPCCallCount) documents IPC calls made by the game. [BLoggedOn](https://partner.steamgames.com/doc/api/ISteamUser#BLoggedOn) reports the Steam client's connection to Steam servers, not the game's connection to Fatshark.
+- Valve documents [auth-session tickets and their completion callback](https://partner.steamgames.com/doc/api/ISteamUser#GetAuthSessionTicket), and a separate [Web API ticket call](https://partner.steamgames.com/doc/api/ISteamUser#GetAuthTicketForWebApi). Ticket acquisition and delivery to a service are separate operations. [BIsDlcInstalled](https://partner.steamgames.com/doc/api/ISteamApps#BIsDlcInstalled) queries ownership and installation for a client-side check; it does not grant in-game items.
+- The working hypothesis is that game-to-client IPC keeps Steam connection checks, ticket acquisition and local DLC/ownership queries available while Steam's own network connection stays online. These contracts do not prove that every Steamworks call uses IPC, which ticket API Darktide's native authentication uses, or that `Steam.connected()` maps to `BLoggedOn`. None has been tested under this block. In particular, Fatshark payment/entitlement/DLC reconciliation remains a backend request, even if its Steam-side inputs work.
+- At Darktide `ba6c148f`, [`scripts/game_states/game/state_title.lua:50-61`](https://github.com/Aussiemon/Darktide-Source-Code/blob/ba6c148f3c2768ca3ce20d846a12e56e2f433f3e/scripts/game_states/game/state_title.lua#L50-L61) checks `Steam.connected()`. The probe descriptor already logs `HAS_STEAM` and `steam_connected`; preserve that line and later Steam call/error lines. Record ticket callback success/failure and DLC-query success/failure if exposed in the log, without recording ticket bytes, ownership lists or personal values. If sign-in fails before those operations, mark them unobserved, not working.
+
+Expected result is a hypothesis from [dependency-map phase 2](dependency-map.md#2-continue-and-the-account-sign-in-promise): title entry succeeds with Steam connected, then `BackendManager.authenticate` or native `Backend.authenticate` fails or remains pending. At `ba6c148f`, [`scripts/foundation/managers/backend/backend_manager.lua:276-285,294-341`](https://github.com/Aussiemon/Darktide-Source-Code/blob/ba6c148f3c2768ca3ce20d846a12e56e2f433f3e/scripts/foundation/managers/backend/backend_manager.lua#L276-L341) initializes native transport, awaits its authentication operation and can retry error 1006. The native timeout is unknown. A launcher failure, Steam-offline error or earlier native failure would disprove the predicted first boundary.
+
+Procedure (Linux workstation commands use the existing Tailscale SSH route):
+
+1. Fully quit Darktide, its launcher and crash-report helpers. Keep Steam signed in and online. Do not change the BetterBots load order or start the game before the backup and probe reinstall in step 2.
+2. Set the current machine's tailnet address from `tailscale status`. Copy the firewall script, and save the load order before changing it. The SSH login must have an elevated administrator token; the script refuses all actions without one. Do not elevate Steam or the game to match the firewall session.
+
+   ```sh
+   WIN_HOST='paperspace@<tailscale-ip>'
+   scp -o ProxyCommand='tailscale nc %h %p' tools/darktide-firewall.ps1 "$WIN_HOST:darktide-firewall.ps1"
+   ssh -o ProxyCommand='tailscale nc %h %p' "$WIN_HOST" 'powershell -NoProfile -Command -' <<'EOF'
+   $ErrorActionPreference = 'Stop'
+   $g = 'C:\Program Files (x86)\Steam\steamapps\common\Warhammer 40,000 DARKTIDE'
+   $backup = "$HOME\fullsolo-mod-load-order.before-block.txt"
+   if (Test-Path -LiteralPath $backup) { throw 'Existing load-order backup: preserve it before continuing.' }
+   Copy-Item -LiteralPath "$g\mods\mod_load_order.txt" -Destination $backup
+   EOF
+   ```
+
+   After saving the original order, reinstall the current `FullSoloProbe.zip` and put `FullSoloProbe` first according to [FullSoloProbe run](#fullsoloprobe-run) steps 1-2; run 4 removed it. Keep the backup outside `mods/FullSoloProbe`. Record game/probe versions, source `ba6c148f`, current mod order, Steam state, launch options and pre-existing caches. No account export is consumed by this observation run.
+
+3. With all game processes closed, create and inspect the block:
+
+   ```sh
+   ssh -o ProxyCommand='tailscale nc %h %p' "$WIN_HOST" 'powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\darktide-firewall.ps1" -Action Block'
+   ssh -o ProxyCommand='tailscale nc %h %p' "$WIN_HOST" 'powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\darktide-firewall.ps1" -Action Status'
+   ```
+
+   The default game directory is the path above; for another installation append `-GameDir "D:\SteamLibrary\steamapps\common\Warhammer 40,000 DARKTIDE"`. Require successful Block output, all three effective profiles enabled, and enabled inbound/outbound Block rules with the correct executable paths. The script also refuses existing FullSolo rules, a stopped firewall service or policy that forbids local rules. It does not enable firewall profiles or alter unrelated rules. On any error, do not launch; run the restoration below. Partial creation deliberately leaves existing block rules in place.
+
+4. Through Moonlight, click Play in Steam, then Play in the launcher if it appears. Start a timer when Play is clicked, note title entry time, and manually continue once. Do not bypass checks, log in online first, enter the hub or retry after restoring connectivity. If the launcher fails, stop there and collect its log. If sign-in stays pending, observe for 120 s after continue, then record a timeout observation (not proof that it would never finish) and quit. If sign-in unexpectedly reaches `StateMainMenu`, first confirm Status and executable paths again and stop if the log contains any successful backend response. With isolation intact, use SoloPlay's settings button or configured view keybind to select `cm_archives` and launch directly from the main menu, without the hub ([SoloPlay launch paths](architecture.md#soloplay-launch-paths); local `SoloPlay.lua:280-325,335-363` and `soloplay_mod_view.lua:451-466`). Record the state sequence and first failure. If a mission loads, collect `/fs_dump` and `/fs_trace`, then use the system menu **Exit to main menu** from inside the mission (local `SoloPlay/system_menu.lua:21-38`). Do not use end-screen continuation: stock [`scripts/game_states/game/state_game_score.lua:36-38`](https://github.com/Aussiemon/Darktide-Source-Code/blob/ba6c148f3c2768ca3ce20d846a12e56e2f433f3e/scripts/game_states/game/state_game_score.lua#L36-L38) at `ba6c148f` initiates hub matchmaking.
+5. Record the first failure's game state, exact error text/code, time from launch and from continue, and whether sign-in rejects, returns to the title or hangs. Retain every `[FullSoloProbe]` line, especially `DESCRIPTOR`, `TITLE`, `SCRIPT`, `STATE`, `SIGNIN`, authentication calls and all `title_request` attempts. Include native transport/gRPC errors and retries even when no HTTP wrapper call appears. Record a missing descriptor as a probe/load-order failure, not an offline boundary. Preserve the complete newest console log and capture in ignored `evidence/`, plus `darktide_launcher.log` if the launcher fails; follow the existing copy steps. Redact ids as `<id>` and inspect error text for credentials before committing excerpts.
+6. Before restoration, inspect Status again and record the running game/helper executable paths (Task Manager's Details tab can open each file location). Any path outside the listed rules invalidates isolation for that process. Direct Fatshark account writes cannot cross an effective outbound block on their originating game/helper processes, regardless of POST/PUT intent. This claim assumes no unblocked helper or Steam-mediated relay carries those requests; Steam Cloud, achievements and other Steam-client writes are outside the block. Any successful backend response in this cold-run log contradicts the expected block and must be investigated, including possible cached/native results; it cannot count as offline evidence. Request attempts alone are expected and do not establish a successful write. Absence of responses in a sampled capture is insufficient: keep the full console log and rule evidence.
+7. Mandatory restoration, including after a crash or failed Block: close the game, launcher and crash helpers first so pending requests cannot flush when connectivity returns. Then remove only this script's FullSolo rules and inspect the result:
+
+   ```sh
+   ssh -o ProxyCommand='tailscale nc %h %p' "$WIN_HOST" 'powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\darktide-firewall.ps1" -Action Unblock'
+   ssh -o ProxyCommand='tailscale nc %h %p' "$WIN_HOST" 'powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\darktide-firewall.ps1" -Action Status'
+   ssh -o ProxyCommand='tailscale nc %h %p' "$WIN_HOST" 'powershell -NoProfile -Command -' <<'EOF'
+   $ErrorActionPreference = 'Stop'
+   $g = 'C:\Program Files (x86)\Steam\steamapps\common\Warhammer 40,000 DARKTIDE'
+   Copy-Item -LiteralPath "$HOME\fullsolo-mod-load-order.before-block.txt" -Destination "$g\mods\mod_load_order.txt" -Force
+   Get-Content -LiteralPath "$g\mods\mod_load_order.txt"
+   EOF
+   ```
+
+   Require `FullSolo effective rules: 0` and `FullSolo persistent rules: 0`, then confirm the original BetterBots order and probe absence from that order. Unblock selects the exact group and display-name prefix; it never removes another group's rules. If foreign rules already use the FullSolo group, it leaves rules without its prefix intact and Status will show them. Resolve that ownership conflict before another run. Retain the backup with the local evidence until restoration is confirmed.
+
 ## 3. Persist separate local state
 
 After milestone 2 passes, implement the smallest local save needed to preserve a character and its loadout. Specify local progression rules before awarding rewards.

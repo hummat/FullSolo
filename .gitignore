@@ -10,3 +10,4 @@
 *.exe
 *.dll
 *.bundle
+__pycache__/

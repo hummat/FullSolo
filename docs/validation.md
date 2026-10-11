@@ -2,7 +2,7 @@
 
 ## Current state
 
-FullSolo contains documentation only. No FullSolo executable, mod, backend adapter or runtime test exists. No milestone below has passed.
+FullSolo contains documentation and one logging-only probe mod, `mods/FullSoloProbe`. No backend adapter, offline runtime or runtime test exists. No milestone below has passed.
 
 ## 1. Map the cold-boot dependencies
 
@@ -10,7 +10,44 @@ Trace Steam startup, DMF loading, account sign-in, profile hydration and entry i
 
 Acceptance: identify a concrete path for a predefined character into one normal mission, or name the exact unresolved native requirement. Source inspection must not count as a successful boot.
 
-DMF load timing has a static answer in [Mod load timing](architecture.md#mod-load-timing). Next development tasks: confirm it with one logging-only run under normal online conditions, logging mod-manager construction, the first descriptor evaluation, the first mod `run`, `StateTitle` entry and `AccountService.signin`, with no credentials in the logs; count `type = "item"` rows in the retail `Metadata` database with a read-only query (see [Item definitions](architecture.md#item-definitions)); and trace every backend boundary between title-screen continue and mission completion, covering both interface instances, manager-level requests, native authentication and Immaterium (see [Substitution layers](architecture.md#substitution-layers)).
+DMF load timing has a static answer in [Mod load timing](architecture.md#mod-load-timing). The [dependency map](dependency-map.md) lists the Lua-visible backend boundaries from the title screen through a SoloPlay mission and back to the main menu. The probe below tests both with one logging-only run under normal online conditions.
+
+### FullSoloProbe run
+
+The probe observes and changes no game behavior. Its descriptor installs raw Lua hooks before DMF exists: state transitions, `StateTitle.on_enter`, `AccountService.signin` and every method of the backend client classes, data services, network-facing managers and native tables listed in `early.lua`. It logs method names, call counts, frame and state, redacted request paths (no host, query or ids) and result key names with value types. It never logs argument values or bodies.
+
+Build and check on the workstation:
+
+```sh
+make check      # luajit parse + luacheck
+make package    # build/FullSoloProbe.zip
+```
+
+On the test machine:
+
+1. Extract `FullSoloProbe.zip` into the game's `mods/` directory. DML and DMF must already be installed; run `toggle_darktide_mods.bat` if mods are disabled.
+2. Put `FullSoloProbe` on the first line of `mods/mod_load_order.txt`, above SoloPlay and every other mod. Only the first-listed descriptor runs before `StateTitle.on_enter`.
+3. Cold-launch normally with Steam and Fatshark services online. Continue past the title screen and wait for the main menu.
+4. Start an ordinary mission through SoloPlay. In mission chat, enter `/fs_mark mission start`, then `/fs_items`, and wait for the `FullSoloProbe items:` echo (at most 120 s).
+5. Finish the mission. Before leaving, enter `/fs_trace`. Take **Exit to main menu**, wait for the menu, then quit the game.
+6. Copy the newest `%APPDATA%\Fatshark\Darktide\console_logs\console-*.log` into ignored `evidence/` and filter lines containing `[FullSoloProbe]`.
+
+DMF commands need the chat box, which may not open on the title screen or main menu. The `CALL` lines record the first three calls of every label with its frame and state, so calls after the last command remain in the log.
+
+What each line answers:
+
+| Log tag | Question |
+| --- | --- |
+| `DESCRIPTOR` | Did the descriptor run, on which frame, and was Steam connected? |
+| `TITLE` | Did `StateTitle.on_enter` run after the descriptor (`f=` larger or equal)? |
+| `SCRIPT ... title_hook_fired=true` | Did the ordinary DMF script start after title entry? |
+| `STATE` | Which game states ran, in order, with frame numbers. |
+| `TRACER install` | Which managers and native tables existed at descriptor and script time. |
+| `CALL` / `TRACE` | Which backend, manager and native methods ran, how often, first frame and state. |
+| `SIGNIN` / `SCHEMA` | Did sign-in resolve, and which keys and value types did it return? |
+| `ITEMS` | How many `type = "item"` rows the local `Metadata` database holds, how many are releasable or fallback items, and how they overlap the downloaded master-item cache. |
+
+A missing `DESCRIPTOR` line means the mod did not load or was not listed first. `HOOK ... not found` and `TRACER error on` lines name targets the probe could not reach.
 
 ## 2. Complete one mission without Fatshark connectivity
 

@@ -5,6 +5,7 @@
 /evidence/
 /saves/
 /.analysis/
+/build/
 *.exe
 *.dll
 *.bundle

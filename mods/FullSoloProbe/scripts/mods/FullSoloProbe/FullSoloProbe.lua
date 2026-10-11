@@ -13,6 +13,22 @@ local ITEMS_TIMEOUT_S = 120
 probe.install_tracer()
 log("SCRIPT DMF script ran FRAME_INDEX=%s title_hook_fired=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(probe.title_hook_fired))
 
+local capture = probe.capture
+
+local function capture_write(kind, label, fields, data)
+	if not capture then
+		return false
+	end
+
+	local ok, written = pcall(capture.write, kind, label, fields, data)
+
+	if not ok then
+		log("CAPTURE write error %s %s: %s", kind, tostring(label), tostring(written))
+	end
+
+	return ok and written
+end
+
 mod:command("fs_mark", "FullSoloProbe: log a phase marker, e.g. /fs_mark mission start", function(...)
 	local text = table.concat({ ... }, " ")
 
@@ -35,13 +51,61 @@ mod:command("fs_trace", "FullSoloProbe: log the traced call summary", function()
 	end
 
 	log("TRACE_END labels=%d calls=%d", #order, calls)
+	capture_write("trace", "stats", { labels = #order, calls = calls }, { order = order, stats = stats })
 	mod:echo(string.format("FullSoloProbe: %d labels, %d calls (see console log)", #order, calls))
+end)
+
+local function require_master_items()
+	local ok, MasterItems = pcall(require, "scripts/backend/master_items")
+
+	return ok and type(MasterItems) == "table" and MasterItems or nil
+end
+
+-- Writes game-side data structures that HTTP captures do not show in consumed form.
+mod:command("fs_dump", "FullSoloProbe: write master items, local profile and session report to the capture file", function()
+	local written = {}
+	local MasterItems = require_master_items()
+
+	if MasterItems and MasterItems.get_cached then
+		local ok, cached = pcall(MasterItems.get_cached)
+
+		if ok and capture_write("dump", "master_items", nil, cached) then
+			written[#written + 1] = "master_items"
+		end
+	end
+
+	local managers = rawget(_G, "Managers")
+	local player_manager = managers and managers.player
+	local ok_player, player = pcall(function()
+		return player_manager:local_player(1)
+	end)
+
+	if ok_player and player then
+		local ok_profile, profile = pcall(player.profile, player)
+
+		if ok_profile and capture_write("dump", "local_player_profile", nil, profile) then
+			written[#written + 1] = "local_player_profile"
+		end
+	end
+
+	local progression = managers and managers.progression
+
+	if progression then
+		local ok_report, report = pcall(progression.session_report, progression)
+
+		if ok_report and capture_write("dump", "session_report", nil, report) then
+			written[#written + 1] = "session_report"
+		end
+	end
+
+	log("DUMP wrote %s to %s", table.concat(written, ","), capture and tostring(capture.path()) or "nothing")
+	mod:echo("FullSoloProbe dump: " .. (#written > 0 and table.concat(written, ", ") or "nothing written"))
 end)
 
 -- Metadata item query, as scripts/settings/equipment/local_items_loader.lua runs it.
 local items_query = nil
 
-local function report_items(results, elapsed)
+local function report_items(results, elapsed, query_type)
 	if type(results) ~= "table" then
 		log("ITEMS results type=%s", type(results))
 		mod:echo("FullSoloProbe items: results type " .. type(results))
@@ -51,7 +115,7 @@ local function report_items(results, elapsed)
 
 	local cjson = rawget(_G, "cjson")
 	local rows, decoded, releasable, fallback = 0, 0, 0, 0
-	local keys = {}
+	local keys, decoded_rows = {}, {}
 
 	for id, properties in pairs(results) do
 		rows = rows + 1
@@ -62,6 +126,7 @@ local function report_items(results, elapsed)
 
 			if ok and type(item) == "table" then
 				decoded = decoded + 1
+				decoded_rows[id] = item
 
 				if item.workflow_state == "RELEASABLE" then
 					releasable = releasable + 1
@@ -71,6 +136,10 @@ local function report_items(results, elapsed)
 					fallback = fallback + 1
 				end
 			end
+		end
+
+		if decoded_rows[id] == nil then
+			decoded_rows[id] = properties
 		end
 	end
 
@@ -85,12 +154,13 @@ local function report_items(results, elapsed)
 	end
 
 	log("ITEMS rows=%d decoded=%d releasable=%d fallback=%d cjson=%s elapsed=%.1fs", rows, decoded, releasable, fallback, tostring(cjson ~= nil), elapsed)
+	capture_write("metadata", query_type, { rows = rows, decoded = decoded }, decoded_rows)
 	log("ITEMS metadata_key_sample %s", table.concat(samples, " "))
 
 	local cached = nil
-	local required, MasterItems = pcall(require, "scripts/backend/master_items")
+	local MasterItems = require_master_items()
 
-	if required and type(MasterItems) == "table" and MasterItems.get_cached then
+	if MasterItems and MasterItems.get_cached then
 		local ok, result = pcall(MasterItems.get_cached)
 
 		cached = ok and type(result) == "table" and result or nil
@@ -168,6 +238,7 @@ mod:command("fs_items", "FullSoloProbe: count local Metadata rows of a type (def
 		metadata = Metadata,
 		handle = handle,
 		elapsed = 0,
+		query_type = query_type,
 	}
 
 	log("ITEMS query started type=%s handle_type=%s", query_type, type(handle))
@@ -195,7 +266,7 @@ mod.update = function(dt)
 	if results ~= nil then
 		items_query = nil
 
-		local reported, err = pcall(report_items, results, query.elapsed)
+		local reported, err = pcall(report_items, results, query.elapsed, query.query_type)
 
 		if not reported then
 			log("ITEMS report error: %s", tostring(err))

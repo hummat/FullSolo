@@ -1,0 +1,261 @@
+-- Raw local capture for FullSolo research: one JSON object per line in
+-- mods/FullSoloProbe/capture-<n>.jsonl. Contains account, character and item data and
+-- stays on the test machine or in ignored evidence/ and local/. Values under auth-secret
+-- keys (tokens, tickets, signatures) and JWT/opaque strings are replaced before writing.
+-- Raw Lua: loaded by early.lua at descriptor time.
+
+local M = {}
+
+local DIR = "./../mods/FullSoloProbe/"
+local MAX_DEPTH = 24
+local SECRET_KEYS = {
+	"token", "ticket", "jwt", "password", "secret", "authorization", "cookie",
+	"credential", "signature", "policy", "key-pair", "pem", "cert",
+}
+
+local file, path, seq, disabled = nil, nil, 0, false
+local context = function()
+	return nil, nil
+end
+
+local function is_secret_key(key)
+	local lower = string.lower(key)
+
+	for i = 1, #SECRET_KEYS do
+		if lower:find(SECRET_KEYS[i], 1, true) then
+			return true
+		end
+	end
+
+	return false
+end
+
+M.is_secret_key = is_secret_key
+
+local function clean_string(s)
+	if s:sub(1, 3) == "eyJ" and #s > 40 then
+		return "<jwt>"
+	end
+
+	if #s >= 100 and not s:find("[%s/]") then
+		return string.format("<opaque len=%d>", #s)
+	end
+
+	if #s > 4096 and s:find("[%z\1-\8\11\12\14-\31]") then
+		return string.format("<binary len=%d>", #s)
+	end
+
+	return s
+end
+
+-- Query parameters with secret names lose their values.
+local function clean_url(url)
+	if type(url) ~= "string" then
+		return url
+	end
+
+	return (url:gsub("([%?&])([^=&]+)=([^&]*)", function(sep, key, value)
+		if is_secret_key(key) then
+			return sep .. key .. "=<redacted>"
+		end
+
+		return sep .. key .. "=" .. value
+	end))
+end
+
+M.clean_url = clean_url
+
+local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+local function quote(s)
+	return '"' .. s:gsub('[%c"\\]', function(c)
+		return ESCAPES[c] or string.format("\\u%04x", c:byte())
+	end) .. '"'
+end
+
+-- JSON encoder for arbitrary Lua values: cycles, functions, userdata and class instances are
+-- written as markers instead of failing. Secret keys are redacted at any depth.
+local function encode(value, out, depth, seen)
+	local t = type(value)
+
+	if t == "string" then
+		out[#out + 1] = quote(clean_string(value))
+	elseif t == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			out[#out + 1] = quote(tostring(value))
+		else
+			out[#out + 1] = string.format("%.17g", value)
+		end
+	elseif t == "boolean" then
+		out[#out + 1] = tostring(value)
+	elseif t == "nil" then
+		out[#out + 1] = "null"
+	elseif t == "table" then
+		if seen[value] then
+			out[#out + 1] = '"<cycle>"'
+
+			return
+		end
+
+		if depth > MAX_DEPTH then
+			out[#out + 1] = '"<depth limit>"'
+
+			return
+		end
+
+		seen[value] = true
+
+		local count, n = 0, #value
+
+		for _ in pairs(value) do
+			count = count + 1
+		end
+
+		if n > 0 and n == count then
+			out[#out + 1] = "["
+
+			for i = 1, n do
+				if i > 1 then
+					out[#out + 1] = ","
+				end
+
+				encode(value[i], out, depth + 1, seen)
+			end
+
+			out[#out + 1] = "]"
+		else
+			local mt = getmetatable(value)
+			local class_name = type(mt) == "table" and rawget(mt, "__class_name")
+
+			out[#out + 1] = "{"
+
+			local first = true
+
+			if type(class_name) == "string" then
+				out[#out + 1] = '"__class":' .. quote(class_name)
+				first = false
+			end
+
+			for k, v in pairs(value) do
+				if not first then
+					out[#out + 1] = ","
+				end
+
+				first = false
+
+				local key = tostring(k)
+
+				out[#out + 1] = quote(key) .. ":"
+
+				if type(k) == "string" and is_secret_key(k) and v ~= nil and type(v) ~= "boolean" and type(v) ~= "table" then
+					out[#out + 1] = '"<redacted>"'
+				else
+					encode(v, out, depth + 1, seen)
+				end
+			end
+
+			out[#out + 1] = "}"
+		end
+
+		seen[value] = nil
+	else
+		out[#out + 1] = quote("<" .. t .. ">")
+	end
+end
+
+function M.encode(value)
+	local out = {}
+
+	encode(value, out, 0, {})
+
+	return table.concat(out)
+end
+
+local function open()
+	if file or disabled then
+		return file
+	end
+
+	local io_lib = rawget(_G, "io")
+
+	if type(io_lib) ~= "table" or type(io_lib.open) ~= "function" then
+		disabled = true
+
+		return nil
+	end
+
+	for n = 1, 999 do
+		local candidate = string.format("%scapture-%03d.jsonl", DIR, n)
+		local existing = io_lib.open(candidate, "r")
+
+		if existing then
+			existing:close()
+		else
+			file = io_lib.open(candidate, "w")
+			path = candidate
+
+			break
+		end
+	end
+
+	disabled = file == nil
+
+	return file
+end
+
+function M.path()
+	open()
+
+	return path
+end
+
+function M.set_context(fn)
+	context = fn
+end
+
+-- Writes one record. fields is a table of top-level fields; data is encoded under "data".
+function M.write(kind, label, fields, data)
+	local f = open()
+
+	if not f then
+		return false
+	end
+
+	seq = seq + 1
+
+	local frame, state_name = context()
+	local record = {
+		seq = seq,
+		frame = frame,
+		state = state_name,
+		kind = kind,
+		label = label,
+	}
+
+	for k, v in pairs(fields or {}) do
+		record[k] = v
+	end
+
+	local head = M.encode(record)
+	local body = data ~= nil and M.encode(data) or "null"
+
+	f:write(head:sub(1, -2), ',"data":', body, "}\n")
+	f:flush()
+
+	return true
+end
+
+-- Promise result capture: attaches handlers to a promise without replacing it.
+function M.attach(promise, kind, label, fields)
+	if type(promise) ~= "table" or type(promise.next) ~= "function" then
+		return
+	end
+
+	promise:next(function(value)
+		pcall(M.write, kind, label, fields, { ok = true, value = value })
+	end, function(err)
+		pcall(M.write, kind, label, fields, { ok = false, error = err })
+	end)
+end
+
+return M

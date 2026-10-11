@@ -14,7 +14,17 @@ DMF load timing has a static answer in [Mod load timing](architecture.md#mod-loa
 
 ### FullSoloProbe run
 
-The probe observes and changes no game behavior. Its descriptor installs raw Lua hooks before DMF exists: state transitions, `StateTitle.on_enter`, `AccountService.signin` and every method of the backend client classes, data services, network-facing managers and native tables listed in `early.lua`. It logs method names, call counts, frame and state, redacted request paths (no host, query or ids) and result key names with value types. It never logs argument values or bodies.
+The probe observes and changes no game behavior. Its descriptor installs raw Lua hooks before DMF exists: state transitions, `StateTitle.on_enter`, `AccountService.signin` and every method of the backend client classes, data services, network-facing managers and native tables listed in `early.lua`. The console log gets method names, call counts, frame and state, redacted request paths (no host, query or ids) and result key names with value types.
+
+The probe also writes a raw capture to `mods/FullSoloProbe/capture-<n>.jsonl` on the test machine, one JSON object per line with `kind`, `label`, frame and state:
+
+- `http`: every `BackendManager.title_request`/`url_request` (first five calls per path) with method, path, request body and the resolved response or error, including the master-item catalogue download.
+- `promise`: the resolved value or error of the first three promise-returning calls of every traced method, which covers data-service results such as profiles and gear in the form the game consumes.
+- `metadata`: decoded rows from each `/fs_items` query.
+- `dump`: from `/fs_dump`, the cached master items, the local player's profile and the progression manager's session report.
+- `trace`: the full call statistics from `/fs_trace`.
+
+The capture is the account owner's own data: ids, names, inventory and bodies stay raw. Values under auth-secret keys (tokens, tickets, signatures, passwords), JWTs and long opaque strings are replaced before writing, because nothing offline needs them. Keep capture files in ignored `evidence/` or `local/`.
 
 Build and check on the workstation:
 
@@ -28,9 +38,9 @@ On the test machine (on AirGPU, do steps 1, 2 and 6 over SSH following the Tails
 1. Extract `FullSoloProbe.zip` into the game's `mods/` directory. DML and DMF must already be installed and `bundle/bundle_database.data` patched (`tools\dtkit-patch.exe --patch .\bundle`; `toggle_darktide_mods.bat` prompts, so avoid it over SSH).
 2. Make `FullSoloProbe` the first mod entry in `mods/mod_load_order.txt`, above SoloPlay and every other mod. DML skips `--` comment lines. Only the first-listed descriptor runs before `StateTitle.on_enter`, so this needs its own cold boot, separate from BetterBots' load-order runs.
 3. Cold-launch normally with Steam and Fatshark services online. Continue past the title screen and wait for the main menu.
-4. Start an ordinary mission through SoloPlay. In mission chat, enter `/fs_mark mission start`, then `/fs_items`, and wait for the `FullSoloProbe items:` echo (at most 120 s). Then run `/fs_items level` as a control: a non-zero level count shows that `Metadata` answers queries at that point.
-5. Finish the mission. Before leaving, enter `/fs_trace`. Take **Exit to main menu**, wait for the menu, then quit the game.
-6. Copy the newest `%APPDATA%\Fatshark\Darktide\console_logs\console-*.log` into ignored `evidence/` and filter lines containing `[FullSoloProbe]`.
+4. Start an ordinary mission through SoloPlay. In mission chat, enter `/fs_mark mission start`, then `/fs_items`, and wait for the `FullSoloProbe items:` echo (at most 120 s). Then run `/fs_items level` as a control: a non-zero level count shows that `Metadata` answers queries at that point. Run `/fs_dump` once the mission has loaded.
+5. Finish the mission. On the end screen, enter `/fs_dump` again (session report) and `/fs_trace`. Take **Exit to main menu** from the system menu, wait for the operative selection screen, then quit the game.
+6. Copy the newest `%APPDATA%\Fatshark\Darktide\console_logs\console-*.log` and `mods\FullSoloProbe\capture-*.jsonl` into ignored `evidence/` and filter the log for lines containing `[FullSoloProbe]`.
 
 DMF commands need the chat box, which may not open on the title screen or main menu. The `CALL` lines record the first three calls of every label with its frame and state, so calls after the last command remain in the log.
 

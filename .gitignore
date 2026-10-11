@@ -6,6 +6,7 @@
 /saves/
 /.analysis/
 /build/
+/mods/FullSoloProbe/capture-*.jsonl
 *.exe
 *.dll
 *.bundle

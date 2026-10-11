@@ -245,6 +245,8 @@ local function record(label)
 	if s.count <= 3 then
 		log("CALL %s #%d", label, s.count)
 	end
+
+	return s.count
 end
 
 local function record_path(label, path)
@@ -268,17 +270,76 @@ local PATH_METHODS = {
 	["BackendManager.url_request"] = true,
 }
 
+-- Raw capture (capture.lua). Absent capture leaves the tracer unchanged.
+local loaded, capture = pcall(Mods.file.dofile, "FullSoloProbe/scripts/mods/FullSoloProbe/capture")
+
+capture = loaded and type(capture) == "table" and capture or nil
+state.capture = capture
+
+if capture then
+	capture.set_context(function()
+		return rawget(_G, "FRAME_INDEX"), state.current_state
+	end)
+end
+
+local MAX_HTTP_PER_PATH = 5
+local PROMISE_SAMPLES = 3
+
+state.http_counts = {}
+
+local function capture_http(label, target, options, promise)
+	local key = label .. " " .. tostring(target)
+	local n = (state.http_counts[key] or 0) + 1
+
+	state.http_counts[key] = n
+
+	if n <= MAX_HTTP_PER_PATH then
+		capture.attach(promise, "http", label, {
+			call = n,
+			method = type(options) == "table" and options.method or "GET",
+			path = capture.clean_url(target),
+			request_body = type(options) == "table" and options.body or nil,
+		})
+	end
+end
+
+local function is_promise(value)
+	local mt = type(value) == "table" and getmetatable(value)
+
+	return type(mt) == "table" and rawget(mt, "__class_name") == "Promise"
+end
+
+local function pass_promise(label, n, ...)
+	local first = ...
+
+	if is_promise(first) then
+		pcall(capture.attach, first, "promise", label, { call = n })
+	end
+
+	return ...
+end
+
 local function make_wrapper(label, orig)
 	if PATH_METHODS[label] then
-		return function(...)
-			pcall(record_path, label, (select(2, ...)))
+		return function(self, target, options, ...)
+			pcall(record_path, label, target)
 
-			return orig(...)
+			local promise = orig(self, target, options, ...)
+
+			if capture then
+				pcall(capture_http, label, target, options, promise)
+			end
+
+			return promise
 		end
 	end
 
 	return function(...)
-		pcall(record, label)
+		local ok, n = pcall(record, label)
+
+		if capture and ok and type(n) == "number" and n <= PROMISE_SAMPLES then
+			return pass_promise(label, n, orig(...))
+		end
 
 		return orig(...)
 	end
@@ -617,6 +678,7 @@ end
 
 -- Install.
 log("DESCRIPTOR FRAME_INDEX=%s HAS_STEAM=%s steam_connected=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(rawget(_G, "HAS_STEAM")), steam_connected())
+log("CAPTURE file=%s", capture and tostring(capture.path()) or "disabled")
 pcall(hook_change_state)
 pcall(hook_title)
 pcall(hook_signin)

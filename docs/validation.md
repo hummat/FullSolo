@@ -107,3 +107,16 @@ Observed:
 - `/fs_trace` failed with `invalid option '%252' to 'format'`. Darktide's `print` uses its message as a format string, and a label containing `%` broke it, which probably also dropped the `CALL` lines whose labels contained `%`. The probe now escapes `%` before printing.
 
 Not covered: mission completion, the session report and **Exit to main menu**. The next run should finish a mission, run `/fs_items level` as a control for the 0-row item result, and run `/fs_trace` before exiting to the main menu.
+
+**2026-10-11, FullSoloProbe run 2.** Same machine, load order and install. Probe from commit `5460f60` (percent escaping, `fs_items` type argument), zip SHA-256 `79c49740…`. The player entered the online hub, started the SoloPlay mission `cm_archives`, ran `/fs_items` and `/fs_items level`, left the mission after about five minutes and quit from the hub.
+
+Observed:
+
+- Load timing repeated run 1 on frames 37 and 38. Sign-in again resolved in 10 s.
+- `/fs_items` returned 0 `type = "item"` rows; `/fs_items level` returned 190 rows, all decodable with `cjson`. The `Metadata` database answers queries in a mission, so the 0 item rows is a real absence: retail ships level metadata but no item definitions.
+- Opening the inventory during the mission triggered gear inventory, mastery-track, track-state, character-progression and wallet requests (`inventory_background_view.lua:3317` calls `MasteryService.check_and_claim_all_masteries_levels`). No mastery level was pending, so no claim request followed.
+- Leaving went through `MultiplayerSessionManager.leave` with reason `leave_mission`, `MechanismLeftSession`, gRPC `leave_party`, then a hub matchmaking ticket and hub hot-join, including a JWT ticket sent to the hub server. A SoloPlay mission left this way returns to the online hub, not the main menu.
+- Write requests across the session: Steam payment, entitlement and DLC reconciliation POSTs, a `PUT /data/<id>/account/data/core` on character selection, and matchmaker POSTs for the preferred region and queue tickets. None came from the mission itself.
+- The only error line came from Tertium4Or5 (`hook` on a missing `generate_random_name`), unrelated to the probe.
+
+Still not covered: mission completion, the session report, `/fs_trace` output and **Exit to main menu**.

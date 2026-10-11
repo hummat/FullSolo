@@ -1,0 +1,10 @@
+.env
+.env.*
+.secrets*
+/local/
+/evidence/
+/saves/
+/.analysis/
+*.exe
+*.dll
+*.bundle

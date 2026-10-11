@@ -1,7 +1,7 @@
 -- Raw local capture for FullSolo research: one JSON object per line in
 -- mods/FullSoloProbe/capture-<n>.jsonl. Contains account, character and item data and
 -- stays on the test machine or in ignored evidence/ and local/. Values under auth-secret
--- keys (tokens, tickets, signatures) and JWT/opaque strings are replaced before writing.
+-- keys (tokens, tickets, signatures) and JWT strings are replaced before writing.
 -- Raw Lua: loaded by early.lua at descriptor time.
 
 local M = {}
@@ -35,10 +35,6 @@ M.is_secret_key = is_secret_key
 local function clean_string(s)
 	if s:sub(1, 3) == "eyJ" and #s > 40 then
 		return "<jwt>"
-	end
-
-	if #s >= 100 and not s:find("[%s/]") then
-		return string.format("<opaque len=%d>", #s)
 	end
 
 	if #s > 4096 and s:find("[%z\1-\8\11\12\14-\31]") then

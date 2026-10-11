@@ -98,7 +98,7 @@ No public Darktide backend emulator or offline-boot mod was found as of 2026-10-
 
 ## Unresolved questions
 
-- What do the backend responses consumed between sign-in and mission load contain? Run 3 answered the mission-completion path: in SoloPlay, the session report is a local dummy report built without a backend request, and returning to the hub uses matchmaking and hub hot-join ([runtime record](validation.md#runtime-record)). The capture that should have recorded the response bodies wrote nothing in run 3.
+- Which captured responses does a local mission boot need, and in what form? Run 4 captured the first five responses per backend path through mission end, the item catalogue, the local profile and SoloPlay's local session report ([runtime record](validation.md#runtime-record)). Run 3 showed that a SoloPlay mission end makes no backend request before matchmaking back to the hub.
 - What identity/profile state do native systems require before player creation and mission loading?
 - Can one normal mission start and finish without Immaterium, online stats or reward claiming?
 - Can local state persist across process restarts without touching official account storage?

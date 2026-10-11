@@ -24,7 +24,7 @@ The probe also writes a raw capture to `mods/FullSoloProbe/capture-<n>.jsonl` on
 - `dump`: from `/fs_dump`, the cached master items, the local player's profile and the progression manager's session report.
 - `trace`: the full call statistics from `/fs_trace`.
 
-The capture is the account owner's own data: ids, names, inventory and bodies stay raw. Values under auth-secret keys (tokens, tickets, signatures, passwords), JWTs and long opaque strings are replaced before writing, because nothing offline needs them. Keep capture files in ignored `evidence/` or `local/`.
+The capture is the account owner's own data: ids, names, inventory and bodies stay raw. Values under auth-secret keys (tokens, tickets, signatures, passwords, certificates) and JWTs are replaced before writing, because nothing offline needs them. Keep capture files in ignored `evidence/` or `local/`.
 
 Build and check on the workstation:
 
@@ -142,4 +142,17 @@ Observed:
 - **Exit to main menu** from the hub (`StateExitToMainMenu`, then `StateMainMenu`) requested `GET /data/<id>/progression`, `/characters`, `/account/data/core` and `/matchmaker/regions`. It sent no write request.
 - `/fs_trace` reported 698 labels and about 15.7 million calls. `TRACE` lines are capped, so the log does not list every label.
 
-Still not covered: raw response bodies, profile and session-report contents, and **Exit to main menu** taken directly from the mission end screen.
+Still not covered at run 3: raw response bodies and profile and session-report contents.
+
+**2026-10-11, FullSoloProbe run 4.** Same machine and install; load order FullSoloProbe, SoloPlay, Tertium4Or5, BetterBots. Probe from commit `1db5455` (capture through `Mods.lua.io`), zip SHA-256 `89463526…`. The player selected a character, entered the hub, started the SoloPlay mission `cm_archives`, ran `/fs_items`, `/fs_items level` and `/fs_dump`, lost the mission after about two minutes, ran `/fs_dump` and `/fs_trace`, returned to the hub, took **Exit to main menu** and quit. Files: `evidence/2026-10-11-probe/console-2026-10-11-16.09.18-ffed2c80-…log` and `capture-run4-001.jsonl` (112 MB, 405 records, every line valid JSON).
+
+Observed:
+
+- The capture opened at descriptor time (`CAPTURE file=./../mods/FullSoloProbe/capture-001.jsonl error=nil`). It holds 132 HTTP request/response pairs, 263 promise results from 150 traced methods, both Metadata queries, six dump records from the two `/fs_dump` calls and two trace summaries.
+- The item catalogue is captured twice: the raw CDN response from `/master-data/meta/items` (18.7 MB) and `MasterItems.get_cached()` with 13,348 entries. The local profile dump has 18 keys, including `loadout`, `loadout_item_data`, `talents` and `visual_loadout`.
+- The second dump, taken after `gamemode_complete`, holds SoloPlay's local report: `dummy = true`, `local_session_report = true`, zero experience, empty rewards and inventory, start and current level 30, 53 team kills, 1 death, 122 s play time.
+- Request sequence matched run 3. The mission sent one backend request, `GET contracts/current`. Writes during the session: Steam payment, entitlement and DLC reconcile POSTs on the title screen, `PUT account/data/core` (`selected_character`) at character select, `PUT characters/<id>/data/vocation` (`talents`) in the hub, and matchmaker POSTs. None came from the mission.
+- The capture contains no JWT or bearer string. Redaction replaced Vivox tokens, matchmaker and hub tickets, the party invite token, hub `jwt_sign_key_id` and `game_udp_cert`, Immaterium `pemCerts` and the legal-data `privacy_policy` value.
+- A rule that replaced strings of 100 or more characters without spaces also replaced 40 `vocation.talents` strings in character records, the `talents` body of the vocation PUT and three trait fields in the item catalogue. None was a secret. The rule is removed for later runs; the selected character's talents survive in the profile dump.
+
+SoloPlay returned to the hub from the end screen in runs 3 and 4, so **Exit to main menu** was only taken from the hub.

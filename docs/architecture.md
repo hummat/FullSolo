@@ -134,7 +134,7 @@ DML's copy of `main.lua` also differs from 1.13.2: it runs `boot_state_startup_t
 
 ## Substitution layers
 
-This is a proposed approach from static reading at `ba6c148f`; nothing here has run.
+The boundaries below come from static reading at `ba6c148f`. `mods/FullSoloOffline` implements the first startup experiment; it has not run in the game.
 
 Backend data reaches game code through more than one Lua layer, and an adapter has to cover each boundary the title-to-mission path crosses:
 
@@ -145,7 +145,7 @@ Backend data reaches game code through more than one Lua layer, and an adapter h
 
 After `AccountService.signin` resolves, [StateTitle._signin](https://github.com/Aussiemon/Darktide-Source-Code/blob/ba6c148f3c2768ca3ce20d846a12e56e2f433f3e/scripts/game_states/game/state_title.lua#L594-L667) calls `Managers.backend.interfaces.account:get()` and starts stats, achievement and backend-settings synchronization that reports a backend error on failure.
 
-The proposed adapter replaces methods on the client classes rather than on one instance. `class()` sets `class_table.__index = class_table` ([class.lua L71](https://github.com/Aussiemon/Darktide-Source-Code/blob/ba6c148f3c2768ca3ce20d846a12e56e2f433f3e/scripts/foundation/utilities/class.lua#L58-L74)), so a patched class method reaches every instance. It also covers authentication, the Immaterium connection and backend settings explicitly, returns values shaped like the original promise results, and lets every unreplaced method fail visibly. SoloPlay's ordinary singleplay entry stays the mission path; its backend-tracked branch is gated on `singleplay_backend_session` in [ConnectionSingleplayer](https://github.com/Aussiemon/Darktide-Source-Code/blob/ba6c148f3c2768ca3ce20d846a12e56e2f433f3e/scripts/multiplayer/connection/connection_singleplayer.lua#L22-L35).
+The implemented adapter runs from the first-listed descriptor and replaces `BackendManager.title_request`/`url_request` on the class. It serves captured GET bodies with their recorded status/latency envelope, preserves entity ids and query/page distinctions, returns fresh tables and permits only the captured catalogue URL. Unknown GETs and all writes reject without a transport fallback. Local authentication supplies Lua identity while native initialization and pumping stay inactive. Local sign-in retains WAN initialization, settings, item/profile hydration and the stock title synchronization, but omits Immaterium and commerce. Logged guards disable party, presence (including lazy streams), region/Ping, live-event, DLC, chat, telemetry, save writes and Steam achievement/stat writes. Required missing/redacted/opaque fields refuse startup; `local/data/f16a67477a19/` supplies raw characters and catalogue without profile/item dumps. [Run 6](validation.md#adapter-run-run-6) tests this boundary, not mission support.
 
 ## Prior art
 

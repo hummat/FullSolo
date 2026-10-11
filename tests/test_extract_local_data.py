@@ -1,6 +1,7 @@
 """Boundary tests: the extractor writes only under local/ and refuses credential-like values."""
 
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -42,6 +43,25 @@ class ExtractorBoundary(unittest.TestCase):
         written = list((self.local / "out").glob("*/account.json"))
         self.assertEqual(len(written), 1)
         self.assertEqual(json.loads(written[0].read_text()), {"characterSlots": 5})
+
+    def test_preserves_safe_envelope_and_exact_query_not_headers(self):
+        record = json.loads(capture_line({"characterSlots": 5}))
+        record["path"] += "?limit=2&page=next"
+        record["data"]["value"].update({
+            "response_time": 0.125,
+            "headers": {"Authorization": "Bearer never-export"},
+        })
+        capture = self.outside / "capture.jsonl"
+        capture.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        extractor.extract(capture, self.local / "out")
+        manifest = json.loads(next((self.local / "out").glob("*/manifest.json")).read_text())
+        entry = manifest["files"]["account.json"]
+        self.assertEqual(entry["envelope"], {"status": 200, "response_time": 0.125})
+        self.assertEqual(entry["request_path"], ACCOUNT_PATH + "?limit=2&page=next")
+        self.assertNotIn("headers", entry["envelope"])
+        fingerprint = manifest.pop("manifest_sha256")
+        canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(fingerprint, hashlib.sha256(canonical.encode("utf-8")).hexdigest())
 
     def test_refuses_output_outside_local(self):
         target = self.outside / "out"

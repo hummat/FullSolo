@@ -1,12 +1,15 @@
 PROBE_FILES := $(shell find mods/FullSoloProbe -name '*.lua' -o -name '*.mod')
+OFFLINE_FILES := $(shell find mods/FullSoloOffline -path mods/FullSoloOffline/data -prune -o \( -name '*.lua' -o -name '*.mod' \) -print)
+OFFLINE_DATA ?= local/data/f16a67477a19
 
-.PHONY: check package
+.PHONY: check package package-offline
 
-# Parse-only check with the game's Lua dialect, luacheck from the sibling BetterBots checkout, then the redaction and extractor boundary tests.
+# Parse-only check with the game's Lua dialect, luacheck from the sibling BetterBots checkout, then the redaction, router and extractor boundary tests.
 check:
-	@for f in $(PROBE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
-	../BetterBots/bin/luacheck --config .luacheckrc $(filter %.lua,$(PROBE_FILES)) tests/capture_redaction.lua
+	@for f in $(PROBE_FILES) $(OFFLINE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
+	../BetterBots/bin/luacheck --config .luacheckrc $(filter %.lua,$(PROBE_FILES) $(OFFLINE_FILES)) tests/capture_redaction.lua tests/offline_router.lua
 	luajit tests/capture_redaction.lua
+	luajit tests/offline_router.lua
 	python3 -m unittest tests/test_extract_local_data.py
 
 package:
@@ -14,3 +17,15 @@ package:
 	@rm -f build/FullSoloProbe.zip
 	@cd mods && zip -9 -q -r ../build/FullSoloProbe.zip FullSoloProbe -i '*.lua' '*.mod'
 	@unzip -l build/FullSoloProbe.zip
+
+# JSON stays in ignored storage; stage it only in the temporary packaging tree.
+package-offline:
+	@test -f "$(OFFLINE_DATA)/manifest.json" || { echo "Missing extracted data manifest" >&2; exit 1; }
+	@mkdir -p build
+	@rm -f build/FullSoloOffline.zip
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT HUP INT TERM; \
+		mkdir -p "$$stage/FullSoloOffline/data"; \
+		(cd mods && find FullSoloOffline -path FullSoloOffline/data -prune -o \
+			-type f \( -name '*.lua' -o -name '*.mod' \) -exec cp --parents '{}' "$$stage/" \;); \
+		cp "$(OFFLINE_DATA)"/*.json "$$stage/FullSoloOffline/data/"; \
+		(cd "$$stage" && zip -9 -q -r "$(abspath build/FullSoloOffline.zip)" FullSoloOffline)

@@ -67,6 +67,9 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
     url = urlsplit(record.get("path", ""))
     path = UUID.sub("<id>", url.path)
     entry = HTTP_ENTRIES.get(path)
+    if path == "/v2/data/<id>/account/gear":
+        # Keep each captured pagination URL distinct, including its query.
+        entry = "gear_page_" + hashlib.sha256(record["path"].encode()).hexdigest()[:12]
     if path == "/data/<id>/account/commendations":
         query = parse_qs(url.query)
         if query.get("includeStats") == ["true"]:
@@ -127,6 +130,15 @@ def extract(capture: Path, out: Path) -> None:
                     "seq": record["seq"], "kind": record["kind"],
                     "label": record["label"], "key": key, "value": value,
                 }
+                if record["kind"] == "http":
+                    # BackendManager.update resolves value directly (backend_manager.lua:110-113).
+                    # Consumers read status/body; latency is exposed too. Never export headers.
+                    response = record["data"]["value"]
+                    selected[entry]["envelope"] = {
+                        field: response[field] for field in ("status", "response_time")
+                        if field in response
+                    }
+                    selected[entry]["request_path"] = record["path"]
                 if entry == "version_status":
                     game_version = parse_qs(urlsplit(record["path"]).query).get("gameVersion", [None])[0]
     if not selected:
@@ -144,6 +156,11 @@ def extract(capture: Path, out: Path) -> None:
             key: source[key] for key in ("seq", "kind", "label", "key")
         }
         files[filename]["redacted_fields"] = redacted_paths(source["value"], entry)
+        if source["kind"] == "http":
+            redacted_paths(source["request_path"], entry)
+            redacted_paths(source["envelope"], entry)
+            files[filename]["request_path"] = source["request_path"]
+            files[filename]["envelope"] = source["envelope"]
     local_path(destination / "manifest.json")
     manifest = {
         "source_capture": capture.name,
@@ -153,6 +170,9 @@ def extract(capture: Path, out: Path) -> None:
         "records_read": records,
         "files": files,
     }
+    # Fingerprint the canonical manifest content before adding its own digest.
+    canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    manifest["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     destination.mkdir(parents=True, exist_ok=True)
     for entry, source in sorted(selected.items()):
         with local_path(destination / (entry + ".json")).open("w", encoding="utf-8") as output:

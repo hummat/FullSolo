@@ -1,0 +1,244 @@
+-- Startup-boundary experiment only. Source citations use Darktide ba6c148f.
+-- Install denials before reading local files: a missing dataset must never restore WAN transport.
+local Promise = require("scripts/foundation/utilities/promise")
+local BackendManager = require("scripts/foundation/managers/backend/backend_manager")
+local AccountService = require("scripts/managers/data_service/services/account_service")
+local state = { phase = "not-started", current = "descriptor", authenticated = false }
+local Router
+
+local function log(message)
+	-- Game print treats its argument as a format string (foundation/utilities/log.lua:277-281).
+	print((("[FullSoloOffline] " .. message):gsub("%%", "%%%%")))
+end
+
+local function caller_state()
+	local probe = rawget(_G, "FULLSOLO_PROBE")
+	local current = probe and probe.current_state or state.current
+	local debug_api = Mods.lua.debug
+	local info = debug_api and debug_api.getinfo(4, "Sl")
+	local caller = info and (info.short_src .. ":" .. tostring(info.currentline)) or "<unavailable>"
+	return tostring(current), caller
+end
+
+local function rejection(label)
+	local current, caller = caller_state()
+	log("DENIED " .. label .. " state=" .. current .. " caller=" .. caller)
+	return Promise.rejected({ code = 400, description = "FullSoloOffline denied " .. label })
+end
+local function unavailable_request(_, path, options)
+	local method = options and options.method or "GET"
+	if type(method) ~= "string" then method = "<invalid-method>" end
+	local safe_path = Router and Router.display_path(path) or "<router-unavailable>"
+	return rejection(method .. " " .. safe_path .. ": dataset unavailable")
+end
+
+-- backend_manager.lua:228-343,369-433,458-483,435-456. No original transport retained.
+BackendManager.authenticate = function() return rejection("authenticate: dataset unavailable") end
+BackendManager.title_request = unavailable_request
+BackendManager.url_request = unavailable_request
+BackendManager.send_telemetry_events = function() return rejection("telemetry transport") end
+-- backend_manager.lua:57-59,365-367. Lua identity is distinct from native auth state.
+BackendManager.authenticated = function() return state.authenticated end
+BackendManager.account_id = function() return state.account_id end
+-- backend_manager.lua:73-207 includes native update/retries; :493-523 starts native time sync.
+BackendManager.update = function(_, _, t)
+	if state.phase ~= "not-started" and state.phase ~= "resolved" and state.phase ~= "rejected"
+		and (not state.last_wait or t - state.last_wait >= 5) then
+		state.last_wait = t
+		log("WAIT phase=" .. state.phase .. " state=" .. select(1, caller_state()))
+	end
+end
+BackendManager.sync_time = function() return end
+log("HOOK BackendManager authenticate/title_request/url_request/authenticated/account_id/update/sync_time/send_telemetry_events installed")
+log("native pump/time sync/telemetry disabled")
+
+local function guard(class_name, method, promise_result)
+	local class = CLASSES[class_name]
+	if not class or type(class[method]) ~= "function" then
+		log("HOOK missing " .. class_name .. "." .. method .. "; startup refused")
+		error("FullSoloOffline missing required hook " .. class_name .. "." .. method)
+	end
+	local label = class_name .. "." .. method
+	local logged = false
+	class[method] = function()
+		if not logged then
+			logged = true
+			local current, caller = caller_state()
+			log("DISABLED " .. label .. " state=" .. current .. " caller=" .. caller)
+		end
+		if promise_result then
+			return Promise.rejected({ code = 400, description = "FullSoloOffline disabled " .. label })
+		end
+	end
+	log("HOOK " .. label .. " installed (disabled)")
+end
+
+-- Void producer APIs are disabled, not acknowledged. Promise APIs reject, never fake success.
+-- grpc/grpc_manager.lua:28-35,75-118. Unexpected connects reject; no gRPC.init call.
+guard("GRPCManager", "connect_to_immaterium", true)
+guard("GRPCManager", "update")
+-- party_immaterium/party_immaterium_manager.lua:246-264,930-973. Keep initialized, not-started state.
+guard("PartyImmateriumManager", "start", true)
+guard("PartyImmateriumManager", "update")
+-- presence/presence_manager.lua:75-81,428-515,711-729. No streams or platform advertisement.
+guard("PresenceManager", "initialize")
+guard("PresenceManager", "update")
+guard("PresenceManager", "_update_platform_presence")
+-- presence_manager.lua:731-736; entries can also be created lazily by get_presence (:225-241).
+guard("PresenceManager", "_delete_platform_presence")
+-- presence/presence_entry_immaterium.lua:78-100. Return a real rejection, not a pending stream.
+guard("PresenceEntryImmaterium", "start_stream")
+guard("PresenceEntryImmaterium", "first_update_promise", true)
+-- data_service/services/region_latency_service.lua:33-38; ping/ping_manager.lua:10-25.
+guard("RegionLatencyService", "reload_cache", true)
+guard("PingManager", "ping", true)
+guard("PingManager", "update")
+-- live_event/live_event_manager.lua:407-426,636-642. Avoid track/reward/wallet producers.
+guard("LiveEventManager", "refresh")
+guard("LiveEventManager", "update")
+-- dlc/dlc_manager.lua:37-70,431-439. Preserve ownership state; do not reconcile commerce.
+guard("DLCManager", "initialize")
+guard("DLCManager", "update")
+-- chat/chat_manager.lua:84-104,126-154,286-343. No Vivox connector/login/pump.
+guard("ChatManager", "initialize")
+guard("ChatManager", "login")
+guard("ChatManager", "update")
+-- telemetry/telemetry_manager.lua:84-98,100-116,152-211, including shutdown post_batch.
+guard("TelemetryManager", "update")
+guard("TelemetryManager", "register_event")
+guard("TelemetryManager", "post_batch")
+-- save/save_manager.lua:69-81. Run 6 implements no persistence, including Steam Cloud.
+guard("SaveManager", "queue_save")
+guard("SaveManager", "save")
+-- achievements/achievements_manager.lua:277-286 does not await these leaf write promises.
+-- achievements/platforms/steam_platform_achievement.lua:33-40,49-61 writes via Steam IPC.
+guard("SteamPlatformAchievement", "unlock", true)
+guard("SteamPlatformAchievement", "set_progress", true)
+-- state_title.lua:441-527,632-641 exposes the title synchronization wait.
+local StateTitle = CLASSES.StateTitle
+local title_update = StateTitle.update
+local function observe_title(self, t, ...)
+	state.current = "StateTitle"
+	if self._backend_data_synced == false and (not state.title_wait_t or t - state.title_wait_t >= 5) then
+		state.title_wait_t = t
+		log("WAIT title backend synchronization pending=true caller=StateTitle.update")
+	elseif self._backend_data_synced == true and state.phase ~= "resolved" then
+		state.phase = "resolved"
+		log("TITLE backend synchronization resolved")
+	end
+	return ...
+end
+StateTitle.update = function(self, dt, t)
+	return observe_title(self, t, title_update(self, dt, t))
+end
+log("HOOK StateTitle.update installed (wait observation; original preserved)")
+log("gRPC disabled; commerce omitted; save writes disabled")
+local native_ok, native_state = pcall(Backend.is_authenticated)
+log("AUTH native_authenticated=" .. (native_ok and tostring(native_state) or "unavailable")
+	.. " lua_identity_available=false (no native authentication requested)")
+
+Router = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/router")
+if type(Router) ~= "table" then error("FullSoloOffline router unavailable; startup refused") end
+local function read_json(filename)
+	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
+	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
+	if not file then
+		log("DATA " .. filename .. " missing")
+		return nil
+	end
+	local bytes = file:read("*a")
+	file:close()
+	-- cjson is a game global: backend_manager.lua:244; no decoder dependency added.
+	local ok, value = pcall(cjson.decode, bytes)
+	if not ok then
+		log("DATA " .. filename .. " invalid-json")
+		return nil
+	end
+	return value
+end
+local data, manifest = Router.load(read_json)
+local router = Router.new(data, manifest, Promise, log, caller_state)
+if not router then
+	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
+	return
+end
+Router.install(BackendManager, router)
+BackendManager.authenticate = function(self)
+	self._initialized = false -- Never enable native pumping, even with a local Lua identity.
+	state.authenticated = true
+	state.account_id = router.account_id
+	local ok, native = pcall(Backend.is_authenticated) -- Getter used at backend_manager.lua:58,312.
+	log("AUTH local-only native_authenticated=" .. (ok and tostring(native) or "unavailable")
+		.. " lua_identity_available=true")
+	return Promise.resolved(router.authentication())
+end
+
+-- account_service.lua:60-70 applies settings after the backend client resolves them.
+local function resolve_settings()
+	return Managers.backend.interfaces.game_settings:resolve_backend_game_settings():next(function()
+		require("scripts/managers/error/error_codes").apply_backend_game_settings()
+		Managers.telemetry:apply_backend_game_settings()
+		Managers.package:apply_backend_game_settings()
+		Managers.multiplayer_session:apply_backend_game_settings()
+		Crashify.apply_backend_game_settings()
+		-- account_service.lua:37-58, same two Windows settings, without logging values.
+		if IS_WINDOWS then
+			local settings = {
+				{ GameParameters.subresource_tlsf_allocator_win32, "render_settings", "subresource_tlsf_allocator" },
+				{ GameParameters.enable_direct_storage_debug_map, "direct_storage", "debug_map" },
+			}
+			for _, setting in ipairs(settings) do
+				if Application.user_setting(setting[2], setting[3]) ~= setting[1] then
+					Application.set_user_setting(setting[2], setting[3], setting[1])
+					Application.save_user_settings()
+				end
+			end
+		end
+	end)
+end
+
+-- account_service.lua:73-175: retain real data consumers/WAN init; omit commerce and Immaterium.
+-- This is local orchestration, not a successful native/gRPC authentication claim.
+AccountService.signin = function(self)
+	state.phase = "authentication"
+	return Managers.backend:authenticate():next(function(auth)
+		state.phase = "WAN initialize"
+		local connection = Managers.connection
+		local wan_ok = true
+		if connection.platform == "wan_client" then
+			if connection:is_initialized() then connection:destroy_wan_client() end
+			-- Same real call as the private _init_network_client (account_service.lua:23-35).
+			log("WAN initialize invoking caller=AccountService.signin")
+			wan_ok = connection:initialize_wan_client(auth.sub)
+		end
+		log("WAN initialize result=" .. tostring(wan_ok == true) .. " caller=AccountService.signin")
+		if not wan_ok then return rejection("WAN initialize unmet dependency") end
+		state.phase = "settings/items/migrations"
+		local backend = Managers.backend.interfaces
+		return Promise.all(backend.version_check:status(), resolve_settings(),
+			require("scripts/backend/master_items").refresh(), backend.account:check_and_run_migrations(auth.sub),
+			backend.crafting:refresh_all_costs(), backend.havoc:refresh_settings()):next(function(results)
+			if not results[1] then return rejection("version gate") end
+			state.phase = "profiles/onboarding"
+			return Promise.all(Managers.data_service.profiles:fetch_all_profiles(),
+				self:_has_created_first_character(), backend.account:get_has_completed_onboarding()):next(function(profile_results)
+				local profiles = profile_results[1]
+				self._has_completed_onboarding = profile_results[3] == true or profile_results[3] == "true"
+				Managers.data_service.crafting:warm_trait_sticker_book_cache()
+				state.phase = "resolved"
+				log("SIGNIN resolved local-only; title synchronization pending")
+				return {
+					profiles = profiles.profiles, selected_profile = profiles.selected_profile, gear = profiles.gear,
+					has_created_first_character = profile_results[2], account_id = auth.sub,
+					migration_data = results[4],
+				}
+			end)
+		end)
+	end):catch(function(error_data)
+		log("SIGNIN rejected phase=" .. state.phase .. "; inspect first denial/unmet dependency")
+		state.phase = "rejected"
+		-- Stock catch reports and resolves nil (account_service.lua:176-201); state_title.lua:595 expects nil.
+		Managers.error:report_error(require("scripts/managers/error/errors/sign_in_error"):new(error_data))
+	end)
+end
+log("HOOK AccountService.signin installed (local orchestration; real WAN initialization)")

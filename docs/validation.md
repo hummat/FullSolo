@@ -2,7 +2,7 @@
 
 ## Current state
 
-FullSolo contains documentation and one probe mod, `mods/FullSoloProbe`, which logs backend calls and captures raw responses to a local file without changing game behavior. No backend adapter or offline runtime exists. One blocked observation run (run 5 in the [runtime record](#runtime-record)) recorded where stock sign-in fails without Fatshark connectivity. No milestone below has passed.
+FullSolo contains the observation mod `mods/FullSoloProbe` and an experimental startup adapter, `mods/FullSoloOffline`. The adapter has not run in the game. One blocked observation run (run 5 in the [runtime record](#runtime-record)) recorded where stock sign-in fails without Fatshark connectivity. No milestone below has passed.
 
 ## 1. Map the cold-boot dependencies
 
@@ -136,6 +136,15 @@ Procedure (Linux workstation commands use the existing Tailscale SSH route):
 
    Require `FullSolo effective rules: 0` and `FullSolo persistent rules: 0`, then confirm the original BetterBots order and probe absence from that order. Unblock selects the exact group and display-name prefix; it never removes another group's rules. If foreign rules already use the FullSolo group, it leaves rules without its prefix intact and Status will show them. Resolve that ownership conflict before another run. Retain the backup with the local evidence until restoration is confirmed.
 
+### Adapter run (run 6)
+
+Reuse the [blocked-boot procedure](#blocked-boot-observation-run), including its firewall inspection, cold launch, evidence collection and restoration. This is a startup-boundary experiment; mission launch, mission end and exit belong to run 7, and reaching the menu does not pass milestone 2.
+
+- Package the fresh online capture with `make package-offline OFFLINE_DATA=local/data/f16a67477a19` (substitute a new extracted directory when recapturing). Install `build/FullSoloOffline.zip` and the current probe into `mods/`. List `FullSoloOffline` first and `FullSoloProbe` second, before the other mods. Keep the dataset inside `FullSoloOffline/data/` local; the archive contains account-derived data and must not be published.
+- With the firewall block active and Steam online, cold-launch and continue once. Stop at `StateMainMenu` with the captured selected operative shown. Do not enter the hub or launch a mission. A named first unmet native dependency, such as WAN initialization, is also an acceptable experimental outcome.
+- Require zero native `Backend.initialize`, `Backend.authenticate`, `Backend.title_request` and `Backend.url_request` calls, and no gRPC connect. Every unserved request must log a denial; missing/damaged required fields must refuse startup.
+- Retain `[FullSoloOffline]` hook installation and dataset hash, routed/denied method and normalized path, native auth state, Lua identity availability, WAN result, disabled gRPC/producers, pending sign-in waits and first denied caller/state. Retain the probe's state transitions and native call lines. Log no ids, bodies or credentials. Record unresolved title synchronization waits as well as sign-in failures.
+
 ## 3. Persist separate local state
 
 After milestone 2 passes, implement the smallest local save needed to preserve a character and its loadout. Specify local progression rules before awarding rewards.
@@ -240,3 +249,13 @@ Observed:
 Shutdown and restoration: `CloseMainWindow` from the SSH session returned false, so the game was force-stopped at about 17:16:47 after a 60 s wait. The console log ends at 17:15:01; the forced stop lost the unflushed tail of the third attempt. The launcher logged exit code `0xFFFFFFFF`, wrote `crash_report.zip` and started `launcher\CrashReporter.exe` from a blocked path. CrashReporter had no TCP connection and was stopped while the block was active. The report, one 326-byte cache file, was moved into `evidence/2026-10-11-blocked/`. `Unblock` removed eight rules, and `Status` showed 0 effective and 0 persistent rules. The load order was restored from the backup, whose hash matched, and `mods/FullSoloProbe` was deleted. The backup is kept with the local evidence.
 
 The run confirms the predicted first boundary for this configuration: with Steam online and the game's processes blocked, sign-in stops inside native `Backend.authenticate` at its service-discovery request, before any Lua `title_request`. Resolving `BackendManager.authenticate` in Lua would skip that native operation. Whether later code needs native authenticated state, for example `Backend.is_authenticated` or `Backend.get_title_url` (`backend_manager.lua:312-314`), has not been tested.
+
+**2026-10-11, online capture for run 6.** Same machine and install, online, with no FullSolo firewall rules. Probe code from commit `0fc6e5e`, zip SHA-256 `1219d792…`. Load order FullSoloProbe, BetterBots, SoloPlay, Tertium4Or5. The player continued from the title screen, selected the operative for the offline run in the main menu, did not enter the hub and quit through the game's menu. Files: `evidence/2026-10-11-capture6a/console-2026-10-11-17.34.44-…log` and `capture-6a-001.jsonl` (52 MB, 176 records, every line valid JSON).
+
+Observed:
+
+- The capture holds 57 HTTP records and 119 promise results. The writes were the stock store reconcile POSTs (payments, entitlements, DLC) and `POST /matchmaker/preferredreef`.
+- It contains no JWT, bearer or party-ticket string. The only redactions are Vivox tokens, Immaterium `pemCerts`, the `invite_token` field and the standing invite code. All five characters keep their `vocation.talents` strings, the legal-data `privacy_policy` value is a number, and the item catalogue is present as a `url_request` record for its absolute CDN URL.
+- The game exited cleanly and wrote no crash report. The load order was restored from the backup, whose hash matched, `mods/FullSoloProbe` was deleted and the remote copies of the capture and backup were removed.
+
+`tools/extract_local_data.py` wrote 27 data files and a manifest to `local/data/f16a67477a19/`. Throwaway checks against that directory: the adapter router accepted it with no validation errors, served all 21 captured startup requests it routes with their recorded status, denied the Immaterium connection-info request it deliberately omits, and rejected a POST to a captured path.

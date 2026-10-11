@@ -10,5 +10,5 @@ check:
 package:
 	@mkdir -p build
 	@rm -f build/FullSoloProbe.zip
-	@cd mods && zip -9 -q -r ../build/FullSoloProbe.zip FullSoloProbe
+	@cd mods && zip -9 -q -r ../build/FullSoloProbe.zip FullSoloProbe -i '*.lua' '*.mod'
 	@unzip -l build/FullSoloProbe.zip

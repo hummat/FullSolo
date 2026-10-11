@@ -10,7 +10,7 @@ local DIR = "./../mods/FullSoloProbe/"
 local MAX_DEPTH = 24
 local SECRET_KEYS = {
 	"token", "ticket", "jwt", "password", "secret", "authorization", "cookie",
-	"credential", "signature", "policy", "key-pair", "pem", "cert",
+	"credential", "signature", "policy", "key-pair", "pem", "cert", "invite_code",
 }
 
 local file, path, open_error, seq, disabled = nil, nil, nil, 0, false
@@ -241,19 +241,37 @@ function M.write(kind, label, fields, data)
 	local head = M.encode(record)
 	local body = data ~= nil and M.encode(data) or "null"
 
-	f:write(head:sub(1, -2), ',"data":', body, "}\n")
-	f:flush()
+	local ok, err = f:write(head:sub(1, -2), ',"data":', body, "}\n")
+
+	if ok then
+		ok, err = f:flush()
+	end
+
+	if not ok then
+		-- A failed write can leave a truncated line; stop writing and report the first error.
+		f:close()
+		file, disabled, open_error = nil, true, tostring(err)
+
+		return false
+	end
 
 	return true
 end
 
--- Promise result capture: attaches handlers to a promise without replacing it.
+-- Promise result capture: attaches handlers to a promise without replacing it. Scalar results of
+-- methods named like secrets (get_your_standing_invite_code, _hot_join_ticket) are credentials.
 function M.attach(promise, kind, label, fields)
 	if type(promise) ~= "table" or type(promise.next) ~= "function" then
 		return
 	end
 
+	local secret_result = type(label) == "string" and is_secret_key(label)
+
 	promise:next(function(value)
+		if secret_result and type(value) ~= "table" and value ~= nil then
+			value = "<redacted>"
+		end
+
 		pcall(M.write, kind, label, fields, { ok = true, value = value })
 	end, function(err)
 		pcall(M.write, kind, label, fields, { ok = false, error = err })

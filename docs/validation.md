@@ -10,7 +10,7 @@ Trace Steam startup, DMF loading, account sign-in, profile hydration and entry i
 
 Acceptance: identify a concrete path for a predefined character into one normal mission, or name the exact unresolved native requirement. Source inspection must not count as a successful boot.
 
-Next development task: establish DMF's earliest load point relative to `StateTitle._check_start_requirements` and `AccountService.signin`. Then inspect whether the shipped master-item data suffices for one selected character/loadout.
+DMF load timing has a static answer in [Mod load timing](architecture.md#mod-load-timing). Next development tasks: confirm it with one logging-only run under normal online conditions, comparing the mod's first frame with the `StateTitle` and `AccountService` log lines; list the backend-interface methods called between title-screen continue and mission completion; and decide where the item definitions come from (see [Item definitions](architecture.md#item-definitions)).
 
 ## 2. Complete one mission without Fatshark connectivity
 
@@ -18,7 +18,7 @@ Use a legally obtained installation and a separate test profile. Start with one 
 
 Acceptance criteria:
 
-1. Fully quit and cold-launch the game with Fatshark-service connectivity blocked for the test environment. Record Steam's online/offline state separately. Reaching this milestone must not depend on an online login in the same process.
+1. Fully quit and cold-launch the game with Fatshark-service connectivity blocked for the test environment. Steam stays online for this milestone, because the boot-time Steam check runs before any DML-listed mod can act; record Steam's state for each run. Reaching this milestone must not depend on an online Fatshark login in the same process.
 2. Load the predefined local character and enter the existing local singleplayer mission path. Record any pre-existing caches or exported data; a warm-cache run does not prove clean-install support.
 3. Finish the mission and reach a stable end state. Capture connection attempts and confirm the run had no successful Fatshark-service connections or official account writes.
 
@@ -32,7 +32,7 @@ Acceptance: save local state, quit, relaunch under the same offline conditions a
 
 ## Later work
 
-A local hub, equipment acquisition, crafting and additional mission modes require separate acceptance criteria after the mission and save paths work. Do not implement their APIs as fake-success placeholders during startup research.
+A Steam-offline cold boot, a local hub, equipment acquisition, crafting and additional mission modes require separate acceptance criteria after the mission and save paths work. Do not implement their APIs as fake-success placeholders during startup research.
 
 ## Evidence for each runtime experiment
 
@@ -49,3 +49,5 @@ Keep raw logs, captures and account-derived data in ignored `evidence/` or `loca
 ## Initial verification record
 
 On 2026-10-11, the research session refreshed the sibling Darktide source to `ba6c148f` (1.13.2) and ran BetterBots' `make patch-check`, which reported `all engine anchors present`. This covers BetterBots' engine contracts only. The session performed no FullSolo runtime experiment, offline boot or REA installation.
+
+Later on 2026-10-11, a static reading of DML `4bd075a`, DMF `fc08c1c` and dtkit-patch `3297d28` against Darktide `ba6c148f` produced the load order in [Mod load timing](architecture.md#mod-load-timing). The Darktide installation was not available on the research workstation, so no runtime log confirms it.

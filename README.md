@@ -18,7 +18,7 @@ Use a legally obtained game installation. Keep local state separate from officia
 - [Milestones and validation](docs/validation.md): acceptance criteria and evidence required before claiming offline support.
 - [Agent instructions](AGENTS.md): scope, source discipline and safety requirements.
 
-For the sibling checkout layout, use `~/git/FullSolo`, `~/git/Darktide-Source-Code` and, optionally, `~/git/BetterBots`. The [decompiled Lua repository](https://github.com/Aussiemon/Darktide-Source-Code) is the initial mechanics reference; record its commit for each investigation.
+For the sibling checkout layout, use `~/git/FullSolo` and `~/git/Darktide-Source-Code`. The mod-tooling references live next to them: `~/git/Darktide-Mod-Loader`, `~/git/Darktide-Mod-Framework`, `~/git/darktide-mods` (SoloPlay) and `~/git/dtkit-patch`; `~/git/BetterBots` is optional. The [decompiled Lua repository](https://github.com/Aussiemon/Darktide-Source-Code) is the initial mechanics reference; record its commit for each investigation.
 
 Read the architecture notes before installing tools or writing an adapter. Trace a specific missing dependency first. REA/Ghidra is an option for native boundaries that the Lua cannot explain, not a prerequisite for this repository.
 

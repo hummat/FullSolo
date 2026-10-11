@@ -129,4 +129,17 @@ Observed:
 - Write requests across the session: Steam payment, entitlement and DLC reconciliation POSTs, a `PUT /data/<id>/account/data/core` on character selection, and matchmaker POSTs for the preferred region and queue tickets. None came from the mission itself.
 - The only error line came from Tertium4Or5 (`hook` on a missing `generate_random_name`), unrelated to the probe.
 
-Still not covered: mission completion, the session report, `/fs_trace` output and **Exit to main menu**.
+Still not covered at run 2: mission completion, the session report, `/fs_trace` output and **Exit to main menu**.
+
+**2026-10-11, FullSoloProbe run 3.** Same machine, load order and install. Probe from commit `5daec55` (raw JSONL capture), zip SHA-256 `8cae16e8…`. The game loaded the online hub five times. The first four hub sessions ended within two minutes with reason `exit_to_main_menu`; the log does not show whether the player chose these exits. From the fifth hub the player started the SoloPlay mission `cm_archives`, ran `/fs_items`, `/fs_items level` and `/fs_dump`, lost the mission, ran `/fs_trace` and `/fs_dump` on the end screen, returned to the hub, took **Exit to main menu** and quit. Log: `evidence/2026-10-11-probe/console-2026-10-11-15.47.52-d172c48a-…log`.
+
+Observed:
+
+- The capture file was never written. The log shows `CAPTURE file=nil` and `DUMP wrote  to nil`; the probe reports a nil path only when it finds no global `io` library. DML keeps its own reference in `Mods.lua.io` (`binaries/mod_loader:19-33`). The probe now opens the file through `Mods.lua.io` and logs the open error. That fix has passed a mock test with global `io` removed but has not run in the game.
+- From mission start to the end screen, the only backend request was `GET /data/<id>/characters/<id>/contracts/current`. `/fs_items` again returned 0 item rows and `/fs_items level` returned 190.
+- Mission end: `GameModeCoopCompleteObjective` logged `result: lost` and called `fetch_session_report` with `session_id: nil`. `ProgressionManager` logged `invalid host_type singleplay`, so `_should_use_dummy_session_report` (`progression_manager.lua:168-186`) chose the dummy report, which SoloPlay replaces (`SoloPlay/workarounds/session_report.lua:62`). `session_report_success` followed without any backend request. The game then entered `StateGameScore`.
+- The first backend request after mission end was `POST /matchmaker/queueticket` in `StateGameScore`, through `PartyImmateriumManager`/gRPC `latched_hub_server_matchmaking`. `StateMissionServerExit` then requested `GET /hub/sessions/<session>/serverdetails` and hot-joined the hub. Loading the hub fetched difficulty, access, campaigns, Havoc, track state, mail, account data, narrative, progression, characters, contracts, commendation rewards and tracks.
+- **Exit to main menu** from the hub (`StateExitToMainMenu`, then `StateMainMenu`) requested `GET /data/<id>/progression`, `/characters`, `/account/data/core` and `/matchmaker/regions`. It sent no write request.
+- `/fs_trace` reported 698 labels and about 15.7 million calls. `TRACE` lines are capped, so the log does not list every label.
+
+Still not covered: raw response bodies, profile and session-report contents, and **Exit to main menu** taken directly from the mission end screen.

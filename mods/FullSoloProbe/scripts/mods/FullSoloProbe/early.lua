@@ -678,7 +678,13 @@ end
 
 -- Install.
 log("DESCRIPTOR FRAME_INDEX=%s HAS_STEAM=%s steam_connected=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(rawget(_G, "HAS_STEAM")), steam_connected())
-log("CAPTURE file=%s", capture and tostring(capture.path()) or "disabled")
+if capture then
+	local capture_path, capture_error = capture.path()
+
+	log("CAPTURE file=%s error=%s", tostring(capture_path), tostring(capture_error))
+else
+	log("CAPTURE disabled: capture.lua did not load")
+end
 pcall(hook_change_state)
 pcall(hook_title)
 pcall(hook_signin)

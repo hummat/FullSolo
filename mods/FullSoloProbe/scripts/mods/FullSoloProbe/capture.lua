@@ -13,7 +13,7 @@ local SECRET_KEYS = {
 	"credential", "signature", "policy", "key-pair", "pem", "cert",
 }
 
-local file, path, seq, disabled = nil, nil, 0, false
+local file, path, open_error, seq, disabled = nil, nil, nil, 0, false
 local context = function()
 	return nil, nil
 end
@@ -176,10 +176,13 @@ local function open()
 		return file
 	end
 
-	local io_lib = rawget(_G, "io")
+	-- Run 3 found no global io at descriptor time; DML keeps a reference in Mods.lua.io (binaries/mod_loader:19-33).
+	local mods = rawget(_G, "Mods")
+	local io_lib = type(mods) == "table" and type(mods.lua) == "table" and mods.lua.io or rawget(_G, "io")
 
 	if type(io_lib) ~= "table" or type(io_lib.open) ~= "function" then
 		disabled = true
+		open_error = "no io library"
 
 		return nil
 	end
@@ -191,8 +194,11 @@ local function open()
 		if existing then
 			existing:close()
 		else
-			file = io_lib.open(candidate, "w")
+			local err
+
+			file, err = io_lib.open(candidate, "w")
 			path = candidate
+			open_error = err
 
 			break
 		end
@@ -206,7 +212,7 @@ end
 function M.path()
 	open()
 
-	return path
+	return path, open_error
 end
 
 function M.set_context(fn)

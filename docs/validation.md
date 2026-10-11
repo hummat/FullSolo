@@ -144,7 +144,7 @@ Acceptance: save local state, quit, relaunch under the same offline conditions a
 
 ## Later work
 
-A Steam-offline cold boot, a local hub, equipment acquisition, crafting and additional mission modes require separate acceptance criteria after the mission and save paths work. Do not implement their APIs as fake-success placeholders during startup research.
+A Steam-offline cold boot, a local hub, equipment acquisition, crafting, additional mission modes and co-op with friends without Fatshark matchmaking require separate acceptance criteria after the mission and save paths work. Do not implement their APIs as fake-success placeholders during startup research.
 
 ## Evidence for each runtime experiment
 

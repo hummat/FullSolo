@@ -4,9 +4,13 @@ FullSolo investigates a fully offline, locally hosted Darktide game loop for gam
 
 The repository holds source research, a validation plan and a probe mod (`mods/FullSoloProbe`) that logs backend calls and captures raw responses to a local file. There is no FullSolo game implementation yet, and offline startup has not been demonstrated. SoloPlay supplies an existing local mission path; it still does not establish an offline cold boot or persistent local progression.
 
-## Scope
+## Goal and scope
 
-Start with startup dependencies and a single predefined character/loadout. After a successful offline mission, investigate separate local saves and progression. Hub services, shops and crafting come later, when the mission path works.
+While Fatshark's services run, SoloPlay and BetterBots already provide solo missions with capable bots, but without rewards. FullSolo adds two things: independence from those services, so the game keeps working through outages and after a shutdown, and persistent local progression (experience, materials and loadout changes) kept in a separate local save. Co-op with friends without Fatshark's matchmaking is a later goal; Realms Server is the first prior art to study ([architecture notes](docs/architecture.md#prior-art)).
+
+Work starts with startup dependencies and one character imported from the player's own online data. Local saves and progression follow once an offline mission passes. Hub services, shops and crafting come after that.
+
+Progress earned locally stays local. Moving it to the official account would mean submitting rewards that Fatshark's servers never granted, which the rules below exclude and which would put that account at risk.
 
 FullSolo is independent of [BetterBots](https://github.com/hummat/BetterBots). Keep its development and deployment separate; BetterBots is an optional bot-behavior mod, not an offline backend.
 

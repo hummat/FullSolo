@@ -23,10 +23,10 @@ make check      # luajit parse + luacheck
 make package    # build/FullSoloProbe.zip
 ```
 
-On the test machine:
+On the test machine (on AirGPU, do steps 1, 2 and 6 over SSH following the Tailscale route in `../BetterBots/docs/dev/remote-validation.md`):
 
-1. Extract `FullSoloProbe.zip` into the game's `mods/` directory. DML and DMF must already be installed; run `toggle_darktide_mods.bat` if mods are disabled.
-2. Put `FullSoloProbe` on the first line of `mods/mod_load_order.txt`, above SoloPlay and every other mod. Only the first-listed descriptor runs before `StateTitle.on_enter`.
+1. Extract `FullSoloProbe.zip` into the game's `mods/` directory. DML and DMF must already be installed and `bundle/bundle_database.data` patched (`tools\dtkit-patch.exe --patch .\bundle`; `toggle_darktide_mods.bat` prompts, so avoid it over SSH).
+2. Make `FullSoloProbe` the first mod entry in `mods/mod_load_order.txt`, above SoloPlay and every other mod. DML skips `--` comment lines. Only the first-listed descriptor runs before `StateTitle.on_enter`, so this needs its own cold boot, separate from BetterBots' load-order runs.
 3. Cold-launch normally with Steam and Fatshark services online. Continue past the title screen and wait for the main menu.
 4. Start an ordinary mission through SoloPlay. In mission chat, enter `/fs_mark mission start`, then `/fs_items`, and wait for the `FullSoloProbe items:` echo (at most 120 s).
 5. Finish the mission. Before leaving, enter `/fs_trace`. Take **Exit to main menu**, wait for the menu, then quit the game.

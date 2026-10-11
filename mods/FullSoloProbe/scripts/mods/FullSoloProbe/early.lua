@@ -37,7 +37,10 @@ local function log(fmt, ...)
 		msg = "<log format error>"
 	end
 
-	print(string.format("[FullSoloProbe] f=%s st=%s %s", tostring(rawget(_G, "FRAME_INDEX")), tostring(state.current_state or "-"), msg))
+	local line = string.format("[FullSoloProbe] f=%s st=%s %s", tostring(rawget(_G, "FRAME_INDEX")), tostring(state.current_state or "-"), msg)
+
+	-- Darktide's print uses its message as a format string (scripts/foundation/utilities/log.lua:277-281).
+	print((line:gsub("%%", "%%%%")))
 end
 
 state.log = log

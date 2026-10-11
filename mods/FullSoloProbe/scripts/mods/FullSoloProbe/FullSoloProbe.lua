@@ -132,7 +132,10 @@ local function report_items(results, elapsed)
 	mod:echo(string.format("FullSoloProbe items: %d rows, %d decoded, %d releasable, %d fallback; %s", rows, decoded, releasable, fallback, summary))
 end
 
-mod:command("fs_items", "FullSoloProbe: query the local Metadata database for item rows", function()
+-- Optional type argument (e.g. /fs_items level) checks that Metadata answers at all.
+mod:command("fs_items", "FullSoloProbe: count local Metadata rows of a type (default item)", function(query_type)
+	query_type = query_type or "item"
+
 	if items_query then
 		mod:echo("FullSoloProbe items: query already running")
 
@@ -149,7 +152,7 @@ mod:command("fs_items", "FullSoloProbe: query the local Metadata database for it
 	end
 
 	local ok, handle = pcall(Metadata.execute_query_deferred, {
-		type = "item",
+		type = query_type,
 	}, {
 		include_properties = true,
 	})
@@ -167,7 +170,7 @@ mod:command("fs_items", "FullSoloProbe: query the local Metadata database for it
 		elapsed = 0,
 	}
 
-	log("ITEMS query started handle_type=%s", type(handle))
+	log("ITEMS query started type=%s handle_type=%s", query_type, type(handle))
 end)
 
 mod.update = function(dt)

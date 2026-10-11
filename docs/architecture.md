@@ -98,9 +98,9 @@ No public Darktide backend emulator or offline-boot mod was found as of 2026-10-
 
 ## Unresolved questions
 
-- Does a runtime log confirm the static load order in [Mod load timing](#mod-load-timing), including descriptor execution before `StateTitle.on_enter`?
-- Does the retail `Metadata` database contain `type = "item"` rows, or must item definitions come from a capture of the user's own online session?
-- Which backend calls (interface methods, manager-level requests, native authentication and gRPC) does the path from title screen to mission completion make?
+- The first FullSoloProbe run (see [validation](validation.md#runtime-record)) confirmed the static load order: the first-listed descriptor ran on engine frame 35, `StateTitle.on_enter` ran later on the same frame with the hook already installed, and the DMF script ran on frame 36. `FRAME_INDEX` counts engine frames from process start, so its numbers differ from the `StateGame.update` frames in the table.
+- In that run, the retail `type = "item"` query returned 0 rows in one frame while the downloaded master-item cache held 13,348 entries. A `type = "level"` control query has not run yet, so the 0 does not yet rule out an empty or unavailable `Metadata` database at that point. Until it does, assume item definitions must come from a capture of the user's own online session.
+- Which backend calls does the path from the end of the mission back to the main menu make? The first run covers title, sign-in, main menu, online hub and SoloPlay mission load; the player quit before completing the mission.
 - What identity/profile state do native systems require before player creation and mission loading?
 - Can one normal mission start and finish without Immaterium, online stats or reward claiming?
 - Can local state persist across process restarts without touching official account storage?

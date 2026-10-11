@@ -28,7 +28,7 @@ On the test machine (on AirGPU, do steps 1, 2 and 6 over SSH following the Tails
 1. Extract `FullSoloProbe.zip` into the game's `mods/` directory. DML and DMF must already be installed and `bundle/bundle_database.data` patched (`tools\dtkit-patch.exe --patch .\bundle`; `toggle_darktide_mods.bat` prompts, so avoid it over SSH).
 2. Make `FullSoloProbe` the first mod entry in `mods/mod_load_order.txt`, above SoloPlay and every other mod. DML skips `--` comment lines. Only the first-listed descriptor runs before `StateTitle.on_enter`, so this needs its own cold boot, separate from BetterBots' load-order runs.
 3. Cold-launch normally with Steam and Fatshark services online. Continue past the title screen and wait for the main menu.
-4. Start an ordinary mission through SoloPlay. In mission chat, enter `/fs_mark mission start`, then `/fs_items`, and wait for the `FullSoloProbe items:` echo (at most 120 s).
+4. Start an ordinary mission through SoloPlay. In mission chat, enter `/fs_mark mission start`, then `/fs_items`, and wait for the `FullSoloProbe items:` echo (at most 120 s). Then run `/fs_items level` as a control: a non-zero level count shows that `Metadata` answers queries at that point.
 5. Finish the mission. Before leaving, enter `/fs_trace`. Take **Exit to main menu**, wait for the menu, then quit the game.
 6. Copy the newest `%APPDATA%\Fatshark\Darktide\console_logs\console-*.log` into ignored `evidence/` and filter lines containing `[FullSoloProbe]`.
 
@@ -90,3 +90,20 @@ On 2026-10-11, the research session refreshed the sibling Darktide source to `ba
 Later on 2026-10-11, a static reading of DML `4bd075a`, DMF `fc08c1c` and dtkit-patch `3297d28` against Darktide `ba6c148f` produced the load order in [Mod load timing](architecture.md#mod-load-timing). The Darktide installation was not available on the research workstation, so no runtime log confirms it.
 
 On 2026-10-11, a GPT-6 Astra review of commit `170b3d4` found three errors in the static reading, all confirmed against source: the data services hold a second `BackendInterface` instance, sign-in also crosses native authentication and a manager-level settings request outside the interface clients, and a first-listed mod's `.mod` descriptor executes before `StateTitle.on_enter`. Online scouts found that retail expedition code queries the native `Metadata` database for levels, and that no Darktide offline-backend project exists. `docs/architecture.md` carries the corrections.
+
+## Runtime record
+
+**2026-10-11, FullSoloProbe run 1.** AirGPU Windows 10 machine, Steam online, Darktide with `bundle_database.data` patched by dtkit-patch. FullSolo commit `8df3fe8`, zip SHA-256 `ee7db3a6…`. Load order: FullSoloProbe, BetterBots, SoloPlay, Tertium4Or5. Installed over SSH as described above. The player signed in, entered the online hub, started a SoloPlay mission, ran `/fs_mark mission start`, `/fs_items` and `/fs_trace`, then quit from inside the mission. The raw log is in ignored `evidence/2026-10-11-probe/`.
+
+Observed:
+
+- The descriptor logged `FRAME_INDEX=35 HAS_STEAM=true steam_connected=true`. `TITLE StateTitle.on_enter is_booting=true` followed on frame 35, and the DMF script reported `title_hook_fired=true` on frame 36. This confirms the static order in [Mod load timing](architecture.md#mod-load-timing).
+- The tracer wrapped 1,524 functions across 82 targets. Only `Managers.eac_client` and the native `EOS` table were absent. The log contains no Lua errors from the game or the probe apart from the `fs_trace` failure below.
+- `AccountService.signin` resolved with a table 10 s after it started. In order, sign-in reached native `Backend.initialize`/`authenticate`, then native `Backend.title_request` (time sync), then manager requests for account migrations, game version, game settings, master-item metadata, Immaterium connection info, crafting costs, Havoc settings and Steam payment reconciliation, then `Backend.url_request` (item catalogue), profile fetches (characters, progression, gear, account data, traits) and the gRPC Immaterium connect and presence streams. These calls match [the dependency map](dependency-map.md), phase 2.
+- The main menu added region latency, party join and invite over gRPC, narrative, tracks, rewards, wallets, social lists, mail, surveys, DLC reconciliation and news images. Entering the hub went through `/matchmaker/queueticket` and hub server details, then mission-board, campaign, contract and statistics requests during hub loading.
+- Loading the SoloPlay mission from the hub introduced no backend request label that had not already appeared. The tracer logs only the first three calls per label, so repeated calls during mission load are counted in `fs_trace` totals but not timed.
+- `/fs_items` returned 0 `type = "item"` rows within one frame; the master-item cache held 13,348 entries.
+- Quitting posted a final telemetry batch through native `Backend.send_telemetry_events`.
+- `/fs_trace` failed with `invalid option '%252' to 'format'`. Darktide's `print` uses its message as a format string, and a label containing `%` broke it, which probably also dropped the `CALL` lines whose labels contained `%`. The probe now escapes `%` before printing.
+
+Not covered: mission completion, the session report and **Exit to main menu**. The next run should finish a mission, run `/fs_items level` as a control for the 0-row item result, and run `/fs_trace` before exiting to the main menu.

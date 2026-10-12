@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Boundary test for tools/darktide-netblock.sh. Block, status and unblock run as
-# namespace root inside a private user+network namespace, so the host ruleset is
-# never touched. Needs unprivileged user namespaces, nft, python3 and a systemd
-# user session; it starts and stops the user slice fullsolotest.slice.
+# Boundary test for tools/darktide-netblock.sh. Everything runs inside a private
+# user+network namespace, so the host ruleset is never touched: block, status and
+# unblock as namespace root, launch as the invoking uid in a nested user
+# namespace. Needs unprivileged user namespaces, nft, python3, flock and a
+# systemd user session; it starts and stops the user slice fullsolotest.slice.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,6 +12,7 @@ slice=fullsolotest.slice
 uid=$(id -u)
 tmp=$(mktemp -d)
 export FULLSOLO_NETBLOCK_SLICE=$slice FULLSOLO_NETBLOCK_STATE=$tmp/state XDG_STATE_HOME=$tmp
+state=$FULLSOLO_NETBLOCK_STATE
 failures=0
 ns=''
 
@@ -50,28 +52,39 @@ for _ in $(seq 100); do
 	sleep 0.02
 done
 as_ns_root() { nsenter --preserve-credentials -U -n -t "$ns" env SUDO_UID="$uid" "$@"; }
+# The invoking uid inside the test network namespace, where launch's probe runs.
+as_user() {
+	nsenter --preserve-credentials -U -n -t "$ns" \
+		unshare --user --map-user="$uid" --map-group="$(id -g)" "$@"
+}
 as_ns_root ip link set lo up
 as_ns_root ip link add d0 type dummy
 as_ns_root ip addr add 10.99.0.1/24 dev d0
+as_ns_root ip -6 addr add fd00:99::1/64 dev d0 nodad
 as_ns_root ip link set d0 up
+as_ns_root ip route add default dev d0
+as_ns_root ip -6 route add default dev d0
 as_ns_root nft add table inet unrelated
 
 # Prints "sent" or "error <errno>"; an nftables output drop reports EPERM (1).
 send='import socket, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s = socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET, socket.SOCK_DGRAM)
 try:
     s.sendto(b"x", (sys.argv[1], 9))
     print("sent")
 except OSError as e:
     print("error", e.errno)'
-in_ns() { nsenter --preserve-credentials -U -n -t "$ns" "$@"; }
 start_sleeper() {
 	systemd-run --user --quiet --slice="$slice" --unit=fullsolotest-sleeper.service sleep 60
 }
+launch_refused() {
+	rm -f "$tmp/ran"
+	expect_refused "$1" as_user "$script" launch touch "$tmp/ran"
+	[[ ! -e $tmp/ran ]] || fail "$1: the command ran"
+}
 
 expect_refused "block without root" "$script" block
-expect_refused "launch without block state" "$script" launch touch "$tmp/ran"
-[[ ! -e $tmp/ran ]] || fail "refused launch still ran its command"
+launch_refused "launch without block state"
 systemctl --user stop "$slice" 2>/dev/null || true
 expect_refused "block without the slice" as_ns_root "$script" block
 
@@ -84,26 +97,47 @@ expect_ok "block" as_ns_root "$script" block
 expect_ok "status after block" as_ns_root "$script" status
 expect_refused "second block" as_ns_root "$script" block
 
-expect_output "external send from the blocked slice" "error 1" \
-	"$script" launch nsenter --preserve-credentials -U -n -t "$ns" python3 -c "$send" 10.99.0.2
-expect_output "loopback send from the blocked slice" "sent" \
-	"$script" launch nsenter --preserve-credentials -U -n -t "$ns" python3 -c "$send" 127.0.0.1
-expect_output "external send outside the slice" "sent" in_ns python3 -c "$send" 10.99.0.2
+expect_output "external IPv4 send from the blocked slice" "error 1" as_user "$script" launch python3 -c "$send" 10.99.0.2
+expect_output "external IPv6 send from the blocked slice" "error 1" as_user "$script" launch python3 -c "$send" fd00:99::2
+expect_output "loopback send from the blocked slice" "sent" as_user "$script" launch python3 -c "$send" 127.0.0.1
+expect_output "external send outside the slice" "sent" as_user python3 -c "$send" 10.99.0.2
+
+# Locks: launch inside the slice and unblock exclude each other.
+exec {held}<"$state"
+flock -x "$held"
+launch_refused "launch while unblock holds the lock"
+exec {held}<&-
+exec {held}<"$state"
+flock -s "$held"
+expect_refused "unblock while a launch holds the lock" as_ns_root "$script" unblock
+exec {held}<&-
 
 start_sleeper
 expect_refused "unblock with processes in the slice" as_ns_root "$script" unblock
 systemctl --user stop fullsolotest-sleeper.service
 
+# An altered table: status must notice, and launch's probe must refuse.
+as_ns_root nft insert rule inet fullsolo_netblock output counter accept
+expect_refused "status with an accept rule in the table" as_ns_root "$script" status
+launch_refused "launch with an accept rule in the table"
+
+# A table removed behind the state file's back (for example a firewall reload).
+as_ns_root nft delete table inet fullsolo_netblock
+expect_refused "status with the table deleted" as_ns_root "$script" status
+launch_refused "launch with the table deleted"
+expect_ok "unblock with the table deleted" as_ns_root "$script" unblock
+
+expect_ok "block again" as_ns_root "$script" block
 systemctl --user restart "$slice"
-expect_refused "launch after the slice changed its cgroup id" "$script" launch touch "$tmp/ran"
-[[ ! -e $tmp/ran ]] || fail "launch ran its command into a stale block"
+launch_refused "launch after the slice changed its cgroup id"
+grep -q 'slice restarted since block' "$tmp/fullsolo-netblock.log" || fail "launch did not name the restarted slice"
 expect_refused "status after the slice changed its cgroup id" as_ns_root "$script" status
 
 expect_ok "unblock" as_ns_root "$script" unblock
 expect_refused "nftables table after unblock" as_ns_root nft list table inet fullsolo_netblock
-[[ ! -e $FULLSOLO_NETBLOCK_STATE ]] || fail "state file left after unblock"
+[[ ! -e $state ]] || fail "state file left after unblock"
 expect_ok "unrelated table kept by unblock" as_ns_root nft list table inet unrelated
-expect_refused "launch after unblock" "$script" launch touch "$tmp/ran"
+launch_refused "launch after unblock"
 
 # A table left behind without its state file (for example a failed state write).
 as_ns_root nft add table inet fullsolo_netblock

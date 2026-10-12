@@ -12,6 +12,8 @@
 # nftables resolves the slice path to a cgroup id when the rule is added. A
 # restarted slice gets a new id and the rule silently stops matching, so block
 # records the id and launch refuses to start the game unless it still matches.
+# Launch also checks from inside the slice that one probe datagram is rejected,
+# because the state file alone cannot show that the table still exists.
 set -euo pipefail
 
 # Overrides exist for tests/test_netblock.sh only.
@@ -41,6 +43,25 @@ slice_processes() {
 	find "$1" -name cgroup.procs -exec cat {} + | while read -r pid; do
 		ps -o pid=,comm= -p "$pid" || true
 	done
+}
+
+# The complete table for a slice cgroup path relative to /sys/fs/cgroup. Status
+# compares `nft -s list` against this text, so any added rule, changed verdict
+# or changed hook makes the block inconsistent.
+ruleset() {
+	cat <<EOF
+table inet $TABLE {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		oifname != "lo" socket cgroupv2 level 4 "$1" counter drop
+	}
+
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname != "lo" socket cgroupv2 level 4 "$1" counter drop
+	}
+}
+EOF
 }
 
 require_root() {
@@ -107,8 +128,8 @@ status() {
 	if [[ -e $STATE ]]; then
 		[[ -d $dir ]] || problems+=("slice missing")
 		[[ ! -d $dir || $(stat -c %i "$dir") == "$state_id" ]] || problems+=("slice cgroup id changed since block")
-		(($(grep -cF "socket cgroupv2 level 4 \"$cg\"" <<<"$rules") == 2)) ||
-			problems+=("expected 2 rules matching $cg")
+		[[ -z $rules || $(nft -s list table inet "$TABLE") == "$(ruleset "$cg")" ]] ||
+			problems+=("table differs from the expected ruleset")
 	else
 		problems+=("nftables table present without state file")
 	fi
@@ -134,18 +155,7 @@ block() {
 		die "processes already run in $SLICE: quit the game before block"
 	fi
 	id=$(stat -c %i "$dir")
-	nft -f - <<EOF
-table inet $TABLE {
-	chain output {
-		type filter hook output priority filter; policy accept;
-		oifname != "lo" socket cgroupv2 level 4 "$cg" counter drop
-	}
-	chain input {
-		type filter hook input priority filter; policy accept;
-		iifname != "lo" socket cgroupv2 level 4 "$cg" counter drop
-	}
-}
-EOF
+	ruleset "$cg" | nft -f -
 	if [[ $(stat -c %i "$dir") != "$id" ]]; then
 		nft delete table inet "$TABLE"
 		die "slice restarted during block; table removed, run block again"
@@ -160,8 +170,16 @@ EOF
 
 unblock() {
 	require_root unblock
-	local uid dir
-	if read_state; then uid=$state_uid; else uid=$(sudo_uid); fi
+	local uid dir lock
+	if read_state; then
+		uid=$state_uid
+		# Exclusive against the shared lock that launch takes inside the slice;
+		# held until this process exits, past the removal below.
+		exec {lock}<"$STATE"
+		flock -x -n "$lock" || die "a launch is starting or the game still holds the block: quit it first"
+	else
+		uid=$(sudo_uid)
+	fi
 	dir=$(slice_dir "$uid")
 	if [[ -d $dir ]] && populated "$dir"; then
 		slice_processes "$dir" >&2
@@ -184,20 +202,49 @@ refuse() {
 	exit 1
 }
 
-launch() {
-	local uid dir id
-	uid=$(id -u)
-	((uid != 0)) || die "launch runs as the Steam user, not root"
-	(($#)) || die "usage: $0 launch COMMAND..."
+# Refuses unless the recorded block belongs to this user's current slice; sets dir.
+check_state() {
+	local id
 	read_state || refuse "no block state ($STATE): run 'sudo $0 block' first"
 	[[ $state_slice == "$SLICE" ]] || refuse "state names $state_slice, expected $SLICE"
-	[[ $state_uid == "$uid" ]] || refuse "block was made for uid $state_uid, not $uid"
-	dir=$(slice_dir "$uid")
+	[[ $state_uid == "$1" ]] || refuse "block was made for uid $state_uid, not $1"
+	dir=$(slice_dir "$1")
 	[[ -d $dir ]] || refuse "slice $SLICE no longer exists: unblock, start the slice, block again"
 	id=$(stat -c %i "$dir")
 	[[ $id == "$state_id" ]] || refuse "slice restarted since block (cgroup id $id, blocked $state_id): unblock, then block again"
-	log "launching in $SLICE (cgroup id $id): $*"
-	exec systemd-run --user --scope --quiet --slice="$SLICE" -- "$@"
+}
+
+# Sends one UDP datagram to documentation-only addresses (RFC 5737, RFC 3849).
+# The block must reject IPv4 locally with EPERM; IPv6 must not leave either.
+probe_block() {
+	local err
+	if err=$(LC_ALL=C bash -c 'printf x >/dev/udp/192.0.2.1/9' 2>&1); then return 1; fi
+	[[ $err == *"Operation not permitted"* ]] || return 1
+	! LC_ALL=C bash -c 'printf x >/dev/udp/2001:db8::1/9' 2>/dev/null
+}
+
+launch() {
+	local uid dir
+	uid=$(id -u)
+	((uid != 0)) || die "launch runs as the Steam user, not root"
+	(($#)) || die "usage: $0 launch COMMAND..."
+	check_state "$uid"
+	exec systemd-run --user --scope --quiet --slice="$SLICE" -- "$0" in-scope "$@"
+}
+
+# Second half of launch, already inside the slice, so unblock's populated check
+# now refuses. The shared lock covers the window where unblock saw an empty
+# slice but has not removed the block yet; the game inherits the descriptor.
+in_scope() {
+	local uid dir lock
+	uid=$(id -u)
+	[[ -e $STATE ]] || refuse "block state disappeared before the game started"
+	exec {lock}<"$STATE"
+	flock -s -n "$lock" || refuse "unblock is running"
+	check_state "$uid"
+	probe_block || refuse "probe datagram was not rejected: the block is missing or altered, run 'sudo $0 status'"
+	log "launching in $SLICE (cgroup id $state_id, probe rejected): $*"
+	exec "$@"
 }
 
 action=${1:-}
@@ -205,5 +252,6 @@ shift || true
 case $action in
 	block | unblock | status) "$action" ;;
 	launch) launch "$@" ;;
+	in-scope) in_scope "$@" ;;
 	*) die "usage: $0 block|unblock|status|launch COMMAND..." ;;
 esac

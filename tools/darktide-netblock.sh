@@ -21,6 +21,10 @@ SLICE=${FULLSOLO_NETBLOCK_SLICE:-fullsolo.slice}
 STATE=${FULLSOLO_NETBLOCK_STATE:-/run/fullsolo-netblock.state}
 LOG=${XDG_STATE_HOME:-$HOME/.local/state}/fullsolo-netblock.log
 TABLE=fullsolo_netblock
+# Block and unblock hold this exclusively for their whole run; launch holds it
+# shared from inside the slice. It is never removed, so every lifecycle
+# operation locks the same file whether or not a block exists.
+LOCK=$STATE.lock
 
 die() {
 	echo "darktide-netblock: $*" >&2
@@ -141,8 +145,16 @@ status() {
 	echo "verdict: blocked"
 }
 
+lock_exclusive() {
+	local fd
+	exec {fd}>>"$LOCK"
+	chmod 644 "$LOCK"
+	flock -x -n "$fd" || die "another block or unblock is running, or a launched game holds the lock: quit it first"
+}
+
 block() {
 	require_root block
+	lock_exclusive
 	local uid dir cg id tmp
 	uid=$(sudo_uid)
 	[[ ! -e $STATE ]] || die "state file exists ($STATE): run status, then unblock"
@@ -170,16 +182,9 @@ block() {
 
 unblock() {
 	require_root unblock
-	local uid dir lock
-	if read_state; then
-		uid=$state_uid
-		# Exclusive against the shared lock that launch takes inside the slice;
-		# held until this process exits, past the removal below.
-		exec {lock}<"$STATE"
-		flock -x -n "$lock" || die "a launch is starting or the game still holds the block: quit it first"
-	else
-		uid=$(sudo_uid)
-	fi
+	lock_exclusive
+	local uid dir
+	if read_state; then uid=$state_uid; else uid=$(sudo_uid); fi
 	dir=$(slice_dir "$uid")
 	if [[ -d $dir ]] && populated "$dir"; then
 		slice_processes "$dir" >&2
@@ -214,13 +219,17 @@ check_state() {
 	[[ $id == "$state_id" ]] || refuse "slice restarted since block (cgroup id $id, blocked $state_id): unblock, then block again"
 }
 
-# Sends one UDP datagram to documentation-only addresses (RFC 5737, RFC 3849).
-# The block must reject IPv4 locally with EPERM; IPv6 must not leave either.
+# Supplementary to status, which compares the exact table: catches a block that
+# was removed or flushed after status ran. One UDP datagram goes to each
+# documentation-only address (RFC 5737, RFC 3849) and must be rejected locally
+# with EPERM. ENETUNREACH is accepted for IPv6 only: with no matching route at
+# all, no IPv6 datagram can leave.
 probe_block() {
 	local err
 	if err=$(LC_ALL=C bash -c 'printf x >/dev/udp/192.0.2.1/9' 2>&1); then return 1; fi
 	[[ $err == *"Operation not permitted"* ]] || return 1
-	! LC_ALL=C bash -c 'printf x >/dev/udp/2001:db8::1/9' 2>/dev/null
+	if err=$(LC_ALL=C bash -c 'printf x >/dev/udp/2001:db8::1/9' 2>&1); then return 1; fi
+	[[ $err == *"Operation not permitted"* || $err == *"Network is unreachable"* ]]
 }
 
 launch() {
@@ -233,14 +242,14 @@ launch() {
 }
 
 # Second half of launch, already inside the slice, so unblock's populated check
-# now refuses. The shared lock covers the window where unblock saw an empty
-# slice but has not removed the block yet; the game inherits the descriptor.
+# now refuses. The shared lock covers the window where block or unblock is
+# still changing the table; the game inherits the descriptor.
 in_scope() {
 	local uid dir lock
 	uid=$(id -u)
-	[[ -e $STATE ]] || refuse "block state disappeared before the game started"
-	exec {lock}<"$STATE"
-	flock -s -n "$lock" || refuse "unblock is running"
+	[[ -e $LOCK ]] || refuse "no lock file ($LOCK): run 'sudo $0 block' first"
+	exec {lock}<"$LOCK"
+	flock -s -n "$lock" || refuse "block or unblock is running"
 	check_state "$uid"
 	probe_block || refuse "probe datagram was not rejected: the block is missing or altered, run 'sudo $0 status'"
 	log "launching in $SLICE (cgroup id $state_id, probe rejected): $*"

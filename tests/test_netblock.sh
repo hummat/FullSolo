@@ -102,12 +102,12 @@ expect_output "external IPv6 send from the blocked slice" "error 1" as_user "$sc
 expect_output "loopback send from the blocked slice" "sent" as_user "$script" launch python3 -c "$send" 127.0.0.1
 expect_output "external send outside the slice" "sent" as_user python3 -c "$send" 10.99.0.2
 
-# Locks: launch inside the slice and unblock exclude each other.
-exec {held}<"$state"
+# Locks: block/unblock (exclusive) and launch inside the slice (shared) exclude each other.
+exec {held}<"$state.lock"
 flock -x "$held"
-launch_refused "launch while unblock holds the lock"
+launch_refused "launch while block or unblock holds the lock"
 exec {held}<&-
-exec {held}<"$state"
+exec {held}<"$state.lock"
 flock -s "$held"
 expect_refused "unblock while a launch holds the lock" as_ns_root "$script" unblock
 exec {held}<&-
@@ -116,10 +116,13 @@ start_sleeper
 expect_refused "unblock with processes in the slice" as_ns_root "$script" unblock
 systemctl --user stop fullsolotest-sleeper.service
 
-# An altered table: status must notice, and launch's probe must refuse.
-as_ns_root nft insert rule inet fullsolo_netblock output counter accept
-expect_refused "status with an accept rule in the table" as_ns_root "$script" status
-launch_refused "launch with an accept rule in the table"
+# IPv6 let through while 2001:db8::/32 alone is unreachable: status must notice,
+# and the probe must not count "No route to host" as a block.
+as_ns_root nft insert rule inet fullsolo_netblock output meta nfproto ipv6 accept
+as_ns_root ip -6 route add unreachable 2001:db8::/32
+expect_refused "status with an IPv6 accept rule in the table" as_ns_root "$script" status
+launch_refused "launch with IPv6 let through"
+as_ns_root ip -6 route del unreachable 2001:db8::/32
 
 # A table removed behind the state file's back (for example a firewall reload).
 as_ns_root nft delete table inet fullsolo_netblock
@@ -138,6 +141,11 @@ expect_refused "nftables table after unblock" as_ns_root nft list table inet ful
 [[ ! -e $state ]] || fail "state file left after unblock"
 expect_ok "unrelated table kept by unblock" as_ns_root nft list table inet unrelated
 launch_refused "launch after unblock"
+exec {held}<"$state.lock"
+flock -s "$held"
+expect_refused "block while a launch holds the lock" as_ns_root "$script" block
+expect_refused "unblock without state while a launch holds the lock" as_ns_root "$script" unblock
+exec {held}<&-
 
 # A table left behind without its state file (for example a failed state write).
 as_ns_root nft add table inet fullsolo_netblock

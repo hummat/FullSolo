@@ -29,7 +29,8 @@ The capture is the account owner's own data: ids, names, inventory and bodies st
 Build and check on the workstation:
 
 ```sh
-make check      # luajit parse, luacheck, capture redaction test (tests/capture_redaction.lua)
+make check      # luajit parse, luacheck, shellcheck, redaction/router/extractor tests
+make check-netblock  # Linux network block in a private namespace (tests/test_netblock.sh)
 make package    # build/FullSoloProbe.zip
 ```
 
@@ -136,9 +137,23 @@ Procedure (Linux workstation commands use the existing Tailscale SSH route):
 
    Require `FullSolo effective rules: 0` and `FullSolo persistent rules: 0`, then confirm the original BetterBots order and probe absence from that order. Unblock selects the exact group and display-name prefix; it never removes another group's rules. If foreign rules already use the FullSolo group, it leaves rules without its prefix intact and Status will show them. Resolve that ownership conflict before another run. Retain the backup with the local evidence until restoration is confirmed.
 
+### Linux workstation block
+
+On a Linux workstation running Darktide through Steam and Proton, `tools/darktide-netblock.sh` replaces the Windows firewall script. Steam starts the game inside the systemd user slice `fullsolo.slice`, and an nftables table (`inet fullsolo_netblock`) drops every non-loopback packet sent or received by sockets in that slice. The slice covers every process the launch starts: the launcher, `Darktide.exe`, crash helpers and the Proton/Wine processes. Steam itself, loopback and Unix-socket IPC stay unblocked. Name lookups through a local resolver are therefore not blocked; they can reveal host names to the DNS server but cannot reach Fatshark.
+
+Verified contract: `make check-netblock` runs the real rules in a private user and network namespace and checks that a process in the slice gets `EPERM` for external UDP, while loopback and processes outside the slice still send. **A restarted slice silently escapes the block:** nftables stores the slice's cgroup id when the rule is added, and stopping and starting the slice changed that id (10185 to 10372 on 2026-10-12). `block` records the id, and `launch` refuses to start the game when it no longer matches. Not yet tested on the host: whether the game still reaches the Steam client through Proton under the block. Record `steam_connected` from the probe's `DESCRIPTOR` line in every run; a Steam failure there is not a Fatshark boundary.
+
+Expected paths, unverified until the first Linux install: game in `~/.local/share/Steam/steamapps/common/Warhammer 40,000 DARKTIDE`, console logs in `~/.local/share/Steam/steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs/`. Whether dtkit-patch has a Linux build that can patch this install has not been checked.
+
+1. Quit the game and run `make check-netblock`. Back up `mods/mod_load_order.txt` and install the mods as in the Windows procedure.
+2. As the Steam user, run `systemctl --user start fullsolo.slice`, then `sudo tools/darktide-netblock.sh block`. Require `verdict: blocked`. Block refuses an existing table or state file, a missing slice and a slice that already contains processes.
+3. Set Darktide's Steam launch options to `/absolute/path/to/FullSolo/tools/darktide-netblock.sh launch %command%`. Launch refuses without a matching block and logs its decision to `~/.local/state/fullsolo-netblock.log`. If Play does nothing, read that log.
+4. Click Play. Before pressing continue, run `sudo tools/darktide-netblock.sh status`: the launcher, `Darktide.exe` and Wine processes must be listed in the slice, with `verdict: blocked`. Otherwise quit without continuing.
+5. Quit through the game's own menu, then run `status` again and keep its drop counters with the evidence. `sudo tools/darktide-netblock.sh unblock` refuses while any process remains in the slice. Clear the Steam launch options afterwards; while they stay set, Steam cannot start the game without a block. A reboot also removes the table and the state file in `/run`.
+
 ### Adapter run (run 6)
 
-Reuse the [blocked-boot procedure](#blocked-boot-observation-run), including its firewall inspection, cold launch, evidence collection and restoration. This is a startup-boundary experiment; mission launch, mission end and exit belong to run 7, and reaching the menu does not pass milestone 2.
+Reuse the [blocked-boot procedure](#blocked-boot-observation-run), including its firewall inspection, cold launch, evidence collection and restoration; on Linux, use the [Linux workstation block](#linux-workstation-block) in place of the firewall script. This is a startup-boundary experiment; mission launch, mission end and exit belong to run 7, and reaching the menu does not pass milestone 2.
 
 - Package the fresh online capture with `make package-offline OFFLINE_DATA=local/data/f16a67477a19` (substitute a new extracted directory when recapturing). Install `build/FullSoloOffline.zip` and the current probe into `mods/`. List `FullSoloOffline` first and `FullSoloProbe` second, before the other mods. Keep the dataset inside `FullSoloOffline/data/` local; the archive contains account-derived data and must not be published.
 - With the firewall block active and Steam online, cold-launch and continue once. Stop at `StateMainMenu` with the captured selected operative shown. Do not enter the hub or launch a mission. A named first unmet native dependency, such as WAN initialization, is also an acceptable experimental outcome.

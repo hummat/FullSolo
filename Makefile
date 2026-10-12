@@ -2,15 +2,20 @@ PROBE_FILES := $(shell find mods/FullSoloProbe -name '*.lua' -o -name '*.mod')
 OFFLINE_FILES := $(shell find mods/FullSoloOffline -path mods/FullSoloOffline/data -prune -o \( -name '*.lua' -o -name '*.mod' \) -print)
 OFFLINE_DATA ?= local/data/f16a67477a19
 
-.PHONY: check package package-offline
+.PHONY: check check-netblock package package-offline
 
-# Parse-only check with the game's Lua dialect, luacheck from the sibling BetterBots checkout, then the redaction, router and extractor boundary tests.
+# Parse-only check with the game's Lua dialect, luacheck from the sibling BetterBots checkout, shellcheck, then the redaction, router and extractor boundary tests.
 check:
 	@for f in $(PROBE_FILES) $(OFFLINE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
 	../BetterBots/bin/luacheck --config .luacheckrc $(filter %.lua,$(PROBE_FILES) $(OFFLINE_FILES)) tests/capture_redaction.lua tests/offline_router.lua
+	shellcheck tools/darktide-netblock.sh tests/test_netblock.sh
 	luajit tests/capture_redaction.lua
 	luajit tests/offline_router.lua
 	python3 -m unittest tests/test_extract_local_data.py
+
+# Runs the Linux network block in a private user+network namespace; starts and stops a test user slice.
+check-netblock:
+	bash tests/test_netblock.sh
 
 package:
 	@mkdir -p build

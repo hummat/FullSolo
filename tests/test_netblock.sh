@@ -16,7 +16,8 @@ ns=''
 
 cleanup() {
 	[[ -z $ns ]] || kill "$ns" 2>/dev/null || true
-	systemctl --user stop fullsolotest-sleeper.service "$slice" 2>/dev/null || true
+	systemctl --user stop fullsolotest-sleeper.service 2>/dev/null || true
+	systemctl --user stop "$slice" 2>/dev/null || true
 	rm -rf "$tmp"
 }
 trap cleanup EXIT

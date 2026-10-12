@@ -4,7 +4,7 @@
 
 FullSolo investigates fully offline Darktide for game preservation. Read `README.md`, `docs/architecture.md` and `docs/validation.md` before work. If a root `HANDOFF.md` exists, read it and preserve other sessions' entries.
 
-The current milestone is dependency mapping for an offline cold boot into one existing mission. An experimental startup adapter (`mods/FullSoloOffline`) exists but has not run in the game, and no successful offline boot exists. Do not claim otherwise without new evidence. Do not build a full backend, shop, crafting system or editor before the mission acceptance criteria pass.
+The current milestone is dependency mapping for an offline cold boot into one existing mission. The experimental startup adapter (`mods/FullSoloOffline`) reached the main menu under a network block in run 6, but no mission has run offline. Do not claim more without new evidence. Do not build a full backend, shop, crafting system or editor before the mission acceptance criteria pass.
 
 Keep FullSolo separate from BetterBots. Changes to sibling repositories need their own task scope; their documentation is research context, not FullSolo's implementation contract.
 

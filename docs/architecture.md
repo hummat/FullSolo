@@ -134,7 +134,7 @@ DML's copy of `main.lua` also differs from 1.13.2: it runs `boot_state_startup_t
 
 ## Substitution layers
 
-The boundaries below come from static reading at `ba6c148f`. `mods/FullSoloOffline` implements the first startup experiment; it has not run in the game.
+The boundaries below come from static reading at `ba6c148f`. `mods/FullSoloOffline` implements the first startup experiment; run 6 took it to `StateMainMenu` under a network block ([runtime record](validation.md#runtime-record)), and the mission path is untested.
 
 Backend data reaches game code through more than one Lua layer, and an adapter has to cover each boundary the title-to-mission path crosses:
 

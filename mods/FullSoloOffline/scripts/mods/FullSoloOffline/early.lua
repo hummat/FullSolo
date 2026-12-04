@@ -132,13 +132,15 @@ StateTitle.update = function(self, dt, t)
 	return observe_title(self, t, title_update(self, dt, t))
 end
 log("HOOK StateTitle.update installed (wait observation; original preserved)")
-log("gRPC disabled; commerce omitted; save writes disabled")
+log("gRPC disabled; commerce omitted; save writes only to the FullSolo local save")
 local native_ok, native_state = pcall(Backend.is_authenticated)
 log("AUTH native_authenticated=" .. (native_ok and tostring(native_state) or "unavailable")
 	.. " lua_identity_available=false (no native authentication requested)")
 
 Router = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/router")
 if type(Router) ~= "table" then error("FullSoloOffline router unavailable; startup refused") end
+local Save = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/save")
+if type(Save) ~= "table" then error("FullSoloOffline save unavailable; startup refused") end
 local function read_json(filename)
 	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
 	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
@@ -157,7 +159,20 @@ local function read_json(filename)
 	return value
 end
 local data, manifest = Router.load(read_json)
-local router = Router.new(data, manifest, Promise, log, caller_state)
+local store
+if Router.validate(data, manifest) then
+	-- local-save-design §1: two slots in a marked directory outside the mod (cwd is binaries, as for
+	-- read_json). Save.open logs SAVE loaded/fresh/disabled/refused itself.
+	store = Save.open(Mods.lua.io, { encode = cjson.encode, decode = cjson.decode }, "./../mods/FullSoloSave/",
+		{ capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub },
+		function(saved_state) return Router.validate_state(data, saved_state) end, log)
+	if not store then
+		log("STARTUP refused: local save unavailable; native auth remains inactive")
+		return
+	end
+end
+-- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
+local router = Router.new(data, manifest, Promise, log, caller_state, store)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
 	return
@@ -165,7 +180,32 @@ end
 Router.install(BackendManager, router)
 -- state_main_menu.lua:176-196 awaits this write before SoloPlay can start a mission.
 require("scripts/backend/account").set_selected_character = router.select_character
-log("HOOK Account.set_selected_character installed (unchanged operative only)")
+log("HOOK Account.set_selected_character installed (captured operatives; saved when the local save is enabled)")
+-- game_mode_coop_complete_objective.lua:153-161 runs once per mission end on the local host
+-- (SoloPlay does not hook it). require returns the class table GameModeManager instantiates later
+-- (game_mode_manager.lua:9-14), so the wrapper applies to every coop mission.
+local GameModeCoopCompleteObjective = require("scripts/managers/game_mode/game_modes/game_mode_coop_complete_objective")
+local gamemode_complete = GameModeCoopCompleteObjective._gamemode_complete
+-- Plasteel and diamantine exactly as hud_element_tactical_overlay.lua:2035-2044 counts them.
+local function collected_material(material_type)
+	local pickup_system = Managers.state.extension:system("pickup_system")
+	local collected_materials = pickup_system:get_collected_materials()
+	local small_value = Managers.backend:session_setting("craftingMaterials", material_type, "small", "value")
+	local large_value = Managers.backend:session_setting("craftingMaterials", material_type, "large", "value")
+	local small_count = collected_materials[material_type] and collected_materials[material_type].small or 0
+	local large_count = collected_materials[material_type] and collected_materials[material_type].large or 0
+	return small_count * small_value + large_count * large_value
+end
+GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason)
+	local materials
+	if result == "won" and store.enabled then
+		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
+	end
+	-- difficulty_manager.lua:68-70.
+	router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials)
+	return gamemode_complete(self, result, reason)
+end
+log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")
 -- state_mission_server_exit.lua:41-43 hot-joins the hub after a mission. Offline that boot fails
 -- (party_immaterium_hub_session_boot.lua:150-156, run 7a) and the client state has no other exit.
 -- Leave as the system menu's Exit to main menu does (system_view_content_list.lua:402-411). The

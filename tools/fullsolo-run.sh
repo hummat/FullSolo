@@ -4,7 +4,7 @@
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission] [--duration S]
 #                                 [--mission-end quit|complete] [--after-end quit|main_menu]
-#                                 [--invulnerable] [--timeout S]
+#                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #
 # capture runs online to the main menu with the probe and keeps its capture.
 # offline blocks the game's network with the root-installed copy of
@@ -12,6 +12,12 @@
 # prefix) for one blocked launch, and checks that the game landed in the block's
 # slice. Both keep the console log and the new probe capture in
 # evidence/<date>-<label>/. Setup and restoration: docs/validation.md.
+#
+# offline never touches a player's local save: it refuses to start while
+# $DARKTIDE_DIR/mods/FullSoloSave exists, creates that directory with its marker
+# for the run (empty for --save fresh, the default; seeded with the slots of an
+# earlier run's EVIDENCE_DIR/save/ otherwise), and on exit copies it to
+# evidence/<date>-<label>/save/ and removes it. capture does not use a save.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -19,9 +25,13 @@ RUNNER=$(readlink -m "$REPO/../darktide-devkit/tools/autopilot.sh")
 GAME=${DARKTIDE_DIR:-$HOME/.local/share/Steam/steamapps/common/Warhammer 40,000 DARKTIDE}
 # The runner reads the same variable, so both use one game directory.
 export DARKTIDE_DIR=$GAME
-NETBLOCK=/usr/local/sbin/fullsolo-netblock
+# tests/test_run_tools.sh substitutes a stub, as for tools/darktide-launch.sh.
+NETBLOCK=${FULLSOLO_NETBLOCK_BIN:-/usr/local/sbin/fullsolo-netblock}
 REQUEST=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/fullsolo-launch.request
 SLICE_DIR=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/fullsolo.slice
+# The offline adapter's save directory (save.lua) and its marker; Lua cannot create directories.
+SAVE_DIR=$GAME/mods/FullSoloSave
+SAVE_MARKER=fullsolo-local-save
 
 die() {
 	echo "fullsolo-run: $*" >&2
@@ -102,6 +112,43 @@ slice_populated() {
 	[[ -e $SLICE_DIR/cgroup.events ]] && grep -qx 'populated 1' "$SLICE_DIR/cgroup.events"
 }
 
+# Refuses a save source the run cannot seed from and a save directory the run did not create.
+check_save() {
+	local from=$1
+	if [[ $from != fresh ]]; then
+		[[ -f $from/save/slot-a.json || -f $from/save/slot-b.json ]] ||
+			die "--save $from: no slot-a.json or slot-b.json in $from/save/"
+	fi
+	[[ ! -e $SAVE_DIR && ! -L $SAVE_DIR ]] ||
+		die "$SAVE_DIR exists: automated runs never use or change an existing save; move it aside yourself"
+}
+
+# Creates the run's save directory with its marker and seeds it; sets $save_created once the
+# directory is the run's own.
+create_save() {
+	local from=$1 name
+	mkdir -- "$SAVE_DIR" || die "cannot create $SAVE_DIR"
+	save_created=1
+	printf '%s' "$SAVE_MARKER" >"$SAVE_DIR/FULLSOLO_SAVE"
+	if [[ $from != fresh ]]; then
+		for name in slot-a.json slot-b.json; do
+			[[ ! -f $from/save/$name ]] || cp -- "$from/save/$name" "$SAVE_DIR/$name"
+		done
+	fi
+}
+
+# Keeps the run's save as evidence, then removes it; a copy failure keeps the directory.
+finish_save() {
+	((save_created)) || return 0
+	if mkdir -p -- "$evidence/save" && cp -pR -- "$SAVE_DIR/." "$evidence/save/"; then
+		rm -rf -- "$SAVE_DIR"
+		echo "save: $evidence/save"
+	else
+		echo "fullsolo-run: could not copy $SAVE_DIR to $evidence/save; left in place" >&2
+		return 1
+	fi
+}
+
 # Runs on every exit of offline, including Ctrl-C and runner failure. The block
 # stays until the slice is empty: unblock would refuse anyway, and a game still
 # running must not get its network back.
@@ -129,6 +176,7 @@ finish_offline() {
 			status=1
 		fi
 	fi
+	finish_save || status=1
 	[[ ! -e $evidence/autopilot.out ]] || collect
 	echo "--- summary ($evidence)"
 	grep -h 'autopilot: quitting (' "$evidence/autopilot.out" 2>/dev/null | tail -n 1 ||
@@ -142,10 +190,11 @@ finish_offline() {
 }
 
 offline() {
-	local label=offline args=() pre on_start
+	local label=offline save=fresh args=() pre on_start
 	while (($#)); do
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
+			--save) save=${2:?--save needs a value}; shift 2 ;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout)
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
@@ -156,12 +205,14 @@ offline() {
 	done
 	cmp -s "$NETBLOCK" "$REPO/tools/darktide-netblock.sh" ||
 		die "$NETBLOCK is missing or differs from tools/darktide-netblock.sh: run 'sudo $REPO/tools/install-netblock-root.sh install'"
+	check_save "$save"
 	prepare "$label" FullSoloOffline.zip FullSoloProbe.zip
 
-	blocked=0 launch_epoch=''
+	blocked=0 launch_epoch='' save_created=0
 	trap finish_offline EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
+	create_save "$save"
 	systemctl --user start fullsolo.slice
 	# From here on finish_offline unblocks, even when block fails halfway.
 	blocked=1

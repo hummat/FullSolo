@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Boundary tests for tools/darktide-launch.sh and tools/install-netblock-root.sh.
+# Boundary tests for tools/darktide-launch.sh, tools/install-netblock-root.sh and the save
+# handling of tools/fullsolo-run.sh offline.
 # Needs no Steam, sudo or systemd: the launch prefix runs against stub commands,
-# and the installer runs as root of an unprivileged user namespace under a
-# temporary prefix.
+# the installer runs as root of an unprivileged user namespace under a
+# temporary prefix, and the run tool runs from a temporary checkout against a
+# stub runner, netblock, sudo and game directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -103,6 +105,65 @@ fi
 
 as_root "$installer" uninstall >/dev/null 2>&1 || fail "uninstall failed"
 [[ -z $(find "$root" -type f) ]] || fail "uninstall left files: $(find "$root" -type f)"
+
+# --- Run tool save isolation: a copy of tools/fullsolo-run.sh in a temporary checkout, so the
+# runner it derives (../darktide-devkit/tools/autopilot.sh) is a stub.
+repo=$tmp/repo
+stubs=$tmp/stubs
+game_dir=$tmp/game
+save=$game_dir/mods/FullSoloSave
+mkdir -p "$repo/tools" "$repo/build" "$tmp/darktide-devkit/tools" "$game_dir/mods" "$stubs"
+cp tools/fullsolo-run.sh "$repo/tools/"
+touch "$repo/build/FullSoloOffline.zip" "$repo/build/FullSoloProbe.zip"
+# shellcheck disable=SC2016 # "$1" belongs to the stub
+printf '#!/bin/sh\n[ "$1" != status ] || echo "verdict: blocked"\n' >"$stubs/netblock"
+cp "$stubs/netblock" "$repo/tools/darktide-netblock.sh"
+# shellcheck disable=SC2016 # "$@" belongs to the stub
+printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' >"$stubs/sudo"
+for name in systemctl journalctl unzip; do printf '#!/bin/sh\nexit 0\n' >"$stubs/$name"; done
+# The stub game records the save directory it starts with, then writes a slot as the adapter would.
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/bin/sh\ncp -R "$DARKTIDE_DIR/mods/FullSoloSave" "$STUB_SEEN"\nprintf %%s game >"$DARKTIDE_DIR/mods/FullSoloSave/slot-b.json"\nexit "$STUB_STATUS"\n' \
+	>"$tmp/darktide-devkit/tools/autopilot.sh"
+chmod +x "$stubs"/* "$tmp/darktide-devkit/tools/autopilot.sh"
+day=$(date +%F)
+# run_offline STATUS LABEL [ARGS...]: STATUS is the stub runner's exit status.
+run_offline() {
+	local status=$1 label=$2
+	shift 2
+	rm -rf "$tmp/seen"
+	env PATH="$stubs:$PATH" FULLSOLO_NETBLOCK_BIN="$stubs/netblock" DARKTIDE_DIR="$game_dir" \
+		STUB_SEEN="$tmp/seen" STUB_STATUS="$status" \
+		"$repo/tools/fullsolo-run.sh" offline --label "$label" "$@" >"$tmp/run.out" 2>&1
+}
+
+mkdir "$save"
+printf player >"$save/slot-a.json"
+cp -R "$save" "$tmp/player-save"
+run_offline 0 existing && fail "offline with an existing save directory was not refused"
+grep -q 'FullSoloSave exists' "$tmp/run.out" || fail "existing save refusal unclear: $(tail -n 3 "$tmp/run.out")"
+diff -r "$tmp/player-save" "$save" >/dev/null || fail "refused run changed the existing save"
+[[ ! -e $tmp/seen && ! -e $repo/evidence/$day-existing ]] || fail "refused run launched or kept evidence"
+rm -rf "$save"
+
+run_offline 0 fresh || fail "fresh run failed: $(tail -n 3 "$tmp/run.out")"
+[[ $(ls "$tmp/seen") == FULLSOLO_SAVE && $(cat "$tmp/seen/FULLSOLO_SAVE") == fullsolo-local-save ]] ||
+	fail "fresh run did not start with only the marker"
+[[ $(cat "$repo/evidence/$day-fresh/save/slot-b.json" 2>/dev/null) == game ]] || fail "fresh run save not kept as evidence"
+[[ ! -e $save ]] || fail "fresh run left its save directory"
+
+run_offline 3 failed && fail "failing runner reported success"
+[[ -f $repo/evidence/$day-failed/save/slot-b.json ]] || fail "failed run save not kept as evidence"
+[[ ! -e $save ]] || fail "failed run left its save directory"
+
+mkdir -p "$tmp/no-slots/save"
+run_offline 0 unseeded --save "$tmp/no-slots" && fail "--save without slots was not refused"
+[[ ! -e $save && ! -e $tmp/seen ]] || fail "--save without slots created a save or launched"
+
+run_offline 0 seeded --save "$repo/evidence/$day-fresh" || fail "seeded run failed: $(tail -n 3 "$tmp/run.out")"
+[[ $(cat "$tmp/seen/slot-b.json" 2>/dev/null) == game && -f $tmp/seen/FULLSOLO_SAVE && ! -e $tmp/seen/slot-a.json ]] ||
+	fail "--save did not seed the slots of the given evidence"
+[[ -f $repo/evidence/$day-seeded/save/slot-b.json && ! -e $save ]] || fail "seeded run did not keep and remove its save"
 
 if ((failures)); then
 	echo "run tools: $failures failure(s)" >&2

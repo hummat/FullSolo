@@ -2,8 +2,9 @@
 # Unattended Darktide runs through darktide-devkit's autopilot runner.
 #
 #   tools/fullsolo-run.sh capture [--label L]
-#   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission] [--duration S]
-#                                 [--mission-end quit|complete] [--after-end quit|main_menu]
+#   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub] [--duration S]
+#                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu]
+#                                 [--select-operative N] [--buy-offer credits]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #
 # capture runs online to the main menu with the probe and keeps its capture.
@@ -195,7 +196,7 @@ offline() {
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
-			--stop-at | --duration | --mission-end | --after-end | --timeout)
+			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-operative | --buy-offer)
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;

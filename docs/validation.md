@@ -205,7 +205,13 @@ Random-item offers (bespoke weapons and the random items of the marks store), co
 
 ## Later work
 
-A Steam-offline cold boot, crafting, contracts, random-item and cosmetic purchases, additional mission modes and co-op with friends without Fatshark matchmaking require separate acceptance criteria. Do not implement their APIs as fake-success placeholders.
+GitHub issues track the remaining steps, in this order:
+
+1. Finish the current scope: blocked runs of the Play path to the local hub and of a mission started from the hub ([#1](https://github.com/hummat/FullSolo/issues/1)), then one played session that decides milestone 2 ([#2](https://github.com/hummat/FullSolo/issues/2)).
+2. Collect data from the online game: a passive FullSoloProbe mode records economy responses during normal online play ([#3](https://github.com/hummat/FullSolo/issues/3)), and a re-sync refreshes the offline game data after online sessions, keeping offline progress by default or replacing it on request ([#4](https://github.com/hummat/FullSolo/issues/4)). Recording should start early, since useful distributions need many sessions.
+3. Full progression offline, on rules fitted to that data: creating operatives ([#5](https://github.com/hummat/FullSolo/issues/5)), levels from the game's XP table ([#6](https://github.com/hummat/FullSolo/issues/6)), generated items for stores, mission rewards and the armoury ([#7](https://github.com/hummat/FullSolo/issues/7)), crafting at Hadron ([#8](https://github.com/hummat/FullSolo/issues/8)), and weapon mastery and contracts ([#9](https://github.com/hummat/FullSolo/issues/9)).
+
+The shutdown hang after long missions is [#10](https://github.com/hummat/FullSolo/issues/10). Each issue carries draft acceptance criteria; the user sets the final ones before work starts. A Steam-offline cold boot, cosmetic purchases, additional mission modes and co-op with friends without Fatshark matchmaking have no issue yet and need their own criteria too. Do not implement any of these APIs as fake-success placeholders.
 
 ## Evidence for each runtime experiment
 

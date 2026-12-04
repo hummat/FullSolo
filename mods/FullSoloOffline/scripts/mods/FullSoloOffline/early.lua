@@ -222,6 +222,43 @@ SessionManager.party_immaterium_hot_join_hub_server = function(self)
 	return self._session
 end
 log("HOOK MultiplayerSessionManager.party_immaterium_hot_join_hub_server installed (exit to main menu)")
+-- StateMainMenu.update continues through find_available_session and, once a session boots, through
+-- poll_available_session (state_main_menu.lua:565-580). Online that searches Immaterium for a hub
+-- (multiplayer_session_manager.lua:213-233) and poll returns nothing (:225-227). Start the Mourningstar
+-- locally instead: boot a singleplayer session (:136-144), switch to the hub mechanism, whose missing
+-- server_channel makes this peer the owner (mechanism_manager.lua:239-275; mechanism_hub.lua:13-41),
+-- report all players ready (mechanism_manager.lua:307) and hand the main menu the mechanism's
+-- transitions (:277-297) until one yields a state. SoloPlay's mission launches return from its own
+-- StateMainMenu.update hook before this stock code runs (SoloPlay.lua:281-326).
+-- MechanismLeftSession also searches after leaving a mission (mechanism_left_session.lua:96-111). A
+-- mechanism change from inside its wanted_transition would delete it mid-call (mechanism_manager.lua:
+-- 142-156,282), so it keeps the original path, which leaves to the main menu (hook above).
+local find_available_session = SessionManager.find_available_session
+local poll_available_session = SessionManager.poll_available_session
+local local_hub_pending = false
+SessionManager.find_available_session = function(self)
+	local mechanism = Managers.mechanism
+	if mechanism:mechanism_name() == "left_session" then
+		return find_available_session(self)
+	end
+	log("HUB starting the Mourningstar locally state=" .. select(1, caller_state()))
+	local_hub_pending = true
+	self:boot_singleplayer_session()
+	mechanism:change_mechanism("hub", {})
+	mechanism:trigger_event("all_players_ready")
+	return self:poll_available_session()
+end
+SessionManager.poll_available_session = function(self)
+	if not local_hub_pending then
+		return poll_available_session(self)
+	end
+	local next_state, state_context = Managers.mechanism:wanted_transition()
+	if next_state then
+		local_hub_pending = false
+	end
+	return next_state, state_context
+end
+log("HOOK MultiplayerSessionManager.find_available_session/poll_available_session installed (local Mourningstar)")
 BackendManager.authenticate = function(self)
 	self._initialized = false -- Never enable native pumping, even with a local Lua identity.
 	state.authenticated = true

@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Unattended Darktide runs through darktide-devkit's autopilot runner.
+# Darktide runs through darktide-devkit's autopilot runner.
 #
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu]
 #                                 [--select-operative N] [--buy-offer credits]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
+#   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
 #
 # capture runs online to the main menu with the probe and keeps its capture.
 # offline blocks the game's network with the root-installed copy of
 # tools/darktide-netblock.sh, asks tools/darktide-launch.sh (the Steam launch
 # prefix) for one blocked launch, and checks that the game landed in the block's
-# slice. Both keep the console log and the new probe capture in
-# evidence/<date>-<label>/. Setup and restoration: docs/validation.md.
+# slice. play does the same for a session a person plays: the runner's --manual
+# mode loads no autopilot, sets no timeout and waits until the player quits. All
+# keep the console log and the new probe capture in evidence/<date>-<label>/.
+# Setup and restoration: docs/validation.md.
 #
-# offline never touches a player's local save: it refuses to start while
-# $DARKTIDE_DIR/mods/FullSoloSave exists, creates that directory with its marker
+# offline and play never touch a player's local save: they refuse to start while
+# $DARKTIDE_DIR/mods/FullSoloSave exists, create that directory with its marker
 # for the run (empty for --save fresh, the default; seeded with the slots of an
-# earlier run's EVIDENCE_DIR/save/ otherwise), and on exit copies it to
-# evidence/<date>-<label>/save/ and removes it. capture does not use a save.
+# earlier run's EVIDENCE_DIR/save/ otherwise), and on exit copy it to
+# evidence/<date>-<label>/save/ and remove it. capture does not use a save.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -40,11 +43,11 @@ die() {
 }
 
 usage() {
-	sed -n '4,7s/^# \{0,1\}//p' "$0" >&2
+	sed -n '4,9s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 }
 
-# Checks shared by both modes; creates and sets $evidence.
+# Checks shared by all modes; creates and sets $evidence.
 prepare() {
 	local label=$1 zip
 	shift
@@ -150,7 +153,7 @@ finish_save() {
 	fi
 }
 
-# Runs on every exit of offline, including Ctrl-C and runner failure. The block
+# Runs on every exit of offline and play, including Ctrl-C and runner failure. The block
 # stays until the slice is empty: unblock would refuse anyway, and a game still
 # running must not get its network back.
 finish_offline() {
@@ -190,20 +193,34 @@ finish_offline() {
 	exit "$status"
 }
 
-offline() {
-	local label=offline save=fresh args=() pre on_start
+# blocked_run offline|play [OPTIONS]: the blocked launch shared by both modes. Only offline
+# takes autopilot plan options; play runs the runner's --manual mode for a person to play.
+blocked_run() {
+	local mode=$1 label=$1 save=fresh args=() pre on_start
+	shift
 	while (($#)); do
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-operative | --buy-offer)
+				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;
-			--invulnerable) args+=("$1"); shift ;;
+			--invulnerable)
+				[[ $mode == offline ]] || usage
+				args+=("$1")
+				shift
+				;;
 			*) usage ;;
 		esac
 	done
+	# shellcheck disable=SC2054 # the commas belong to the --mods value
+	if [[ $mode == play ]]; then
+		args=(--manual --mods FullSoloOffline,FullSoloProbe,SoloPlay)
+	else
+		args=(--mods FullSoloOffline,FullSoloProbe,autopilot,SoloPlay "${args[@]}")
+	fi
 	cmp -s "$NETBLOCK" "$REPO/tools/darktide-netblock.sh" ||
 		die "$NETBLOCK is missing or differs from tools/darktide-netblock.sh: run 'sudo $REPO/tools/install-netblock-root.sh install'"
 	check_save "$save"
@@ -233,8 +250,9 @@ offline() {
 	on_start='grep -q /fullsolo.slice/ "/proc/$AUTOPILOT_GAME_PID/cgroup" ||
 		{ echo "fullsolo-run: game pid $AUTOPILOT_GAME_PID is not in fullsolo.slice" >&2; exit 1; }'
 	launch_epoch=$(date +%s)
-	run_autopilot --mods FullSoloOffline,FullSoloProbe,autopilot,SoloPlay \
-		--pre-launch "$pre" --on-start "$on_start" "${args[@]}"
+	[[ $mode != play ]] ||
+		echo "play: the game starts under the block; play the session, then quit through the game's own menu"
+	run_autopilot "${args[@]}" --pre-launch "$pre" --on-start "$on_start"
 	return "$runner_status"
 }
 
@@ -242,6 +260,6 @@ mode=${1:-}
 shift || true
 case $mode in
 	capture) capture "$@" ;;
-	offline) offline "$@" ;;
+	offline | play) blocked_run "$mode" "$@" ;;
 	*) usage ;;
 esac

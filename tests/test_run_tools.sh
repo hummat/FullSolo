@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boundary tests for tools/darktide-launch.sh, tools/install-netblock-root.sh and the save
-# handling of tools/fullsolo-run.sh offline.
+# handling and runner arguments of tools/fullsolo-run.sh offline and play.
 # Needs no Steam, sudo or systemd: the launch prefix runs against stub commands,
 # the installer runs as root of an unprivileged user namespace under a
 # temporary prefix, and the run tool runs from a temporary checkout against a
@@ -121,21 +121,23 @@ cp "$stubs/netblock" "$repo/tools/darktide-netblock.sh"
 # shellcheck disable=SC2016 # "$@" belongs to the stub
 printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' >"$stubs/sudo"
 for name in systemctl journalctl unzip; do printf '#!/bin/sh\nexit 0\n' >"$stubs/$name"; done
-# The stub game records the save directory it starts with, then writes a slot as the adapter would.
+# The stub game records its arguments and the save directory it starts with, then writes a
+# slot as the adapter would.
 # shellcheck disable=SC2016 # expanded by the stub
-printf '#!/bin/sh\ncp -R "$DARKTIDE_DIR/mods/FullSoloSave" "$STUB_SEEN"\nprintf %%s game >"$DARKTIDE_DIR/mods/FullSoloSave/slot-b.json"\nexit "$STUB_STATUS"\n' \
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$STUB_ARGS"\ncp -R "$DARKTIDE_DIR/mods/FullSoloSave" "$STUB_SEEN"\nprintf %%s game >"$DARKTIDE_DIR/mods/FullSoloSave/slot-b.json"\nexit "$STUB_STATUS"\n' \
 	>"$tmp/darktide-devkit/tools/autopilot.sh"
 chmod +x "$stubs"/* "$tmp/darktide-devkit/tools/autopilot.sh"
 day=$(date +%F)
-# run_offline STATUS LABEL [ARGS...]: STATUS is the stub runner's exit status.
-run_offline() {
-	local status=$1 label=$2
-	shift 2
-	rm -rf "$tmp/seen"
+# run_mode MODE STATUS LABEL [ARGS...]: STATUS is the stub runner's exit status.
+run_mode() {
+	local mode=$1 status=$2 label=$3
+	shift 3
+	rm -rf "$tmp/seen" "$tmp/args"
 	env PATH="$stubs:$PATH" FULLSOLO_NETBLOCK_BIN="$stubs/netblock" DARKTIDE_DIR="$game_dir" \
-		STUB_SEEN="$tmp/seen" STUB_STATUS="$status" \
-		"$repo/tools/fullsolo-run.sh" offline --label "$label" "$@" >"$tmp/run.out" 2>&1
+		STUB_SEEN="$tmp/seen" STUB_ARGS="$tmp/args" STUB_STATUS="$status" \
+		"$repo/tools/fullsolo-run.sh" "$mode" --label "$label" "$@" >"$tmp/run.out" 2>&1
 }
+run_offline() { run_mode offline "$@"; }
 
 mkdir "$save"
 printf player >"$save/slot-a.json"
@@ -164,6 +166,17 @@ run_offline 0 seeded --save "$repo/evidence/$day-fresh" || fail "seeded run fail
 [[ $(cat "$tmp/seen/slot-b.json" 2>/dev/null) == game && -f $tmp/seen/FULLSOLO_SAVE && ! -e $tmp/seen/slot-a.json ]] ||
 	fail "--save did not seed the slots of the given evidence"
 [[ -f $repo/evidence/$day-seeded/save/slot-b.json && ! -e $save ]] || fail "seeded run did not keep and remove its save"
+
+# play: the same blocked launch and save handling, but a manual runner without plan options.
+run_mode play 0 play-plan --stop-at mission && fail "play accepted an autopilot plan option"
+[[ ! -e $save && ! -e $tmp/seen && ! -e $repo/evidence/$day-play-plan ]] || fail "play with a plan option created a save or launched"
+run_mode play 0 play --save "$repo/evidence/$day-fresh" || fail "play run failed: $(tail -n 3 "$tmp/run.out")"
+[[ $(head -n 3 "$tmp/args" 2>/dev/null) == $'--manual\n--mods\nFullSoloOffline,FullSoloProbe,SoloPlay' ]] ||
+	fail "play did not run the manual runner with FullSoloOffline,FullSoloProbe,SoloPlay: $(head -n 3 "$tmp/args" 2>/dev/null)"
+grep -qx -- --pre-launch "$tmp/args" || fail "play did not pass the launch request hook"
+grep -qx -- --on-start "$tmp/args" || fail "play did not pass the slice check hook"
+[[ $(cat "$tmp/seen/slot-b.json" 2>/dev/null) == game && -f $tmp/seen/FULLSOLO_SAVE ]] || fail "play did not seed its save"
+[[ -f $repo/evidence/$day-play/save/slot-b.json && ! -e $save ]] || fail "play did not keep and remove its save"
 
 if ((failures)); then
 	echo "run tools: $failures failure(s)" >&2

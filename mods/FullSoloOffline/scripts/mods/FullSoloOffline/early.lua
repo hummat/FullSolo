@@ -166,6 +166,17 @@ Router.install(BackendManager, router)
 -- state_main_menu.lua:176-196 awaits this write before SoloPlay can start a mission.
 require("scripts/backend/account").set_selected_character = router.select_character
 log("HOOK Account.set_selected_character installed (unchanged operative only)")
+-- state_mission_server_exit.lua:41-43 hot-joins the hub after a mission. Offline that boot fails
+-- (party_immaterium_hub_session_boot.lua:150-156, run 7a) and the client state has no other exit.
+-- Leave as the system menu's Exit to main menu does (system_view_content_list.lua:402-411). The
+-- state only tests the result, so returning the mission's session stops further calls.
+local SessionManager = require("scripts/managers/multiplayer/multiplayer_session_manager")
+SessionManager.party_immaterium_hot_join_hub_server = function(self)
+	log("EXIT no hub offline; leaving to the main menu state=" .. select(1, caller_state()))
+	self:leave("exit_to_main_menu")
+	return self._session
+end
+log("HOOK MultiplayerSessionManager.party_immaterium_hot_join_hub_server installed (exit to main menu)")
 BackendManager.authenticate = function(self)
 	self._initialized = false -- Never enable native pumping, even with a local Lua identity.
 	state.authenticated = true

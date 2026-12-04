@@ -194,10 +194,13 @@ end
 local account_class = { signin = original_producer } -- account_service.lua:73-202.
 -- backend/account.lua:38-42: the selection client that StateMainMenu continue awaits.
 local account_client = { set_selected_character = original_transport }
+-- multiplayer/multiplayer_session_manager.lua:146-154 starts the hub session boot.
+local session_class = { party_immaterium_hot_join_hub_server = original_producer }
 package.loaded["scripts/foundation/utilities/promise"] = Promise
 package.loaded["scripts/foundation/managers/backend/backend_manager"] = backend_class
 package.loaded["scripts/managers/data_service/services/account_service"] = account_class
 package.loaded["scripts/backend/account"] = account_client
+package.loaded["scripts/managers/multiplayer/multiplayer_session_manager"] = session_class
 -- DML binaries/mod_loader:19-33,145-147,198-201: retained io/debug and file loader.
 Mods = { lua = { debug = debug, io = { open = function(path)
 	local filename = path:match("([^/]+)$")
@@ -225,6 +228,10 @@ local auth = backend_class:authenticate()
 check(auth.state == "fulfilled" and backend_class:authenticated() and backend_class:account_id() == account_id,
 	"local identity accessors unavailable")
 check(account_client:set_selected_character(character_id).state == "fulfilled", "selection hook not installed")
+local left_reason
+local session = { _session = {}, leave = function(_, reason) left_reason = reason end }
+check(session_class.party_immaterium_hot_join_hub_server(session) == session._session
+	and left_reason == "exit_to_main_menu" and producer_calls == 0, "mission exit tried the hub")
 check(original_calls == 0, "early hooks called original transport")
 -- Failed data loading keeps the preinstalled auth/transport denials, not the last router.
 cjson.decode = function() return nil end

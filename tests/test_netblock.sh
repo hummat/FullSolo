@@ -102,6 +102,7 @@ expect_output "external IPv6 send from the blocked slice" "error 1" as_user "$sc
 expect_output "loopback send from the blocked slice" "sent" as_user "$script" launch python3 -c "$send" 127.0.0.1
 # shellcheck disable=SC2016 # the arguments must reach the command unexpanded
 expect_output "launch arguments pass through verbatim" '${@/a/b} ${HOME}' as_user "$script" launch printf '%s %s' '${@/a/b}' '${HOME}'
+expect_output "launch drops Steam's per-game scope variables" "" as_user env STEAM_LAUNCH_WRAPPER_SCOPE=1 PRESSURE_VESSEL_SYSTEMD_SCOPE=1 "$script" launch printenv STEAM_LAUNCH_WRAPPER_SCOPE PRESSURE_VESSEL_SYSTEMD_SCOPE
 expect_output "external send outside the slice" "sent" as_user python3 -c "$send" 10.99.0.2
 
 # Locks: block/unblock (exclusive) and launch inside the slice (shared) exclude each other.

@@ -256,6 +256,10 @@ in_scope() {
 	flock -s -n "$lock" || refuse "block or unblock is running"
 	check_state "$uid"
 	probe_block || refuse "probe datagram was not rejected: the block is missing or altered, run 'sudo $0 status'"
+	# Steam launches with STEAM_LAUNCH_WRAPPER_SCOPE=1, and steam-launch-wrapper then
+	# moves itself and the game into its own app-steam-app<id>-<pid>.scope outside
+	# the slice. PRESSURE_VESSEL_SYSTEMD_SCOPE is pressure-vessel's equivalent.
+	unset STEAM_LAUNCH_WRAPPER_SCOPE PRESSURE_VESSEL_SYSTEMD_SCOPE
 	log "launching in $SLICE (cgroup id $state_id, probe rejected): $*"
 	exec "$@"
 }

@@ -68,9 +68,11 @@ Acceptance criteria:
 
 1. Fully quit and cold-launch the game with Fatshark-service connectivity blocked for the test environment. Steam stays online for this milestone as a scope choice: the boot-time Steam check runs at `StateTitle` entry, and only a first-listed mod's descriptor code could act earlier, which is untested. Record Steam's state for each run. Reaching this milestone must not depend on an online Fatshark login in the same process.
 2. Load the predefined local character and enter the existing local singleplayer mission path. Record any pre-existing caches or exported data; a warm-cache run does not prove clean-install support.
-3. Finish the mission and reach a stable end state. Capture connection attempts and confirm the run had no successful Fatshark-service connections or official account writes.
+3. Finish the mission and reach a stable end state. Capture connection attempts and confirm the run had no successful Fatshark-service connections or official account writes. An automated run meets this criterion when the mission ends through its own level flow: darktide-devkit's autopilot with `--mission-end run_through` moves the player along the main path, as the game's Testify case `run_through_mission` does (`scripts/tests/test_cases/combat_test_cases.lua:103-259`), and ends only objectives that stall. The run records which objectives the level flow ended and which the autopilot ended. A run that falls back to a forced `complete_game_mode` does not pass.
 
 Hot reload and online startup followed by disconnecting do not satisfy these criteria. If the process makes blocked service calls, record them and any effect on completion; do not claim complete service decoupling.
+
+Automated runs decide this milestone and milestone 3. A player tests once, after the hub and shop work, by playing a whole session offline.
 
 ### Blocked-boot observation run
 

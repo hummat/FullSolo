@@ -553,6 +553,7 @@ local game_mode_class = { _gamemode_complete = function(_, mission_result) compl
 package.loaded["scripts/managers/game_mode/game_modes/game_mode_coop_complete_objective"] = game_mode_class
 -- Engine members the reward hook reads: difficulty_manager.lua:68-70; hud_element_tactical_overlay.lua:2035-2044
 -- (extension:system, pickup_system.lua:1215 get_collected_materials, backend_manager.lua:611 session_setting).
+local wallet_invalidations = 0
 local collected = { plasteel = { small = 2, large = 1 }, diamantine = { small = 1, large = 0 } }
 local material_values = { plasteel = { small = 5, large = 20 }, diamantine = { small = 3, large = 9 } }
 Managers = { -- luacheck: ignore 121
@@ -565,6 +566,8 @@ Managers = { -- luacheck: ignore 121
 	backend = { session_setting = function(_, root, material, size, field)
 		return root == "craftingMaterials" and field == "value" and material_values[material][size] or nil
 	end },
+	-- store_service.lua:421-429: the wallet cache the hub drops after a mission (mechanism_hub.lua:120).
+	data_service = { store = { invalidate_wallets_cache = function() wallet_invalidations = wallet_invalidations + 1 end } },
 }
 -- save.lua contract: Save.open(io, json, dir, binding, validate_state, log) -> store | nil, refusal.
 local early_store = mock_store(true)
@@ -612,11 +615,17 @@ check(opened.validate_state({}) and not opened.validate_state({ selected_charact
 local mode = {}
 game_mode_class._gamemode_complete(mode, "won", nil)
 check(logs[#logs] == "[FullSoloOffline] REWARD won challenge=2 credits=+600 xp=+1500 plasteel=+30 diamantine=+3"
-	and completed[1] == "won", "reward hook did not credit the won mission")
+	and completed[1] == "won" and wallet_invalidations == 1, "reward hook did not credit the won mission")
 game_mode_class._gamemode_complete(mode, "won", nil)
 game_mode_class._gamemode_complete({}, "lost", nil)
 check(early_store.state.mission_seq == 1 and early_store.state.wallets[account_id].credits.amount == 1600
 	and completed[2] == "won" and completed[3] == "lost", "reward hook repeated a mission or rewarded a loss")
+check(wallet_invalidations == 1, "wallet cache dropped without a committed reward")
+-- A failed reward commit leaves the cached wallets alone.
+early_store.fail = true
+game_mode_class._gamemode_complete({}, "won", nil)
+early_store.fail = false
+check(wallet_invalidations == 1 and completed[4] == "won", "failed reward dropped the wallet cache")
 local left_reason
 local session = { _session = {}, leave = function(_, reason) left_reason = reason end }
 check(session_class.party_immaterium_hot_join_hub_server(session) == session._session

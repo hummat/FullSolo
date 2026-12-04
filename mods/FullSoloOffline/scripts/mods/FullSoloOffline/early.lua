@@ -202,7 +202,12 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
 	end
 	-- difficulty_manager.lua:68-70.
-	router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials)
+	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials)
+	-- Online the hub refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that
+	-- path is skipped, so drop the store service's cached wallets (store_service.lua:384-401,421-429).
+	-- Progression and profiles have no client cache to drop: profiles_service.lua:27-88 refetches.
+	local data_service = rewarded and Managers.data_service
+	if data_service and data_service.store then data_service.store:invalidate_wallets_cache() end
 	return gamemode_complete(self, result, reason)
 end
 log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")

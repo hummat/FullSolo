@@ -944,6 +944,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
+		-- Returns true only after a successful commit.
 		mission_complete = function(mission, result, challenge, materials)
 			if rewarded[mission] then
 				log("REWARD skipped (already applied)")
@@ -991,6 +992,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 			end
 			log("REWARD won challenge=" .. tostring(challenge) .. " credits=+" .. granted.credits .. " xp=+" .. xp
 				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine)
+			return true
 		end,
 	}
 end

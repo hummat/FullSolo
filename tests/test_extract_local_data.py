@@ -15,6 +15,9 @@ extractor = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(extractor)
 
 ACCOUNT_PATH = "/data/00000000-0000-0000-0000-000000000000/account"
+CHARACTERS_PATH = "/data/00000000-0000-0000-0000-000000000000/characters/"
+FIRST = "11111111-1111-1111-1111-111111111111"
+SECOND = "2222aaaa-2222-2222-2222-222222222222"
 
 
 def capture_line(body: object) -> str:
@@ -22,6 +25,14 @@ def capture_line(body: object) -> str:
         "seq": 1, "kind": "http", "label": "BackendManager.title_request",
         "path": ACCOUNT_PATH, "method": "GET",
         "data": {"ok": True, "value": {"status": 200, "body": body}},
+    })
+
+
+def http_record(seq: int, path: str, body: object, method: str = "GET", status: int = 200) -> str:
+    return json.dumps({
+        "seq": seq, "kind": "http", "label": "BackendManager.title_request",
+        "path": path, "method": method,
+        "data": {"ok": True, "value": {"status": status, "body": body}},
     })
 
 
@@ -83,6 +94,54 @@ class ExtractorBoundary(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "credential-like"):
                     extractor.extract(self.write_capture({"nested": [{"x": value}]}), target)
                 self.assertFalse(target.exists())
+
+    def extract_records(self, *lines: str) -> tuple[Path, dict]:
+        capture = self.outside / "capture.jsonl"
+        capture.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        extractor.extract(capture, self.local / "out")
+        manifest = next((self.local / "out").glob("*/manifest.json"))
+        return manifest.parent, json.loads(manifest.read_text())["files"]
+
+    def test_keys_each_operative_narrative_by_character_path(self):
+        first_path = CHARACTERS_PATH + FIRST + "/data/narrative"
+        second_path = CHARACTERS_PATH + SECOND + "/data/narrative"
+        folder, files = self.extract_records(
+            http_record(1, first_path, {"data": ["first"]}),
+            http_record(2, second_path, {"data": ["second"]}),
+        )
+        self.assertNotIn("character_narrative.json", files)
+        for character, path, body in ((FIRST, first_path, ["first"]), (SECOND, second_path, ["second"])):
+            name = f"character_narrative.{character}.json"
+            self.assertEqual(files[name]["kind"], "http")
+            self.assertEqual(files[name]["request_path"], path)
+            self.assertEqual(files[name]["envelope"], {"status": 200})
+            self.assertEqual(json.loads((folder / name).read_text()), {"data": body})
+
+    def test_keys_storefront_by_character_id_query(self):
+        path = f"/store/storefront/marks_store_veteran?accountId={FIRST}&characterId={SECOND.upper()}&personal=true"
+        folder, files = self.extract_records(http_record(1, path, {"public_filtered": []}))
+        name = f"storefront_marks_store_veteran.{SECOND}.json"
+        self.assertEqual(list(files), [name])
+        self.assertEqual(files[name]["request_path"], path)
+        self.assertEqual(json.loads((folder / name).read_text()), {"public_filtered": []})
+
+    def test_ignores_non_get_and_failed_character_requests(self):
+        _, files = self.extract_records(
+            http_record(1, CHARACTERS_PATH + FIRST + "/data/narrative", {"data": []}, method="PUT"),
+            http_record(2, CHARACTERS_PATH + FIRST + "/wallets", {"wallets": []}, status=500),
+            http_record(3, f"/store/storefront/credits_store_veteran?characterId={FIRST}", {}, status=404),
+            http_record(4, ACCOUNT_PATH, {"characterSlots": 5}),
+        )
+        self.assertEqual(list(files), ["account.json"])
+
+    def test_account_wide_entries_keep_their_names(self):
+        _, files = self.extract_records(
+            http_record(1, ACCOUNT_PATH + "/wallets", {"wallets": []}),
+            http_record(2, "/store/currencies", {"currencies": []}),
+            http_record(3, CHARACTERS_PATH + FIRST + "/wallets", {"wallets": []}),
+        )
+        self.assertEqual(sorted(files), ["account_wallets.json", f"character_wallets.{FIRST}.json", "currencies.json"])
+        self.assertEqual(files["currencies.json"]["request_path"], "/store/currencies")
 
 
 if __name__ == "__main__":

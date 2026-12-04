@@ -286,16 +286,49 @@ local MAX_HTTP_PER_PATH = 5
 local PROMISE_SAMPLES = 3
 
 state.http_counts = {}
+-- Requests the DMF script issues itself (FullSoloProbe.lua fetch_operatives). Each entry lists
+-- plain substrings of the expected URL; the first matching request consumes it.
+state.probe_requests = {}
+
+local function probe_initiated(target)
+	local expected = state.probe_requests
+
+	if type(target) ~= "string" or #expected == 0 then
+		return false
+	end
+
+	for i = 1, #expected do
+		local parts, matched = expected[i], true
+
+		for j = 1, #parts do
+			if not target:find(parts[j], 1, true) then
+				matched = false
+
+				break
+			end
+		end
+
+		if matched then
+			table.remove(expected, i)
+
+			return true
+		end
+	end
+
+	return false
+end
 
 local function capture_http(label, target, options, promise)
 	local key = label .. " " .. tostring(target)
 	local n = (state.http_counts[key] or 0) + 1
+	local initiator = probe_initiated(target) and "probe" or nil
 
 	state.http_counts[key] = n
 
 	if n <= MAX_HTTP_PER_PATH then
 		capture.attach(promise, "http", label, {
 			call = n,
+			initiator = initiator,
 			method = type(options) == "table" and options.method or "GET",
 			path = capture.clean_url(target),
 			request_body = type(options) == "table" and options.body or nil,

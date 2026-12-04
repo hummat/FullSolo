@@ -8,12 +8,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCAL = REPOSITORY / "local"
 UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+CHARACTER_SEGMENT = re.compile(r"/characters/(" + UUID.pattern + r")(?:/|$)")
+STOREFRONT = re.compile(r"/store/storefront/([A-Za-z0-9_]+)")
 HTTP_ENTRIES = {
     "/data/<id>/account": "account",
     "/data/<id>/account/data/core": "account_core",
@@ -32,6 +34,9 @@ HTTP_ENTRIES = {
     "/immaterium/connectioninfo": "immaterium_connection_info",
     "/master-data/meta/items": "master_items_metadata",
     "/data/<id>/characters/<id>/data/narrative": "character_narrative",
+    "/data/<id>/characters/<id>/wallets": "character_wallets",
+    "/data/<id>/account/wallets": "account_wallets",
+    "/store/currencies": "currencies",
 }
 PROMISE_ENTRIES = {
     "BackendManager.authenticate": "authentication",
@@ -44,6 +49,17 @@ DUMP_ENTRIES = {
     "master_items": "master_items",
     "local_player_profile": "local_player_profile",
 }
+
+
+def character_id(url: SplitResult) -> str | None:
+    """The character a request names by path segment or characterId query, lowercased."""
+    match = CHARACTER_SEGMENT.search(url.path)
+    if match:
+        return match.group(1).lower()
+    query = parse_qs(url.query).get("characterId", [])
+    if len(query) == 1 and UUID.fullmatch(query[0]):
+        return query[0].lower()
+    return None
 
 
 def select_record(record: dict) -> tuple[str, str, object] | None:
@@ -78,7 +94,14 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
             entry, path = "commendations", path + "?includeStats=false&includeAll=true"
     if label == "BackendManager.url_request" and url.path.startswith("/items/versions/"):
         entry, path = "master_items_download", "/items/versions/<version>/<catalogue>.json"
+    storefront = STOREFRONT.fullmatch(url.path)
+    if storefront:
+        entry = "storefront_" + storefront.group(1)
     if entry:
+        character = character_id(url)
+        if character:
+            # One file per operative: <entry>.<character uuid>.json.
+            entry += "." + character
         return entry, path, value["body"]
     return None
 

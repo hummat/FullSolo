@@ -244,6 +244,149 @@ mod:command("fs_items", "FullSoloProbe: count local Metadata rows of a type (def
 	log("ITEMS query started type=%s handle_type=%s", query_type, type(handle))
 end)
 
+-- Online capture only: once the main menu has its profile list, read every operative's data the
+-- operative views and hub vendors read, through the game's own backend clients, so the capture
+-- holds normal GET records with the game's URLs. Darktide-Source-Code e46b8926c.
+-- Vendor stores by archetype (settings/backend/store_names.lua:5-27): credits_vendor_view.lua:50,
+-- credits_goods_vendor_view.lua:152, cosmetics_vendor_view.lua:662 (and its weapon cosmetics
+-- variant, store_service.lua:241-243), marks_vendor_view.lua:27, marks_goods_vendor_view.lua:52.
+-- The premium store (commissary) is left out.
+local STORE_KINDS = { "credit", "credit_goods", "credit_cosmetics", "credit_weapon_cosmetics", "mark" }
+local operatives_fetched = false
+
+-- FullSoloOffline publishes no global; its descriptor runs its early.lua (FullSoloOffline.mod:3).
+-- The DML mod registry lists it by name (mods/base/mod_manager.lua:204-215, read by DMF in
+-- dmf_mod_data.lua:116). An unreadable registry counts as loaded: issue nothing.
+local function offline_adapter_loaded()
+	local managers = rawget(_G, "Managers")
+	local mod_manager = managers and rawget(managers, "mod")
+	local entries = type(mod_manager) == "table" and rawget(mod_manager, "_mods")
+
+	if type(entries) ~= "table" then
+		return true
+	end
+
+	for _, entry in pairs(entries) do
+		if type(entry) == "table" and entry.name == "FullSoloOffline" and entry.enabled ~= false then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function archetype_name(profile)
+	local archetype = profile.archetype
+
+	-- Main menu profiles hold the archetype table (utilities/profile_utils.lua:653-660).
+	return type(archetype) == "table" and archetype.name or archetype
+end
+
+local function fetch_operatives(profiles)
+	local interfaces = Managers.backend.interfaces
+	local StoreNames = require("scripts/settings/backend/store_names")
+	local expected = probe.probe_requests
+	local counts = { operatives = 0, issued = 0, ok = 0, failed = 0, skipped = 0 }
+	local pending, issuing = 0, true
+
+	local function finish()
+		if pending > 0 or issuing then
+			return
+		end
+
+		-- Unconsumed expectations must not mark later game requests.
+		for i = #expected, 1, -1 do
+			expected[i] = nil
+		end
+
+		log("FETCH operatives=%d requests=%d ok=%d failed=%d skipped=%d", counts.operatives, counts.issued, counts.ok, counts.failed, counts.skipped)
+	end
+
+	local function settle(field)
+		counts[field] = counts[field] + 1
+		pending = pending - 1
+		finish()
+	end
+
+	-- parts: plain substrings of the URL the call builds, for the record's initiator field.
+	local function request(parts, fn, ...)
+		expected[#expected + 1] = parts
+
+		local ok, promise = pcall(fn, ...)
+
+		if not ok or type(promise) ~= "table" or type(promise.next) ~= "function" then
+			counts.skipped = counts.skipped + 1
+
+			return
+		end
+
+		counts.issued = counts.issued + 1
+		pending = pending + 1
+		promise:next(function()
+			settle("ok")
+		end, function()
+			settle("failed")
+		end)
+	end
+
+	local characters, wallet, store = interfaces.characters, interfaces.wallet, interfaces.store
+
+	-- wallet.lua:6-12 and :22-28; account-wide, once.
+	request({ "/store/currencies" }, wallet.get_currency_configuration, wallet)
+	request({ "/account", "wallets" }, wallet.account_wallets, wallet)
+
+	for _, profile in ipairs(profiles) do
+		local character_id = type(profile) == "table" and profile.character_id
+
+		if type(character_id) == "string" then
+			counts.operatives = counts.operatives + 1
+			-- characters.lua:204-208 -> :382 GET <account>/characters/<id>/data/narrative.
+			request({ character_id, "/data/narrative" }, characters.get_narrative, characters, character_id)
+			-- wallet.lua:14-20.
+			request({ character_id, "/wallets" }, wallet.character_wallets, wallet, character_id)
+
+			local archetype = archetype_name(profile)
+
+			for i = 1, #STORE_KINDS do
+				local by_archetype = StoreNames.by_archetype[STORE_KINDS[i]]
+				local fn = by_archetype and archetype and store[by_archetype[archetype]]
+
+				if fn then
+					-- As StoreService._get_store calls it (store_service.lua:117-120); store.lua:185-207
+					-- adds accountId, characterId and, for personal stores, personal=true.
+					request({ "/store/storefront/", "characterId=" .. character_id }, fn, store, Application.time_since_launch(), character_id)
+				else
+					counts.skipped = counts.skipped + 1
+				end
+			end
+		end
+	end
+
+	issuing = false
+	finish()
+end
+
+-- StateMainMenu._set_profiles runs on entry and on every refresh (state_main_menu.lua:71-75,203-220).
+mod:hook_safe("StateMainMenu", "_set_profiles", function(_, profiles)
+	if operatives_fetched or type(profiles) ~= "table" or #profiles == 0 then
+		return
+	end
+
+	operatives_fetched = true
+
+	if not capture then
+		log("FETCH skipped: capture disabled")
+	elseif offline_adapter_loaded() then
+		log("FETCH skipped: FullSoloOffline loaded or mod registry unreadable")
+	else
+		local ok, err = pcall(fetch_operatives, profiles)
+
+		if not ok then
+			log("FETCH error: %s", tostring(err))
+		end
+	end
+end)
+
 mod.update = function(dt)
 	local query = items_query
 

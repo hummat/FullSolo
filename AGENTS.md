@@ -4,7 +4,7 @@
 
 FullSolo investigates fully offline Darktide for game preservation. Read `README.md`, `docs/architecture.md` and `docs/validation.md` before work. If a root `HANDOFF.md` exists, read it and preserve other sessions' entries.
 
-The current milestone is dependency mapping for an offline cold boot into one existing mission. The experimental startup adapter (`mods/FullSoloOffline`) reached the main menu under a network block in run 6, but no mission has run offline. Do not claim more without new evidence. Do not build a full backend, shop, crafting system or editor before the mission acceptance criteria pass.
+The current goal, set by the user, is one offline session in which a player picks any captured operative, keeps mission rewards and purchases in a local save, and uses the Mourningstar and its vendors (milestones 2 to 4 in `docs/validation.md`). Automated blocked runs meet the acceptance criteria of milestones 3 and 4. Milestone 2 waits on a mission that ends through its own level flow, which the autopilot cannot produce; the user's play session decides it. Do not claim more without new evidence. Crafting, contracts, random-item and cosmetic purchases and an editor stay out of scope until they have acceptance criteria.
 
 Keep FullSolo separate from BetterBots. Changes to sibling repositories need their own task scope; their documentation is research context, not FullSolo's implementation contract.
 

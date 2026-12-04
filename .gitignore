@@ -7,6 +7,7 @@
 /.analysis/
 /build/
 /mods/FullSoloProbe/capture-*.jsonl
+/mods/FullSoloProbe/record-*.jsonl
 /mods/FullSoloOffline/data/
 *.exe
 *.dll

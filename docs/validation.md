@@ -60,6 +60,22 @@ What each line answers:
 
 A missing `DESCRIPTOR` line means the mod did not load or was not listed first. `HOOK ... not found` and `TRACER error on` lines name targets the probe could not reach.
 
+### Recording online sessions
+
+The probe can record normal online play as the basis for FullSolo's own economy rules ([#3](https://github.com/hummat/FullSolo/issues/3)). Install it as in steps 1 and 2 above and keep the rest of your load order. When neither `autopilot` nor `FullSoloOffline` is listed, the probe runs in record mode: the `DESCRIPTOR` line shows `mode=record`, and every launch writes `mods/FullSoloProbe/record-<UTC launch time>-1.jsonl`. Runs through `tools/fullsolo-run.sh` always list one of the two and keep the capture behaviour above.
+
+Record mode differs from a capture in five ways:
+
+- It sends no requests of its own. The startup reads that captures make for every operative's stores and progress are skipped, so Fatshark's servers see only what the game itself asks for.
+- It wraps only `BackendManager`, so normal play gets no wrappers on other managers.
+- It keeps every `http` record instead of the first five per path, including the end-of-round report the game fetches after each mission (`gameplay_session.lua:41`) and the wallet, gear and progression responses that follow it.
+- It writes no `promise` records, which repeat the `http` responses.
+- It keeps only the URL of CDN downloads. The item catalogue alone is 18 MB per launch, and its URL names the game version.
+
+Vendor stores, Melk's contracts and the mission board are only recorded when you open them, since the game fetches them only then. Store responses include `currentRotationEnd`, so each opened store shows how long its offers last.
+
+In capture 9, one launch to the main menu that also made the startup reads, the responses other than the catalogue came to 2.1 MB raw and 0.26 MB gzipped. Per-mission growth is not measured yet. Records hold the same raw account data as captures. Copy them into ignored `local/records/` for analysis, and keep a copy outside the game directory, since uninstalling the game deletes `mods/`.
+
 ## 2. Complete one mission without Fatshark connectivity
 
 Use a legally obtained installation and a separate test profile. Start with one existing normal mission and a predefined character/loadout; shops, crafting and local reward calculation are outside this milestone.

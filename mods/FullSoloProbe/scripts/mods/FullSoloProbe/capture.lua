@@ -1,7 +1,8 @@
 -- Raw local capture for FullSolo research: one JSON object per line in
--- mods/FullSoloProbe/capture-<n>.jsonl. Contains account, character and item data and
--- stays on the test machine or in ignored evidence/ and local/. Values under auth-secret
--- keys (tokens, tickets, signatures) and JWT strings are replaced before writing.
+-- mods/FullSoloProbe/capture-<n>.jsonl, or record-<UTC launch time>-<n>.jsonl in record mode.
+-- Contains account, character and item data and stays on the test machine or in ignored
+-- evidence/ and local/. Values under auth-secret keys (tokens, tickets, signatures) and JWT
+-- strings are replaced before writing.
 -- Raw Lua: loaded by early.lua at descriptor time.
 
 local M = {}
@@ -16,6 +17,7 @@ local SECRET_KEYS = {
 local NON_SECRET_KEYS = { privacy_policy = true }
 
 local file, path, open_error, seq, disabled = nil, nil, nil, 0, false
+local name_format = "capture-%03d.jsonl"
 local context = function()
 	return nil, nil
 end
@@ -190,7 +192,7 @@ local function open()
 	end
 
 	for n = 1, 999 do
-		local candidate = string.format("%scapture-%03d.jsonl", DIR, n)
+		local candidate = DIR .. string.format(name_format, n)
 		local existing = io_lib.open(candidate, "r")
 
 		if existing then
@@ -215,6 +217,11 @@ function M.path()
 	open()
 
 	return path, open_error
+end
+
+-- Takes a string.format pattern with one %d; call before the first write.
+function M.set_name_format(format)
+	name_format = format
 end
 
 function M.set_context(fn)

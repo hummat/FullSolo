@@ -246,7 +246,8 @@ end)
 
 -- Online capture only: once the main menu has its profile list, read every operative's data the
 -- operative views and hub vendors read, through the game's own backend clients, so the capture
--- holds normal GET records with the game's URLs. Darktide-Source-Code e46b8926c.
+-- holds normal GET records with the game's URLs. Record mode (early.lua) sends nothing of its
+-- own. Darktide-Source-Code e46b8926c.
 -- Vendor stores by archetype (settings/backend/store_names.lua:5-27): credits_vendor_view.lua:50,
 -- credits_goods_vendor_view.lua:152, cosmetics_vendor_view.lua:662 (and its weapon cosmetics
 -- variant, store_service.lua:241-243), marks_vendor_view.lua:27, marks_goods_vendor_view.lua:52.
@@ -407,6 +408,8 @@ mod:hook_safe("StateMainMenu", "_set_profiles", function(_, profiles)
 
 	if not capture then
 		log("FETCH skipped: capture disabled")
+	elseif probe.record_mode then
+		log("FETCH skipped: record mode sends no requests of its own")
 	elseif offline_adapter_loaded() then
 		log("FETCH skipped: FullSoloOffline loaded or mod registry unreadable")
 	else

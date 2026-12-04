@@ -270,6 +270,35 @@ local PATH_METHODS = {
 	["BackendManager.url_request"] = true,
 }
 
+-- Record mode: the user's own online sessions, kept as the basis for FullSolo's economy rules
+-- (GitHub issue #3). Test runs load autopilot (fullsolo-run.sh capture and offline) or
+-- FullSoloOffline (offline and play); every other load order is recorded. DML lists every mod
+-- before it runs the first descriptor (mods/base/mod_manager.lua _build_mod_table, _load_mod).
+-- An unreadable list keeps the test behaviour.
+local function is_record_mode()
+	local managers = rawget(_G, "Managers")
+	local mod_manager = type(managers) == "table" and rawget(managers, "mod")
+	local entries = type(mod_manager) == "table" and rawget(mod_manager, "_mods")
+
+	if type(entries) ~= "table" then
+		return false
+	end
+
+	for _, entry in pairs(entries) do
+		local name = type(entry) == "table" and entry.name
+
+		if name == "autopilot" or name == "FullSoloOffline" then
+			return false
+		end
+	end
+
+	return true
+end
+
+local record_mode = is_record_mode()
+
+state.record_mode = record_mode
+
 -- Raw capture (capture.lua). Absent capture leaves the tracer unchanged.
 local loaded, capture = pcall(Mods.file.dofile, "FullSoloProbe/scripts/mods/FullSoloProbe/capture")
 
@@ -277,13 +306,20 @@ capture = loaded and type(capture) == "table" and capture or nil
 state.capture = capture
 
 if capture then
+	if record_mode then
+		-- UTC launch time; DML keeps os in Mods.lua (binaries/mod_loader:26-31).
+		capture.set_name_format("record-" .. Mods.lua.os.date("!%Y%m%dT%H%M%SZ") .. "-%d.jsonl")
+	end
+
 	capture.set_context(function()
 		return rawget(_G, "FRAME_INDEX"), state.current_state
 	end)
 end
 
-local MAX_HTTP_PER_PATH = 5
-local PROMISE_SAMPLES = 3
+-- Record mode keeps every backend response but drops the promise copies, which repeat those
+-- responses in consumed form (33 MB of a 54 MB launch in capture 9).
+local MAX_HTTP_PER_PATH = record_mode and math.huge or 5
+local PROMISE_SAMPLES = record_mode and 0 or 3
 
 state.http_counts = {}
 -- Requests the DMF script issues itself (FullSoloProbe.lua fetch_operatives). Each entry lists
@@ -325,14 +361,25 @@ local function capture_http(label, target, options, promise)
 
 	state.http_counts[key] = n
 
-	if n <= MAX_HTTP_PER_PATH then
-		capture.attach(promise, "http", label, {
-			call = n,
-			initiator = initiator,
-			method = type(options) == "table" and options.method or "GET",
-			path = capture.clean_url(target),
-			request_body = type(options) == "table" and options.body or nil,
-		})
+	if n > MAX_HTTP_PER_PATH then
+		return
+	end
+
+	local fields = {
+		call = n,
+		initiator = initiator,
+		method = type(options) == "table" and options.method or "GET",
+		path = capture.clean_url(target),
+		request_body = type(options) == "table" and options.body or nil,
+	}
+
+	if record_mode and label == "BackendManager.url_request" then
+		-- CDN downloads: the item catalogue (18 MB, the same on every launch of a game version,
+		-- which its URL names) and news images. Record mode keeps the URL only.
+		fields.body_omitted = true
+		capture.write("http", label, fields, nil)
+	else
+		capture.attach(promise, "http", label, fields)
 	end
 end
 
@@ -505,6 +552,13 @@ local function collect_trace_targets()
 
 	local function manager(name)
 		return type(managers) == "table" and rawget(managers, name) or nil
+	end
+
+	-- Record mode wraps only BackendManager, whose title_request and url_request feed the capture.
+	if record_mode then
+		add("Managers.backend", manager("backend"))
+
+		return targets, missing
 	end
 
 	for i = 1, #MANAGER_TARGETS do
@@ -710,7 +764,8 @@ local function hook_signin()
 end
 
 -- Install.
-log("DESCRIPTOR FRAME_INDEX=%s HAS_STEAM=%s steam_connected=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(rawget(_G, "HAS_STEAM")), steam_connected())
+log("DESCRIPTOR FRAME_INDEX=%s HAS_STEAM=%s steam_connected=%s mode=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(rawget(_G, "HAS_STEAM")),
+	steam_connected(), record_mode and "record" or "test")
 if capture then
 	local capture_path, capture_error = capture.path()
 

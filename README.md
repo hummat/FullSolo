@@ -2,7 +2,7 @@
 
 FullSolo investigates a fully offline, locally hosted Darktide game loop for game preservation. The first development target is a cold launch into one existing mission using local character and item data, without contacting Fatshark services.
 
-The repository holds source research, a validation plan, a probe mod (`mods/FullSoloProbe`) that logs backend calls and captures raw responses to a local file, and an experimental startup adapter (`mods/FullSoloOffline`) that answers captured startup requests from a local copy. Under a network block, the adapter cold-booted the game to the main menu with the captured operative and without native backend sign-in (run 6 in [docs/validation.md](docs/validation.md#runtime-record)). No mission has run offline yet. SoloPlay supplies an existing local mission path; it still does not establish an offline cold boot into a mission or persistent local progression.
+The repository holds source research, a validation plan, a probe mod (`mods/FullSoloProbe`) that logs backend calls and captures raw responses to a local file, and an experimental startup adapter (`mods/FullSoloOffline`) that answers captured startup requests from a local copy. Under a network block, the adapter cold-booted the game to the main menu with the captured operative and without native backend sign-in (run 6 in [docs/validation.md](docs/validation.md#runtime-record)). Automated blocked runs then loaded a SoloPlay mission, forced a win and returned to the main menu (run 7a); a mission played to its end has not run offline yet. Only the captured operative is available offline, and nothing from a mission is saved. SoloPlay supplies an existing local mission path; it still does not establish persistent local progression.
 
 ## Goal and scope
 

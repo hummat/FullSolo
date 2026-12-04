@@ -2,7 +2,7 @@
 # Darktide runs through darktide-devkit's autopilot runner.
 #
 #   tools/fullsolo-run.sh capture [--label L]
-#   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub] [--duration S]
+#   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu]
 #                                 [--select-operative N] [--buy-offer credits]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]

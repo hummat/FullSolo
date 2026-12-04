@@ -100,6 +100,8 @@ expect_refused "second block" as_ns_root "$script" block
 expect_output "external IPv4 send from the blocked slice" "error 1" as_user "$script" launch python3 -c "$send" 10.99.0.2
 expect_output "external IPv6 send from the blocked slice" "error 1" as_user "$script" launch python3 -c "$send" fd00:99::2
 expect_output "loopback send from the blocked slice" "sent" as_user "$script" launch python3 -c "$send" 127.0.0.1
+# shellcheck disable=SC2016 # the arguments must reach the command unexpanded
+expect_output "launch arguments pass through verbatim" '${@/a/b} ${HOME}' as_user "$script" launch printf '%s %s' '${@/a/b}' '${HOME}'
 expect_output "external send outside the slice" "sent" as_user python3 -c "$send" 10.99.0.2
 
 # Locks: block/unblock (exclusive) and launch inside the slice (shared) exclude each other.

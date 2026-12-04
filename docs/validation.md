@@ -165,6 +165,8 @@ To restore the machine, remove the `darktide-launch.sh` prefix from the Steam la
 
 If you press Ctrl-C while `offline` waits for the slice to empty, the block stays: quit the game, then run `sudo /usr/local/sbin/fullsolo-netblock unblock`. Record an automated run like a manual one, with the evidence listed below.
 
+**`offline` fails with "The "no new privileges" flag is set" when an agent starts it.** Some agent harnesses (omp, for one) start tool processes with the kernel's `no_new_privs` flag, and sudo refuses to run under it. Start the runner through the user manager instead, which does not inherit the flag: `systemd-run --user --wait --pipe --collect --working-directory="$PWD" tools/fullsolo-run.sh offline …`.
+
 ### Adapter run (run 6)
 
 Reuse the [blocked-boot procedure](#blocked-boot-observation-run), including its firewall inspection, cold launch, evidence collection and restoration; on Linux, use the [Linux workstation block](#linux-workstation-block) in place of the firewall script. This is a startup-boundary experiment; mission launch, mission end and exit belong to run 7, and reaching the menu does not pass milestone 2.

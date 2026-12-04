@@ -240,7 +240,9 @@ launch() {
 	((uid != 0)) || die "launch runs as the Steam user, not root"
 	(($#)) || die "usage: $0 launch COMMAND..."
 	check_state "$uid"
-	exec systemd-run --user --scope --quiet --slice="$SLICE" -- "$0" in-scope "$@"
+	# systemd-run expands ${VAR} in the command by default (seen with systemd 262),
+	# which empties the "${@/...}" that Steam launch options hand to bash -c.
+	exec systemd-run --user --scope --quiet --expand-environment=no --slice="$SLICE" -- "$0" in-scope "$@"
 }
 
 # Second half of launch, already inside the slice, so unblock's populated check

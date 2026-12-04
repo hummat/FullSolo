@@ -113,6 +113,10 @@ local character_response = backend:title_request("/fixture/characters")
 check(#character_response.value.body.characters == 1
 	and character_response.value.body.characters[1].id == character_id, "selected operative not isolated")
 check(router.authentication().sub == account_id and router.authentication().vivox_token == nil, "auth identity or credential exclusion broken")
+-- account.lua:38-42,108-117: re-selecting the served operative changes no state and resolves nil.
+local selection = router.select_character(nil, character_id)
+check(selection.state == "fulfilled" and selection.value == nil, "unchanged operative selection rejected")
+rejected(router.select_character(nil, foreign_id), "foreign operative selection accepted")
 
 -- A foreign entity URL present in a manifest must still fail, not become a wildcard identity.
 local foreign_manifest = Router.copy(manifest)
@@ -188,9 +192,12 @@ for _, method in ipairs({ "authenticate", "title_request", "url_request", "send_
 	backend_class[method] = original_transport
 end
 local account_class = { signin = original_producer } -- account_service.lua:73-202.
+-- backend/account.lua:38-42: the selection client that StateMainMenu continue awaits.
+local account_client = { set_selected_character = original_transport }
 package.loaded["scripts/foundation/utilities/promise"] = Promise
 package.loaded["scripts/foundation/managers/backend/backend_manager"] = backend_class
 package.loaded["scripts/managers/data_service/services/account_service"] = account_class
+package.loaded["scripts/backend/account"] = account_client
 -- DML binaries/mod_loader:19-33,145-147,198-201: retained io/debug and file loader.
 Mods = { lua = { debug = debug, io = { open = function(path)
 	local filename = path:match("([^/]+)$")
@@ -217,6 +224,7 @@ rejected(backend_class:send_telemetry_events({}), "telemetry transport accepted"
 local auth = backend_class:authenticate()
 check(auth.state == "fulfilled" and backend_class:authenticated() and backend_class:account_id() == account_id,
 	"local identity accessors unavailable")
+check(account_client:set_selected_character(character_id).state == "fulfilled", "selection hook not installed")
 check(original_calls == 0, "early hooks called original transport")
 -- Failed data loading keeps the preinstalled auth/transport denials, not the last router.
 cjson.decode = function() return nil end

@@ -1,4 +1,4 @@
--- Startup-boundary experiment only. Source citations use Darktide ba6c148f.
+-- Offline startup and SoloPlay mission-launch experiment. Source citations use Darktide ba6c148f.
 -- Install denials before reading local files: a missing dataset must never restore WAN transport.
 local Promise = require("scripts/foundation/utilities/promise")
 local BackendManager = require("scripts/foundation/managers/backend/backend_manager")
@@ -163,6 +163,9 @@ if not router then
 	return
 end
 Router.install(BackendManager, router)
+-- state_main_menu.lua:176-196 awaits this write before SoloPlay can start a mission.
+require("scripts/backend/account").set_selected_character = router.select_character
+log("HOOK Account.set_selected_character installed (unchanged operative only)")
 BackendManager.authenticate = function(self)
 	self._initialized = false -- Never enable native pumping, even with a local Lua identity.
 	state.authenticated = true

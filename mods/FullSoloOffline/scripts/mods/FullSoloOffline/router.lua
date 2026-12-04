@@ -363,6 +363,15 @@ function Router.new(data, manifest, Promise, log, caller_state)
 		account_id = data.authentication.sub,
 		title_request = function(_, path, options) return request(path, options, false) end,
 		url_request = function(_, path, options) return request(path, options, true) end,
+		-- account.lua:38-42,108-117: selection is a PUT whose response is discarded. The served
+		-- operative is already the stored selection, so re-selecting it changes no state.
+		select_character = function(_, character_id)
+			if character_id ~= data.selected_character then
+				return denied("PUT", "/data/" .. data.authentication.sub .. "/account/data/core")
+			end
+			log("SELECT unchanged operative resolved locally state=" .. select(1, caller_state()))
+			return Promise.resolved(nil)
+		end,
 	}
 end
 

@@ -2,8 +2,10 @@
 # Block Darktide's network access on Linux (Steam + Proton) while Steam stays online.
 #
 # The game runs in its own systemd user slice. An nftables table drops every
-# non-loopback packet sent or received by sockets in that slice. Steam, loopback
-# and Unix-socket IPC are not blocked.
+# non-loopback packet sent or received by sockets in that slice and logs each
+# drop to the kernel log (journalctl -k, prefix "fullsolo-netblock"), so blocked
+# attempts keep their destination. Steam, loopback and Unix-socket IPC are not
+# blocked.
 #
 #   systemctl --user start fullsolo.slice        # as the Steam user, before block
 #   sudo tools/darktide-netblock.sh block|status|unblock
@@ -57,12 +59,12 @@ ruleset() {
 table inet $TABLE {
 	chain output {
 		type filter hook output priority filter; policy accept;
-		oifname != "lo" socket cgroupv2 level 4 "$1" counter drop
+		oifname != "lo" socket cgroupv2 level 4 "$1" counter log prefix "fullsolo-netblock out: " drop
 	}
 
 	chain input {
 		type filter hook input priority filter; policy accept;
-		iifname != "lo" socket cgroupv2 level 4 "$1" counter drop
+		iifname != "lo" socket cgroupv2 level 4 "$1" counter log prefix "fullsolo-netblock in: " drop
 	}
 }
 EOF

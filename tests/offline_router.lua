@@ -52,7 +52,7 @@ data.progression = { progressionInfo = {
 	{ id = other_id, type = "character", currentLevel = 5, talentPoints = 5, expertisePoints = 0, currentXp = 7 },
 } }
 data.master_items_metadata = { playerItems = { href = catalogue, version = "v" } }
-data.master_items_download = { weapon = { name = "weapon", item_type = "WEAPON" } }
+data.master_items_download = { weapon = { name = "weapon", item_type = "WEAPON", slots = { "slot_primary" } } }
 data.game_settings = { properties = {} }
 data.version_status = { allowed = true }
 data.crafting_costs = { costs = { weapon = {}, gadget = {} } }
@@ -96,6 +96,33 @@ manifest.files["account.json"].request_path = account_path
 manifest.files["master_items_download.json"].request_path = catalogue
 manifest.files["stats.json"].request_path = account_path .. "/commendations?includeStats=true&includeAll=false"
 manifest.files["commendations.json"].request_path = account_path .. "/commendations?includeStats=false&includeAll=true"
+-- Storefronts as store.lua:185-204 fetches them; offers shaped as offer.lua:6-11,54-75 reads them.
+local function offer(offer_id, gear_id, master_id, amount)
+	return { offerId = offer_id, state = "active", sku = { id = "sku" }, entitlement = { id = "entitlement" },
+		description = { gearId = gear_id, id = master_id, type = "weapon", rotation = "day", properties = {},
+			overrides = { rarity = 3, traits = {}, perks = {} } },
+		price = { id = "price-" .. offer_id, amount = { type = "credits", amount = amount }, priority = 1 } }
+end
+local function storefront_path(name, id)
+	return "/store/storefront/" .. name .. "?personal=true&characterId=" .. id .. "&accountId=" .. account_id
+end
+local function storefront(name, id, personal)
+	per_operative("storefront_" .. name, id, storefront_path(name, id),
+		{ name = name, catalog = { id = "catalog-" .. name }, personal = personal, public = {} })
+end
+storefront("credits_store_veteran", character_id, {
+	offer("offer-1", "gear-new", "weapon", 500),
+	offer("offer-dear", "gear-dear", "weapon", 100000),
+	offer("offer-random", "gear-random", "random-item", 10),
+})
+storefront("credits_store_zealot", other_id, { offer("offer-other", "gear-other", "weapon", 10) })
+storefront("credits_store_bespoke_weapons_veteran", character_id, { offer("offer-bespoke", "gear-bespoke", "weapon", 10) })
+local purchase_path = "/store/" .. account_id .. "/wallets/" .. account_id .. "/purchases"
+local function buy(target, store_name, offer_id, latest, owner, path)
+	return target:title_request(path or purchase_path, { method = "POST", body = { storeName = store_name,
+		catalogId = "catalog-" .. store_name, offerId = offer_id, characterId = owner or character_id,
+		latestTransactionId = latest, ownedSkus = {} } })
+end
 
 local logs = {}
 local function log(message) logs[#logs + 1] = message end
@@ -205,6 +232,9 @@ rejected(put(backend, events_path, { data = { event_new = "true" } }), "disabled
 local reward_logs = #logs
 router.mission_complete({}, "won", 3, { plasteel = 1, diamantine = 1 })
 check(logs[#logs] == "REWARD skipped (save disabled)" and #logs == reward_logs + 1, "disabled store reward not skipped")
+rejected(buy(backend, "credits_store_veteran", "offer-1", 7), "disabled store accepted a purchase")
+check(logs[#logs] == "REQUEST POST /store/<id>/wallets/<id>/purchases denied (save disabled) state=StateTitle",
+	"disabled store purchase not logged")
 
 -- Enabled store: each listed write goes through commit and shows in served reads.
 local store = mock_store(true)
@@ -308,6 +338,74 @@ saving.mission_complete({}, "won", 9, { plasteel = 0, diamantine = 0 })
 check(logs[#logs] == "REWARD won challenge=9 credits=+1800 xp=+4500 plasteel=+0 diamantine=+0", "challenge not clamped")
 rewarded_state(3700, 60, 35, 6850, "second mission not credited")
 check(store.state.mission_seq == 2, "mission sequence not advanced")
+-- Vendor purchases: pre-rolled personal offers only, debited from the account wallet.
+local function credits_state()
+	local credits = wallet(served(account_path .. "/wallets"), "credits")
+	return credits.balance.amount, credits.lastTransactionId
+end
+local function served_gear(uuid)
+	for _, item in ipairs(served(next_page)._embedded.items) do
+		if item.uuid == uuid then return item end
+	end
+end
+local function served_offer(offer_id)
+	for _, entry in ipairs(served(storefront_path("credits_store_veteran", character_id)).personal) do
+		if entry.offerId == offer_id then return entry end
+	end
+end
+local function unchanged(amount, transaction, generation_before, state, message)
+	local served_amount, served_transaction = credits_state()
+	check(served_amount == amount and served_transaction == transaction and store.generation == generation_before
+		and served_offer("offer-1").state == state and (served_gear("gear-new") ~= nil) == (state == "owned"), message)
+end
+generation = store.generation
+store.fail = true
+rejected(buy(saved_backend, "credits_store_veteran", "offer-1", 9), "failed purchase commit resolved the promise")
+unchanged(3700, 9, generation, "active", "failed purchase commit changed the served state")
+store.fail = false
+rejected(buy(saved_backend, "credits_store_veteran", "offer-1", 8), "stale transaction id accepted")
+check(logs[#logs]:find("denied (stale transaction)", 1, true), "stale transaction reason not logged")
+unchanged(3700, 9, generation, "active", "stale purchase changed the served state")
+local bought = buy(saved_backend, "credits_store_veteran", "offer-1", 9)
+local result = bought.state == "fulfilled" and bought.value.body
+local item = result and result.items[1]
+check(result and result.amount.amount == 500 and result.amount.type == "credits" and result.offer.state == "owned"
+	and #result.items == 1 and item.gearId == "gear-new" and item.uuid == "gear-new" and item.characterId == character_id
+	and item.slots[1] == "slot_primary" and item.masterDataInstance.id == "weapon"
+	and item.masterDataInstance.overrides.rarity == 3, "purchase response not as offer.lua reads it")
+check(logs[#logs] == "REQUEST POST /store/<id>/wallets/<id>/purchases saved state=StateTitle", "purchase not logged")
+unchanged(3200, 10, generation + 1, "owned", "purchase not served")
+local added = served_gear("gear-new")
+check(added and added.characterId == character_id and added.masterDataInstance.id == "weapon" and added.slots[1] == "slot_primary",
+	"purchased gear served without its fields")
+check(data["storefront_credits_store_veteran." .. character_id].personal[1].state == "active"
+	and #data.gear_page_b._embedded.items == 2, "purchase mutated the dataset")
+generation = store.generation
+for _, case in ipairs({
+	{ "already purchased", { "credits_store_veteran", "offer-1", 10 } },
+	{ "insufficient balance", { "credits_store_veteran", "offer-dear", 10 } },
+	{ "offer not sold locally", { "credits_store_veteran", "offer-random", 10 } },
+	{ "unknown offer", { "credits_store_veteran", "offer-unknown", 10 } },
+	{ "uncaptured store", { "credits_store_ogryn", "offer-1", 10 } },
+	{ "uncaptured store", { "credits_store_zealot", "offer-other", 10 } },
+	{ "uncaptured store", { "credits_store_veteran", "offer-1", 10, other_id } },
+	{ "unknown operative", { "credits_store_veteran", "offer-1", 10, foreign_id } },
+	{ "store not sold locally", { "credits_store_bespoke_weapons_veteran", "offer-bespoke", 10 } },
+}) do
+	local reason, args = case[1], case[2]
+	rejected(buy(saved_backend, args[1], args[2], args[3], args[4]), "purchase accepted: " .. reason)
+	check(logs[#logs] == "REQUEST POST /store/<id>/wallets/<id>/purchases denied (" .. reason .. ") state=StateTitle",
+		"purchase denial not logged: " .. reason)
+	unchanged(3200, 10, generation, "owned", "denied purchase changed the served state: " .. reason)
+end
+rejected(saved_backend:title_request(purchase_path, { method = "POST", body = { storeName = "credits_store_veteran",
+	catalogId = "catalog-credits_store_veteran", priceId = "price-offer-dear", characterId = character_id,
+	latestTransactionId = 10 } }), "public offer purchase accepted")
+rejected(buy(saved_backend, "credits_store_veteran", "offer-dear", 10, nil,
+	"/store/" .. account_id .. "/wallets/" .. character_id .. "/purchases"), "operative wallet purchase accepted")
+unchanged(3200, 10, generation, "owned", "denied purchase changed the served state")
+check(put(saved_backend, inventory_path, { { instanceId = "gear-new", slotId = "slot_primary" } }).state == "fulfilled"
+	and served_operative(1).inventory.slot_primary == "gear-new", "purchased gear not equippable")
 -- validate_state guards the save file itself.
 check(Router.validate_state(data, store.state), "committed state invalid")
 for _, bad in ipairs({
@@ -320,6 +418,15 @@ for _, bad in ipairs({
 	{ wallets = { [account_id] = { marks = { amount = 1 } } } },
 	{ wallets = { [foreign_id] = { credits = { amount = 1 } } } },
 	{ unknown = true },
+	{ purchased_offers = { ["offer-random"] = true } },
+	{ purchased_offers = { ["offer-1"] = "yes" } },
+	{ characters = { [character_id] = { inventory = { slot_primary = "gear-new" } } } },
+	{ gear_added = { ["gear-new"] = { characterId = character_id, slots = { "slot_primary" },
+		masterDataInstance = { id = "weapon", overrides = {} } } } },
+	{ purchased_offers = { ["offer-1"] = true }, gear_added = { ["gear-1"] = { characterId = character_id,
+		slots = { "slot_primary" }, masterDataInstance = { id = "weapon", overrides = {} } } } },
+	{ purchased_offers = { ["offer-1"] = true }, gear_added = { ["gear-new"] = { characterId = other_id,
+		slots = { "slot_primary" }, masterDataInstance = { id = "weapon", overrides = {} } } } },
 }) do
 	check(not Router.validate_state(data, bad), "invalid saved state accepted")
 end
@@ -442,7 +549,7 @@ package.loaded["scripts/backend/account"] = account_client
 package.loaded["scripts/managers/multiplayer/multiplayer_session_manager"] = session_class
 -- game_mode_coop_complete_objective.lua:153-161: the original still runs after the reward.
 local completed = {}
-local game_mode_class = { _gamemode_complete = function(_, result) completed[#completed + 1] = result end }
+local game_mode_class = { _gamemode_complete = function(_, mission_result) completed[#completed + 1] = mission_result end }
 package.loaded["scripts/managers/game_mode/game_modes/game_mode_coop_complete_objective"] = game_mode_class
 -- Engine members the reward hook reads: difficulty_manager.lua:68-70; hud_element_tactical_overlay.lua:2035-2044
 -- (extension:system, pickup_system.lua:1215 get_collected_materials, backend_manager.lua:611 session_setting).

@@ -407,13 +407,52 @@ local function check_map(map, check)
 	return true
 end
 
+-- Offers FullSolo can sell: personal offers of captured credits_store_<archetype> and
+-- marks_store_<archetype> storefronts (store.lua:36-62,120-146 fetch them with personal=true) whose
+-- description is a pre-rolled item (gearId, master id, overrides) the catalogue knows with slots.
+-- random-item, bespoke and cosmetics offers are rolled or granted by the server and stay unsold.
+-- Offer ids and gear ids occurring more than once are dropped. Returns offers by offerId
+-- ({offer, storefront, operative}) and offer ids by gearId.
+local function index_offers(data)
+	local offers, by_gear, offer_count, gear_count = {}, {}, {}, {}
+	for name, body in pairs(data) do
+		local store_name, operative = name:match("^storefront_([%w_]+)%.(" .. UUID .. ")$")
+		if store_name and (store_name:match("^credits_store_%a+$") or store_name:match("^marks_store_%a+$"))
+			and type(body) == "table" and body.name == store_name and type(body.personal) == "table" then
+			for _, offer in ipairs(body.personal) do
+				local description = type(offer) == "table" and offer.description
+				local price = type(offer) == "table" and type(offer.price) == "table" and offer.price.amount
+				local master = type(description) == "table" and type(description.id) == "string"
+					and data.master_items_download[description.id]
+				if type(description) == "table" and type(offer.offerId) == "string" and offer.state == "active"
+					and type(description.gearId) == "string" and description.id ~= "random-item"
+					and type(description.overrides) == "table" and type(master) == "table" and type(master.slots) == "table"
+					and type(price) == "table" and type(price.type) == "string" and natural(price.amount) then
+					offer_count[offer.offerId] = (offer_count[offer.offerId] or 0) + 1
+					gear_count[description.gearId] = (gear_count[description.gearId] or 0) + 1
+					offers[offer.offerId] = { offer = offer, storefront = body, operative = operative }
+					by_gear[description.gearId] = offer.offerId
+				end
+			end
+		end
+	end
+	for offer_id, entry in pairs(offers) do
+		local gear_id = entry.offer.description.gearId
+		if offer_count[offer_id] > 1 or gear_count[gear_id] > 1 then offers[offer_id] = nil end
+	end
+	for gear_id, offer_id in pairs(by_gear) do
+		if not offers[offer_id] then by_gear[gear_id] = nil end
+	end
+	return offers, by_gear
+end
+
 local state_fields = {
 	selected_character = true, characters = true, progression = true, wallets = true, narrative = true,
-	mission_seq = true,
+	mission_seq = true, purchased_offers = true, gear_added = true,
 }
 
--- Local save deltas may name captured operatives, captured gear and captured wallets only.
--- Problems never carry ids. `data` must already pass Router.validate.
+-- Local save deltas may name captured operatives, captured or purchased gear, captured wallets and
+-- sellable captured offers only. Problems never carry ids. `data` must already pass Router.validate.
 function Router.validate_state(data, state)
 	if type(state) ~= "table" then return false, "state wrong-type" end
 	for key in pairs(state) do
@@ -421,7 +460,10 @@ function Router.validate_state(data, state)
 	end
 	local operatives = index_operatives(data)
 	local gear = index_gear(data)
+	local offers, offer_by_gear = index_offers(data)
 	local account = data.authentication.sub
+	local purchased = type(state.purchased_offers) == "table" and state.purchased_offers or {}
+	local added = type(state.gear_added) == "table" and state.gear_added or {}
 	if state.selected_character ~= nil and not operatives[state.selected_character] then
 		return false, "selected_character unknown-operative"
 	end
@@ -434,7 +476,7 @@ function Router.validate_state(data, state)
 				if field == "inventory" then
 					return check_map(value, function(slot, gear_id)
 						if character.inventory[slot] == nil then return false, "unknown-slot" end
-						if not gear[gear_id] then return false, "unknown-gear" end
+						if not gear[gear_id] and not added[gear_id] then return false, "unknown-gear" end
 						return true
 					end)
 				elseif field == "vocation" then
@@ -483,6 +525,41 @@ function Router.validate_state(data, state)
 				end)
 			end)
 		end,
+		purchased_offers = function(offer_id, value)
+			if value ~= true then return false, "wrong-type" end
+			if not offers[offer_id] then return false, "unknown-offer" end
+			return true
+		end,
+		-- Purchased gear as the gear pages serve it (gear.lua:10-34 keys it by uuid): the uuid is the
+		-- purchased offer's gearId and never a captured one.
+		gear_added = function(uuid, item)
+			if gear[uuid] then return false, "captured-gear" end
+			local offer_id = offer_by_gear[uuid]
+			if not offer_id or purchased[offer_id] ~= true then return false, "unpurchased-gear" end
+			if type(item) ~= "table" then return false, "wrong-type" end
+			for field in pairs(item) do
+				if field ~= "characterId" and field ~= "slots" and field ~= "masterDataInstance" then
+					return false, "unknown-field"
+				end
+			end
+			if item.characterId ~= offers[offer_id].operative then return false, "wrong-operative" end
+			local slots, count = item.slots, 0
+			if type(slots) ~= "table" or #slots == 0 then return false, "slots wrong-type" end
+			for _, slot in pairs(slots) do
+				if type(slot) ~= "string" then return false, "slots wrong-type" end
+				count = count + 1
+			end
+			if count ~= #slots then return false, "slots wrong-type" end
+			local master = item.masterDataInstance
+			if type(master) ~= "table" or master.id ~= offers[offer_id].offer.description.id
+				or type(master.overrides) ~= "table" then
+				return false, "wrong-master"
+			end
+			for field in pairs(master) do
+				if field ~= "id" and field ~= "overrides" then return false, "unknown-field" end
+			end
+			return true
+		end,
 	}
 	for name, check in pairs(checks) do
 		if state[name] ~= nil then
@@ -515,6 +592,14 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 	local account = data.authentication.sub
 	local operatives, operative_index = index_operatives(data)
 	local gear = index_gear(data)
+	local offers = index_offers(data)
+	-- Purchased gear joins the captured page without a next link (gear.lua:22-32 reads all pages).
+	local last_gear_page
+	for name, body in pairs(data) do
+		if name:match("^gear_page_%x+$") and not (type(body._links) == "table" and type(body._links.next) == "table") then
+			last_gear_page = last_gear_page == nil and name or false
+		end
+	end
 	local captured_xp = {}
 	for _, entry in ipairs(data.progression.progressionInfo) do
 		if type(entry) == "table" and type(entry.id) == "string" then captured_xp[entry.id] = tonumber(entry.currentXp) end
@@ -544,10 +629,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 		end
 	end
 	local first_denial = true
-	local function denied(method, path)
+	local function denied(method, path, reason)
 		local state, caller = caller_state()
 		local safe = Router.display_path(path)
-		log("REQUEST " .. method .. " " .. safe .. " denied state=" .. state)
+		log("REQUEST " .. method .. " " .. safe .. " denied " .. (reason and "(" .. reason .. ") " or "") .. "state=" .. state)
 		if first_denial then
 			first_denial = false
 			log("FIRST denied caller=" .. caller .. " state=" .. state)
@@ -623,6 +708,20 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 					for key, value in pairs(saved[kind]) do target[key] = value end
 				end
 			end
+		elseif name:match("^storefront_") then
+			-- vendor_view_base.lua:749,774: a bought offer shows as state "owned".
+			for _, offer in ipairs(state.purchased_offers and type(body.personal) == "table" and body.personal or {}) do
+				if type(offer) == "table" and state.purchased_offers[offer.offerId] then offer.state = "owned" end
+			end
+		elseif name == last_gear_page and state.gear_added then
+			local uuids = {}
+			for uuid in pairs(state.gear_added) do uuids[#uuids + 1] = uuid end
+			table.sort(uuids)
+			for _, uuid in ipairs(uuids) do
+				local item = copy(state.gear_added[uuid])
+				item.uuid = uuid
+				body._embedded.items[#body._embedded.items + 1] = item
+			end
 		end
 	end
 
@@ -641,7 +740,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 				or type(entry.slotId) ~= "string" then
 				return nil
 			end
-			local item = gear[entry.instanceId]
+			local item = gear[entry.instanceId] or (store.state.gear_added or {})[entry.instanceId]
 			if not item or character.inventory[entry.slotId] == nil then return nil end
 			-- cjson decodes a JSON null characterId to a userdata, so only a string names an owner.
 			if type(item.characterId) == "string" and item.characterId ~= id then return nil end
@@ -714,12 +813,79 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 		if rest == "/data/narrative|events" then return narrative(id, "events", body) end
 		if rest == "/data/narrative|stories" then return narrative(id, "stories", body) end
 	end
+	-- offer.lua:54-94, store_service.lua:288-307: POST /store/<account>/wallets/<owner>/purchases
+	-- {storeName, catalogId, priceId | offerId, characterId, latestTransactionId, ownedSkus}. Credits
+	-- and marks are combined_wallets entries (store_service.lua:366-381), account wallets first, so the
+	-- owner is the account. Only index_offers offers are sold; the item is the captured description.
+	-- Returns the delta and the response, or nil and a reason without ids.
+	local purchase_path = "/store/" .. account .. "/wallets/" .. account .. "/purchases"
+	local function purchase(body)
+		if not store.enabled then return nil, "save disabled" end
+		if type(body) ~= "table" then return nil, "malformed body" end
+		local id, offer_id, name = body.characterId, body.offerId, body.storeName
+		if type(id) ~= "string" or not operatives[id] then return nil, "unknown operative" end
+		if body.priceId ~= nil or type(offer_id) ~= "string" then return nil, "not a personal offer" end
+		if type(name) ~= "string" or not (name:match("^credits_store_%a+$") or name:match("^marks_store_%a+$")) then
+			return nil, "store not sold locally"
+		end
+		local storefront = data["storefront_" .. name .. "." .. id]
+		if type(storefront) ~= "table" or storefront.name ~= name then return nil, "uncaptured store" end
+		if type(storefront.catalog) ~= "table" or storefront.catalog.id ~= body.catalogId then
+			return nil, "catalog mismatch"
+		end
+		local entry = offers[offer_id]
+		if not entry or entry.storefront ~= storefront then
+			for _, offer in ipairs(type(storefront.personal) == "table" and storefront.personal or {}) do
+				if type(offer) == "table" and offer.offerId == offer_id then return nil, "offer not sold locally" end
+			end
+			return nil, "unknown offer"
+		end
+		if not last_gear_page then return nil, "no last gear page" end
+		local state = store.state
+		if state.purchased_offers and state.purchased_offers[offer_id] then return nil, "already purchased" end
+		local description, price = entry.offer.description, entry.offer.price.amount
+		local gear_id = description.gearId
+		if gear[gear_id] or (state.gear_added and state.gear_added[gear_id]) then return nil, "gear exists" end
+		local wallet = captured_wallet(data, account, price.type)
+		if not wallet then return nil, "uncaptured wallet" end
+		local saved = state.wallets and state.wallets[account] and state.wallets[account][price.type] or {}
+		local balance = saved.amount or wallet.balance.amount
+		local transaction = saved.lastTransactionId or wallet.lastTransactionId
+		-- offer.lua:73,82-83: the client sends its cached lastTransactionId and then debits that wallet.
+		if not natural(transaction) or body.latestTransactionId ~= transaction then return nil, "stale transaction" end
+		if balance < price.amount then return nil, "insufficient balance" end
+		local item = {
+			characterId = id,
+			slots = copy(data.master_items_download[description.id].slots),
+			masterDataInstance = { id = description.id, overrides = copy(description.overrides) },
+		}
+		-- store_service.lua:253-276 turns each items[] entry into gear; vendor_view_base.lua:749,811-813
+		-- reads offer.state and items[].uuid.
+		local owned = copy(entry.offer)
+		owned.state = "owned"
+		local bought = copy(item)
+		bought.gearId, bought.uuid = gear_id, gear_id
+		return function(draft)
+			section(draft, "wallets", account)[price.type] = {
+				amount = balance - price.amount, lastTransactionId = transaction + 1,
+			}
+			draft.purchased_offers = draft.purchased_offers or {}
+			draft.purchased_offers[offer_id] = true
+			draft.gear_added = draft.gear_added or {}
+			draft.gear_added[gear_id] = copy(item)
+		end, { status = 200, body = { amount = copy(price), offer = owned, items = { bought } } }
+	end
 
 	local function request(path, options, url)
 		local method = options and options.method
 		if method == nil then method = "GET" end
 		if type(method) ~= "string" then method = "<invalid-method>" end
 		if method ~= "GET" then
+			if not url and method == "POST" and path == purchase_path then
+				local mutate, response = purchase(options.body)
+				if not mutate then return denied(method, path, response) end
+				return save("REQUEST POST " .. Router.display_path(path), mutate, response)
+			end
 			local mutate = not url and store.enabled and write(method, path, options.body)
 			if not mutate then return denied(method, path) end
 			return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, { status = 200, body = {} })

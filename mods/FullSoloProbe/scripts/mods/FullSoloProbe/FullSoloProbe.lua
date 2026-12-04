@@ -330,18 +330,49 @@ local function fetch_operatives(profiles)
 	end
 
 	local characters, wallet, store = interfaces.characters, interfaces.wallet, interfaces.store
+	local mission_board = interfaces.mission_board
+	-- A missing interface or function reaches request as nil; pcall fails there and counts it skipped.
+	local function member(interface, name)
+		return type(interface) == "table" and interface[name] or nil
+	end
+
+	-- The main menu reads the account the same way (state_main_menu.lua:61-62), as does the hub
+	-- before fetch_player_journey_data (mechanism_hub.lua:62-71). The mission board GETs return
+	-- nil without it (mission_board.lua:237-239), which request counts as skipped.
+	local got_account, account_id = pcall(function()
+		return Managers.player:local_player(1):account_id()
+	end)
+
+	if not got_account then
+		account_id = nil
+	end
 
 	-- wallet.lua:6-12 and :22-28; account-wide, once.
 	request({ "/store/currencies" }, wallet.get_currency_configuration, wallet)
 	request({ "/account", "wallets" }, wallet.account_wallets, wallet)
+	-- mission_board.lua:225-234, GET /data/campaigns; one of the three journey-data GETs
+	-- (fetch_player_journey_data, mission_board.lua:336-386), issued directly so the MissionBoard
+	-- caches stay untouched.
+	request({ "/data/campaigns" }, member(mission_board, "get_campaigns"), mission_board)
 
 	for _, profile in ipairs(profiles) do
 		local character_id = type(profile) == "table" and profile.character_id
 
 		if type(character_id) == "string" then
 			counts.operatives = counts.operatives + 1
+			-- characters.lua:295-297 -> :382 GET <account>/characters/<id>/data/narrative|events,
+			-- no part, so the whole section is recorded. Its expectation goes in before the
+			-- narrative one: "/data/narrative" is a substring of this URL too, and the matcher
+			-- (early.lua probe_initiated) consumes the earliest matching entry.
+			request({ character_id, "/data/narrative", "events" }, member(characters, "get_data"), characters, character_id, "narrative|events")
 			-- characters.lua:204-208 -> :382 GET <account>/characters/<id>/data/narrative.
 			request({ character_id, "/data/narrative" }, characters.get_narrative, characters, character_id)
+			-- mission_board.lua:251-264, :236-249 and :279-292: GET /data/<account>/characters/<id>/
+			-- difficulty, /access and /campaigns/player-journey/skip.
+			request({ character_id, "/difficulty" }, member(mission_board, "get_difficulty_progress"), mission_board, account_id, character_id)
+			request({ character_id, "/access" }, member(mission_board, "get_unlocked_missions"), mission_board, account_id, character_id)
+			request({ character_id, "/campaigns/player-journey/skip" }, member(mission_board, "is_character_eligible_to_skip_campaign"),
+				mission_board, account_id, character_id)
 			-- wallet.lua:14-20.
 			request({ character_id, "/wallets" }, wallet.character_wallets, wallet, character_id)
 

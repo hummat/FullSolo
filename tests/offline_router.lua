@@ -499,6 +499,55 @@ check(not valid and reported:find("authentication/sub redacted", 1, true)
 	and reported:find("characters/selected/vocation/talents opaque", 1, true)
 	and reported:find("master_items_download/weapon/name redacted", 1, true),
 	"validation did not collect all damaged fields in one pass")
+
+-- Player-journey GETs (mission_board.lua:225-292,336-386; characters.lua:382 builds narrative|events
+-- via make_account_title_request). Loaded through Router.load; each serves its own operative only.
+local journey_data, journey_manifest = Router.copy(data), Router.copy(manifest)
+local journey_suffixes = {
+	character_difficulty = "/difficulty", character_access = "/access",
+	character_journey_skip = "/campaigns/player-journey/skip", character_narrative_events = "/data/narrative|events",
+}
+for name, suffix in pairs(journey_suffixes) do
+	journey_data[name .. "." .. character_id] = { tag = name, data = {} }
+	journey_manifest.files[name .. "." .. character_id .. ".json"] = {
+		kind = "http", request_path = character_path .. character_id .. suffix, envelope = { status = 200 } }
+end
+journey_data.campaigns = { campaigns = { "synthetic" } }
+journey_manifest.files["campaigns.json"] = { kind = "http", request_path = "/data/campaigns", envelope = { status = 200 } }
+local function reader(source, source_manifest)
+	return function(filename)
+		if filename == "manifest.json" then return source_manifest end
+		return source[(filename:gsub("%.json$", ""))]
+	end
+end
+local loaded, loaded_manifest = Router.load(reader(journey_data, journey_manifest))
+local journey = Router.new(loaded, loaded_manifest, Promise, log, caller_state, mock_store(false))
+check(journey ~= nil, "dataset with journey entries refused")
+assert(journey)
+for name, suffix in pairs(journey_suffixes) do
+	local response = journey:title_request(character_path .. character_id .. suffix)
+	check(response.state == "fulfilled" and response.value.body.tag == name, "journey entry not served: " .. name)
+	rejected(journey:title_request(character_path .. other_id .. suffix), "journey entry served another operative: " .. name)
+	rejected(backend:title_request(character_path .. character_id .. suffix), "journey entry served without capture: " .. name)
+end
+local campaigns = journey:title_request("/data/campaigns")
+check(campaigns.state == "fulfilled" and campaigns.value.body.campaigns[1] == "synthetic", "captured campaigns not served")
+-- Saved narrative events show in the narrative|events GET (mission_board.lua:266-277 reads them).
+local journey_store = mock_store(true)
+local journey_saving = Router.new(loaded, loaded_manifest, Promise, log, caller_state, journey_store)
+assert(journey_saving)
+local journey_events = character_path .. character_id .. "/data/narrative|events"
+check(put(journey_saving, journey_events, { data = { player_journey_option_popup = "true" } }).state == "fulfilled",
+	"journey popup event rejected")
+local events_body = journey_saving:title_request(journey_events).value.body
+check(events_body.data[1].typePath[2] == "events" and events_body.data[1].value.player_journey_option_popup == true
+	and events_body.data[2] == nil, "saved events not served on narrative|events")
+-- A dataset without the journey entries still loads; their GETs stay denied.
+loaded, loaded_manifest = Router.load(reader(data, manifest))
+check(loaded.campaigns == nil and Router.validate(loaded, loaded_manifest), "dataset without journey entries refused")
+local plain = Router.new(loaded, loaded_manifest, Promise, log, caller_state, mock_store(false))
+assert(plain)
+rejected(plain:title_request("/data/campaigns"), "uncaptured campaigns served")
 check(original_calls == 0, "original transport called")
 for _, line in ipairs(logs) do
 	check(not line:find(account_id, 1, true) and not line:find(character_id, 1, true)

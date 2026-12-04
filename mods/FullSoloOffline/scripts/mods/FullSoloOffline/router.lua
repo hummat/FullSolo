@@ -175,7 +175,8 @@ function Router.validate(data, manifest)
 	require_type(data[narrative], "table", "character_narrative/selected")
 	require_type(files[narrative .. ".json"], "table", "manifest/files/character_narrative/selected")
 	for name, value in pairs(data) do
-		if name:match("^character_narrative%." .. UUID .. "$") then
+		-- characters.lua:382-385 reads body.data of GET .../data/narrative|events as well.
+		if name:match("^character_narrative%." .. UUID .. "$") or name:match("^character_narrative_events%." .. UUID .. "$") then
 			require_type(type(value) == "table" and value.data or nil, "table", name .. "/data")
 		elseif name == "account_wallets" or name:match("^character_wallets%." .. UUID .. "$") then
 			-- wallet.lua:14-27 reads body.wallets; the reward and wallet overlay walk it.
@@ -345,11 +346,13 @@ function Router.load(read_json)
 	for _, name in ipairs(required) do
 		data[name] = read_json(name .. ".json")
 	end
+	-- Optional entries: present in the manifest -> loaded and served by their captured request;
+	-- absent -> their GETs stay denied. campaigns is GET /data/campaigns (mission_board.lua:225-234).
 	if type(manifest) == "table" and type(manifest.files) == "table" then
 		for filename in pairs(manifest.files) do
 			local name = filename:match("^(gear_page_%x+)%.json$")
 				or filename:match("^([%w_%-]+%." .. UUID .. ")%.json$")
-				or filename == "account_wallets.json" and "account_wallets"
+				or (filename == "account_wallets.json" or filename == "campaigns.json") and filename:match("^(.-)%.json$")
 			if name then data[name] = read_json(filename) end
 		end
 	end
@@ -689,10 +692,12 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 					if entry.lastTransactionId ~= nil then wallet.lastTransactionId = entry.lastTransactionId end
 				end
 			end
-		elseif name:match("^character_narrative%.") then
-			-- characters.lua:186-196: entries keyed by typePath[2]; values merge per name.
-			local saved = state.narrative and state.narrative[name:match("^character_narrative%.(.+)$")]
-			for _, kind in ipairs(saved and { "events", "stories" } or {}) do
+		elseif name:match("^character_narrative%.") or name:match("^character_narrative_events%.") then
+			-- characters.lua:186-196: entries keyed by typePath[2]; values merge per name. The
+			-- narrative|events GET (characters.lua:382-385) carries the events section only.
+			local saved = state.narrative and state.narrative[name:match("%.(" .. UUID .. ")$")]
+			local kinds = name:match("^character_narrative_events%.") and { "events" } or { "events", "stories" }
+			for _, kind in ipairs(saved and kinds or {}) do
 				if saved[kind] then
 					local target
 					for _, entry in ipairs(body.data) do

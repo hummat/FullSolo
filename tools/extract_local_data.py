@@ -34,6 +34,15 @@ HTTP_ENTRIES = {
     "/immaterium/connectioninfo": "immaterium_connection_info",
     "/master-data/meta/items": "master_items_metadata",
     "/data/<id>/characters/<id>/data/narrative": "character_narrative",
+    # The probe records the request string verbatim (FullSoloProbe capture.lua:54-66 only rewrites
+    # secret query values); UrlBuilder.path concatenates "narrative|events" unescaped
+    # (backend_utilities.lua:201-205, characters.lua:382), so the "|" stays raw.
+    "/data/<id>/characters/<id>/data/narrative|events": "character_narrative_events",
+    # Journey data (mission_board.lua:225-264,284-292, fetch_player_journey_data :336-386).
+    "/data/<id>/characters/<id>/difficulty": "character_difficulty",
+    "/data/<id>/characters/<id>/access": "character_access",
+    "/data/<id>/characters/<id>/campaigns/player-journey/skip": "character_journey_skip",
+    "/data/campaigns": "campaigns",
     "/data/<id>/characters/<id>/wallets": "character_wallets",
     "/data/<id>/account/wallets": "account_wallets",
     "/store/currencies": "currencies",

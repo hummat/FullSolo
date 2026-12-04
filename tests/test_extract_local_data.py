@@ -143,6 +143,30 @@ class ExtractorBoundary(unittest.TestCase):
         self.assertEqual(sorted(files), ["account_wallets.json", f"character_wallets.{FIRST}.json", "currencies.json"])
         self.assertEqual(files["currencies.json"]["request_path"], "/store/currencies")
 
+    def test_maps_player_journey_requests(self):
+        # mission_board.lua:225-292,336-386 and characters.lua:382 build these GETs.
+        suffixes = {
+            "/difficulty": "character_difficulty",
+            "/access": "character_access",
+            "/campaigns/player-journey/skip": "character_journey_skip",
+            "/data/narrative|events": "character_narrative_events",
+        }
+        lines, seq = [http_record(1, "/data/campaigns", {"campaigns": []})], 1
+        for character in (FIRST, SECOND):
+            for suffix in suffixes:
+                seq += 1
+                lines.append(http_record(seq, CHARACTERS_PATH + character + suffix, {"tag": character + suffix}))
+        folder, files = self.extract_records(*lines)
+        expected = {"campaigns.json"} | {
+            f"{entry}.{character}.json" for entry in suffixes.values() for character in (FIRST, SECOND)}
+        self.assertEqual(set(files), expected)
+        self.assertEqual(files["campaigns.json"]["request_path"], "/data/campaigns")
+        for character in (FIRST, SECOND):
+            for suffix, entry in suffixes.items():
+                name = f"{entry}.{character}.json"
+                self.assertEqual(files[name]["request_path"], CHARACTERS_PATH + character + suffix)
+                self.assertEqual(json.loads((folder / name).read_text()), {"tag": character + suffix})
+
 
 if __name__ == "__main__":
     unittest.main()

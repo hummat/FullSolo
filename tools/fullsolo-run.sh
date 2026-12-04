@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Unattended Darktide runs through darktide-devkit's autopilot runner.
+#
+#   tools/fullsolo-run.sh capture [--label L]
+#   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission] [--duration S]
+#                                 [--mission-end quit|complete] [--after-end quit|main_menu]
+#                                 [--invulnerable] [--timeout S]
+#
+# capture runs online to the main menu with the probe and keeps its capture.
+# offline blocks the game's network with the root-installed copy of
+# tools/darktide-netblock.sh, asks tools/darktide-launch.sh (the Steam launch
+# prefix) for one blocked launch, and checks that the game landed in the block's
+# slice. Both keep the console log and the new probe capture in
+# evidence/<date>-<label>/. Setup and restoration: docs/validation.md.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+RUNNER=$(readlink -m "$REPO/../darktide-devkit/tools/autopilot.sh")
+GAME=${DARKTIDE_DIR:-$HOME/.local/share/Steam/steamapps/common/Warhammer 40,000 DARKTIDE}
+# The runner reads the same variable, so both use one game directory.
+export DARKTIDE_DIR=$GAME
+NETBLOCK=/usr/local/sbin/fullsolo-netblock
+REQUEST=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/fullsolo-launch.request
+SLICE_DIR=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/fullsolo.slice
+
+die() {
+	echo "fullsolo-run: $*" >&2
+	exit 1
+}
+
+usage() {
+	sed -n '4,7s/^# \{0,1\}//p' "$0" >&2
+	exit 2
+}
+
+# Checks shared by both modes; creates and sets $evidence.
+prepare() {
+	local label=$1 zip
+	shift
+	[[ $label =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid label: $label"
+	[[ -x $RUNNER ]] || die "missing devkit runner $RUNNER: check out darktide-devkit next to FullSolo"
+	[[ -d $GAME/mods ]] || die "missing $GAME/mods: set DARKTIDE_DIR"
+	[[ ! -e $REQUEST && ! -L $REQUEST ]] ||
+		die "a blocked launch is still requested ($REQUEST): remove it if no run is in progress"
+	for zip in "$@"; do
+		[[ -f $REPO/build/$zip ]] || die "missing build/$zip: run make package (and make package-offline)"
+	done
+	evidence=$REPO/evidence/$(date +%F)-$label
+	[[ ! -e $evidence ]] || die "$evidence exists: choose another --label"
+	mkdir -p "$evidence"
+	for zip in "$@"; do
+		unzip -o -q "$REPO/build/$zip" -d "$GAME/mods"
+	done
+	# Captures older than this file belong to earlier runs.
+	touch "$evidence/.launch"
+}
+
+# Runs the devkit runner, keeping its output; sets $runner_status.
+run_autopilot() {
+	runner_status=0
+	"$RUNNER" "$@" 2>&1 | tee "$evidence/autopilot.out" || runner_status=$?
+}
+
+# Copies the console log and the newest probe capture written since prepare.
+collect() {
+	local log capture
+	log=$(sed -n 's/^AUTOPILOT_LOG=//p' "$evidence/autopilot.out" 2>/dev/null | tail -n 1) || true
+	if [[ -n $log && -f $log ]]; then
+		cp -- "$log" "$evidence/"
+		echo "console log: $evidence/${log##*/}"
+	else
+		echo "console log: none reported by the runner" >&2
+	fi
+	capture=$(find "$GAME/mods/FullSoloProbe" -maxdepth 1 -name 'capture-*.jsonl' \
+		-newer "$evidence/.launch" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-) || true
+	if [[ -n $capture ]]; then
+		cp -- "$capture" "$evidence/"
+		captured=$evidence/${capture##*/}
+		echo "capture: $captured"
+	else
+		captured=''
+		echo "capture: none written during this run" >&2
+	fi
+}
+
+capture() {
+	local label=capture
+	while (($#)); do
+		case $1 in
+			--label) label=${2:?--label needs a value}; shift 2 ;;
+			*) usage ;;
+		esac
+	done
+	prepare "$label" FullSoloProbe.zip
+	run_autopilot --mods FullSoloProbe,autopilot,SoloPlay --stop-at main_menu
+	collect
+	[[ -z $captured ]] || echo "extract: python3 tools/extract_local_data.py $captured --out local/data"
+	return "$runner_status"
+}
+
+slice_populated() {
+	[[ -e $SLICE_DIR/cgroup.events ]] && grep -qx 'populated 1' "$SLICE_DIR/cgroup.events"
+}
+
+# Runs on every exit of offline, including Ctrl-C and runner failure. The block
+# stays until the slice is empty: unblock would refuse anyway, and a game still
+# running must not get its network back.
+finish_offline() {
+	local status=$? drops
+	set +e
+	trap - INT TERM
+	rm -f -- "$REQUEST"
+	if ((blocked)); then
+		if slice_populated; then
+			echo "waiting for fullsolo.slice to empty; quit the game. Ctrl-C leaves the block in place:" \
+				"then run 'sudo $NETBLOCK unblock' once the game is gone." >&2
+			while slice_populated; do sleep 2; done
+		fi
+		# shellcheck disable=SC2024 # the user, not root, writes the evidence files
+		sudo -n "$NETBLOCK" status >"$evidence/netblock-status.txt" 2>&1
+		if [[ -n $launch_epoch ]]; then
+			journalctl -k --no-pager -o short-iso --since="@$launch_epoch" --grep=fullsolo-netblock \
+				>"$evidence/netblock-drops.txt" 2>&1
+		fi
+		# shellcheck disable=SC2024 # the user, not root, writes the evidence files
+		if ! sudo -n "$NETBLOCK" unblock >"$evidence/netblock-unblock.txt" 2>&1; then
+			cat "$evidence/netblock-unblock.txt" >&2
+			echo "fullsolo-run: UNBLOCK FAILED: run 'sudo $NETBLOCK status' and 'sudo $NETBLOCK unblock'" >&2
+			status=1
+		fi
+	fi
+	[[ ! -e $evidence/autopilot.out ]] || collect
+	echo "--- summary ($evidence)"
+	grep -h 'autopilot: quitting (' "$evidence/autopilot.out" 2>/dev/null | tail -n 1 ||
+		echo "no autopilot quit line"
+	grep -h 'counter packets' "$evidence/netblock-status.txt" 2>/dev/null
+	if [[ -f $evidence/netblock-drops.txt ]]; then
+		drops=$(grep -c 'fullsolo-netblock \(in\|out\):' "$evidence/netblock-drops.txt")
+		echo "logged drops: $drops (journalctl -k; $evidence/netblock-drops.txt)"
+	fi
+	exit "$status"
+}
+
+offline() {
+	local label=offline args=() pre on_start
+	while (($#)); do
+		case $1 in
+			--label) label=${2:?--label needs a value}; shift 2 ;;
+			--stop-at | --duration | --mission-end | --after-end | --timeout)
+				args+=("$1" "${2:?$1 needs a value}")
+				shift 2
+				;;
+			--invulnerable) args+=("$1"); shift ;;
+			*) usage ;;
+		esac
+	done
+	cmp -s "$NETBLOCK" "$REPO/tools/darktide-netblock.sh" ||
+		die "$NETBLOCK is missing or differs from tools/darktide-netblock.sh: run 'sudo $REPO/tools/install-netblock-root.sh install'"
+	prepare "$label" FullSoloOffline.zip FullSoloProbe.zip
+
+	blocked=0 launch_epoch=''
+	trap finish_offline EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	systemctl --user start fullsolo.slice
+	# From here on finish_offline unblocks, even when block fails halfway.
+	blocked=1
+	# shellcheck disable=SC2024 # the user, not root, writes the evidence files
+	sudo -n "$NETBLOCK" block >"$evidence/netblock-block.txt" 2>&1 ||
+		die "block failed: $(tail -n 3 "$evidence/netblock-block.txt")"
+	# shellcheck disable=SC2024 # the user, not root, writes the evidence files
+	sudo -n "$NETBLOCK" status >"$evidence/netblock-status-before.txt" 2>&1 || true
+	grep -qx 'verdict: blocked' "$evidence/netblock-status-before.txt" ||
+		die "status does not report 'verdict: blocked'; not launching"
+
+	# The request is written atomically and read once by tools/darktide-launch.sh.
+	# shellcheck disable=SC2016 # expanded by the runner's bash -c
+	printf -v pre 'umask 077 && t=$(mktemp %q.XXXXXX) && printf netblock >"$t" && mv -f "$t" %q' \
+		"$REQUEST" "$REQUEST"
+	# shellcheck disable=SC2016 # expanded by the runner's bash -c
+	on_start='grep -q /fullsolo.slice/ "/proc/$AUTOPILOT_GAME_PID/cgroup" ||
+		{ echo "fullsolo-run: game pid $AUTOPILOT_GAME_PID is not in fullsolo.slice" >&2; exit 1; }'
+	launch_epoch=$(date +%s)
+	run_autopilot --mods FullSoloOffline,FullSoloProbe,autopilot,SoloPlay \
+		--pre-launch "$pre" --on-start "$on_start" "${args[@]}"
+	return "$runner_status"
+}
+
+mode=${1:-}
+shift || true
+case $mode in
+	capture) capture "$@" ;;
+	offline) offline "$@" ;;
+	*) usage ;;
+esac

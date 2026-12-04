@@ -8,14 +8,15 @@ OFFLINE_DATA ?= local/data/f16a67477a19
 check:
 	@for f in $(PROBE_FILES) $(OFFLINE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
 	../BetterBots/bin/luacheck --config .luacheckrc $(filter %.lua,$(PROBE_FILES) $(OFFLINE_FILES)) tests/capture_redaction.lua tests/offline_router.lua
-	shellcheck tools/darktide-netblock.sh tests/test_netblock.sh
+	shellcheck tools/darktide-netblock.sh tools/darktide-launch.sh tools/install-netblock-root.sh tools/fullsolo-run.sh tests/test_netblock.sh tests/test_run_tools.sh
 	luajit tests/capture_redaction.lua
 	luajit tests/offline_router.lua
 	python3 -m unittest tests/test_extract_local_data.py
 
-# Runs the Linux network block in a private user+network namespace; starts and stops a test user slice.
+# Runs the Linux network block in a private user+network namespace (starts and stops a test user slice), then the launch-prefix and root-installer tests in a user namespace.
 check-netblock:
 	bash tests/test_netblock.sh
+	bash tests/test_run_tools.sh
 
 package:
 	@mkdir -p build

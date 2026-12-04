@@ -74,7 +74,14 @@ Record mode differs from a capture in five ways:
 
 Vendor stores, Melk's contracts and the mission board are only recorded when you open them, since the game fetches them only then. Store responses include `currentRotationEnd`, so each opened store shows how long its offers last.
 
-In capture 9, one launch to the main menu that also made the startup reads, the responses other than the catalogue came to 2.1 MB raw and 0.26 MB gzipped. Per-mission growth is not measured yet. Records hold the same raw account data as captures. Copy them into ignored `local/records/` for analysis, and keep a copy outside the game directory, since uninstalling the game deletes `mods/`.
+In capture 9, one launch to the main menu that also made the startup reads, the responses other than the catalogue came to 2.1 MB raw and 0.26 MB gzipped. Per-mission growth is not measured yet. Records hold the same raw account data as captures, and uninstalling the game deletes `mods/`, so archive them after each session:
+
+```sh
+python3 tools/records.py archive    # copies new or grown records into ignored local/records/
+python3 tools/records.py summary    # one JSON document over all archived records
+```
+
+`archive` skips identical files and replaces an archived copy only when it is a prefix of the game's file, which happens when a record grew after the last archive. Any other difference stops the archive without writing anything. `summary` aggregates end-of-round reports, mission-board offers by difficulty and circumstance, storefront offers, crafting operations and contracts. It replaces UUIDs with `<id>`, drops id fields, names and wallet balances, and refuses to print if a UUID is left. Crafting responses carry no cost, so the tool reports the wallet change between the crafting request and the next wallet refresh. The end-of-round report path comes from a link in the session response (`gameplay_session.lua:21-44`), so the tool recognises reports by their shape (`progression_manager.lua:95-99`); its mission parsing is tested only against the game's sample report until a real one is recorded.
 
 ## 2. Complete one mission without Fatshark connectivity
 

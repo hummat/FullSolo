@@ -2,7 +2,7 @@
 
 ## Current state
 
-FullSolo contains the observation mod `mods/FullSoloProbe` and the offline adapter `mods/FullSoloOffline`. On a Linux desktop under a network block, automated runs cold-boot to the main menu with any of the five captured operatives, play SoloPlay's `cm_archives` to a forced ending, credit FullSolo's own mission reward, buy pre-rolled vendor offers and start the Mourningstar with its facilities unlocked. A local save keeps the selection, purchases and rewards across cold restarts (runs 8 and 9 in the [runtime record](#runtime-record)). These runs meet the acceptance criteria of milestones 3 and 4. Milestone 2 has not passed: no offline mission has ended through its own level flow, and a player's offline session decides that criterion. Materials collected in a mission, the main menu's Play path to the local hub and a mission started from the hub have no runtime result yet.
+FullSolo contains the observation mod `mods/FullSoloProbe` and the offline adapter `mods/FullSoloOffline`. On a Linux desktop under a network block, automated runs cold-boot to the main menu with any of the five captured operatives, start the Mourningstar through the main menu's Play button with its facilities unlocked, play SoloPlay's `cm_archives` from the main menu or the hub to a forced ending, credit FullSolo's own mission reward with the collected materials and buy pre-rolled vendor offers. A local save keeps the selection, purchases and rewards across cold restarts (runs 8 to 10 in the [runtime record](#runtime-record)). These runs meet the acceptance criteria of milestones 3 and 4. Milestone 2 has not passed: no offline mission has ended through its own level flow, and a player's offline session decides that criterion. After a mission the game returns to the main menu, not the hub.
 
 ## 1. Map the cold-boot dependencies
 
@@ -230,7 +230,7 @@ Random-item offers (bespoke weapons and the random items of the marks store), co
 
 GitHub issues track the remaining steps, in this order:
 
-1. Finish the current scope: blocked runs of the Play path to the local hub and of a mission started from the hub ([#1](https://github.com/hummat/FullSolo/issues/1)), then one played session that decides milestone 2 ([#2](https://github.com/hummat/FullSolo/issues/2)).
+1. Finish the current scope: one played session that decides milestone 2 ([#2](https://github.com/hummat/FullSolo/issues/2)). The blocked runs of [#1](https://github.com/hummat/FullSolo/issues/1) passed in run 10.
 2. Collect data from the online game: a passive FullSoloProbe mode records economy responses during normal online play ([#3](https://github.com/hummat/FullSolo/issues/3)), and a re-sync refreshes the offline game data after online sessions, keeping offline progress by default or replacing it on request ([#4](https://github.com/hummat/FullSolo/issues/4)). Recording should start early, since useful distributions need many sessions.
 3. Full progression offline, on rules fitted to that data: creating operatives ([#5](https://github.com/hummat/FullSolo/issues/5)), levels from the game's XP table ([#6](https://github.com/hummat/FullSolo/issues/6)), generated items for stores, mission rewards and the armoury ([#7](https://github.com/hummat/FullSolo/issues/7)), crafting at Hadron ([#8](https://github.com/hummat/FullSolo/issues/8)), and weapon mastery and contracts ([#9](https://github.com/hummat/FullSolo/issues/9)).
 
@@ -419,3 +419,15 @@ Observed:
 - The block dropped only its 2 check datagrams in both runs.
 
 Runs 9a and 9b meet milestone 4's criteria with the autopilot's own hub start and a purchase through the store service. The Play path to the local hub, a mission started from the hub (`--stop-at hub_mission`) and a won mission with collected materials have not run yet.
+
+**2026-12-05, blocked automated runs 10a and 10b (Linux).** Same desktop as run 9, FullSolo at `ad234ef`, darktide-devkit at `6bf7241`, dataset `local/data/94adece5abad`, `build/FullSoloOffline.zip` SHA-256 `bd184a50…`. 10a seeded its save from run 9b and ran `--stop-at hub_mission --mission-end run_through --after-end main_menu`; 10b cold-booted from 10a's save with `--stop-at main_menu`. Evidence: `evidence/2026-12-05-tower-run10a/` and `tower-run10b/`.
+
+Observed:
+
+- 10a loaded the save (`SAVE loaded generation=2`) with operative 2 of 5 selected. The autopilot pressed Play in the main menu; the adapter logged `HUB starting the Mourningstar locally` and the hub was reached 7 s later. The credits vendor, crafting, contracts and cosmetics vendor were unlocked, and each of their views opened.
+- The autopilot then started SoloPlay's `cm_archives` from the hub. It collected the mission's material pickups in the first ten minutes, ended the eight objectives the level flow started after each stalled, and completed the mission 25 minutes after it started. The adapter logged `REWARD won challenge=5 credits=+1800 xp=+4500 plasteel=+615 diamantine=+255` and `SAVE wrote generation=3`.
+- After the end screen the exit hook left to the main menu (`EXIT no hub offline`), which showed the new balances. The adapter served 41 GETs and denied 34; the run made no write request.
+- 10b showed operative 2 of 5 with the same balances and gear count as the end of 10a. It served 28 GETs and denied 10.
+- The block dropped 662 UDP datagrams in 10a: the 2 check datagrams and 660 of 1328 bytes to 86 ports, the Steam Datagram Relay pattern of run 7a-2. 10b dropped only the check datagrams. Both console logs end with `[Log end]`.
+
+Runs 10a and 10b cover the blocked runs of [#1](https://github.com/hummat/FullSolo/issues/1): the Play path to the local hub, a mission started from the hub, and a materials reward that survives a cold restart. The mission still ended by forced completion.

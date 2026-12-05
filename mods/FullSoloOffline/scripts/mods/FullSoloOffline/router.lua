@@ -356,12 +356,14 @@ function Router.load(read_json)
 	end
 	-- Optional entries: present in the manifest -> loaded and served by their captured request;
 	-- absent -> their GETs stay denied. campaigns is GET /data/campaigns (mission_board.lua:225-234);
+	-- currencies is GET /store/currencies (wallet.lua:6-12), whose caps the store service needs before
+	-- it applies a contract reroll's cost (store_service.lua:53-91,503-510; denied, it fails the reroll);
 	-- experience_table_<type> is GET /data/experience-table/<type> (progression.lua:12-16).
 	-- Weapon mastery and penance tracks (tracks.lua:18-52,98-104): mastery_tracks is
 	-- GET /tracks/category/mastery, track_states GET /data/<account>/trackstate, and per track
 	-- track_<id> GET /tracks/<id> and track_state_<id> GET /data/<account>/trackstate/<id>?errorOnEmpty=false.
 	local optional = {
-		["account_wallets.json"] = true, ["campaigns.json"] = true,
+		["account_wallets.json"] = true, ["campaigns.json"] = true, ["currencies.json"] = true,
 		["experience_table_character.json"] = true, ["experience_table_account.json"] = true,
 		["mastery_tracks.json"] = true, ["track_states.json"] = true,
 	}

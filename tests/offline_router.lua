@@ -593,6 +593,8 @@ for name, suffix in pairs(journey_suffixes) do
 end
 journey_data.campaigns = { campaigns = { "synthetic" } }
 journey_manifest.files["campaigns.json"] = { kind = "http", request_path = "/data/campaigns", envelope = { status = 200 } }
+journey_data.currencies = { currencies = { { name = "marks", cap = 1 } } }
+journey_manifest.files["currencies.json"] = { kind = "http", request_path = "/store/currencies", envelope = { status = 200 } }
 -- Weapon mastery and penance tracks (tracks.lua:18-52,98-104): account-level GETs whose paths name
 -- track ids, which are neither the account nor an operative.
 local track_id = "3333cccc-3333-3333-3333-333333333333"
@@ -629,6 +631,10 @@ for name, suffix in pairs(journey_suffixes) do
 end
 local campaigns = journey:title_request("/data/campaigns")
 check(campaigns.state == "fulfilled" and campaigns.value.body.campaigns[1] == "synthetic", "captured campaigns not served")
+-- A contract reroll fails when the wallet caps cannot be fetched (run 21f).
+local currencies = journey:title_request("/store/currencies")
+check(currencies.state == "fulfilled" and currencies.value.body.currencies[1].name == "marks",
+	"captured currencies not served")
 for name, path in pairs(track_paths) do
 	check(loaded[name] and loaded[name].tag == name, "track entry not loaded: " .. name)
 	local response = journey:title_request(path)

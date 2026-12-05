@@ -10,13 +10,14 @@ Automated runs under a network block and one played session have shown:
 
 - a start to the main menu with your operatives, and new operatives of all six archetypes (the prologue is skipped);
 - the Mourningstar with the facilities you had unlocked online;
-- SoloPlay missions that pay experience, credits and materials, levels up to 30 and weapon mastery;
+- SoloPlay missions that pay experience, credits, materials and sometimes a weapon, with levels up to 30 and weapon mastery;
 - the credits store, the armoury, the marks store's pre-rolled offers and crafting at Hadron;
+- Melk's contract tasks for won missions and collected materials;
 - penance progress and penance claims.
 
 Only `cm_archives` has been played offline so far. Rewards follow FullSolo's own amounts, since Fatshark's formulas are not public.
 
-Still missing: Steam has to be online ([#13](https://github.com/hummat/FullSolo/issues/13)), the mission board stays closed and missions start through SoloPlay ([#12](https://github.com/hummat/FullSolo/issues/12)), and there is no cosmetics store ([#14](https://github.com/hummat/FullSolo/issues/14)) or co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts do not complete ([#9](https://github.com/hummat/FullSolo/issues/9)) and missions drop no items ([#7](https://github.com/hummat/FullSolo/issues/7)). The game sometimes hangs when it quits after a mission ([#10](https://github.com/hummat/FullSolo/issues/10)); the hang comes after the game has saved, so end the process.
+Still missing: Steam has to be online ([#13](https://github.com/hummat/FullSolo/issues/13)), the mission board stays closed and missions start through SoloPlay ([#12](https://github.com/hummat/FullSolo/issues/12)), the cosmetics vendor sells nothing ([#14](https://github.com/hummat/FullSolo/issues/14)) and neither does the Commissary, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics, and no run has completed a whole contract yet ([#9](https://github.com/hummat/FullSolo/issues/9)). The game sometimes hangs when it quits ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process (in the Task Manager on Windows).
 
 ## Requirements
 
@@ -38,7 +39,7 @@ Open a terminal in the unpacked folder (on Windows, right-click the folder and c
 3. Run `python tools/fullsolo.py offline`. It lists FullSoloOffline first in `mods/mod_load_order.txt`, adds SoloPlay and creates your local save in `mods/FullSoloSave`.
 4. Start Darktide from Steam. Steam itself has to be online; FullSolo answers the game's requests to Fatshark's servers.
 
-Your other mods stay in the load order. FullSolo's test runs loaded only its own mods and SoloPlay, so whether a given mod works offline is untested.
+Your other mods stay in the load order. The played session ran with 29 other mods, BetterBots among them, and none of them logged an error. Any other mod is untested offline.
 
 ## Back to online play
 
@@ -46,7 +47,7 @@ Your other mods stay in the load order. FullSolo's test runs loaded only its own
 
 ## After a game update or more online play
 
-Run `capture`, start the game online once more, then run `build`. If you have a local save, `build` takes the game data (the item catalogue, store offers, crafting costs, settings and level curves) from the new capture and keeps your offline operatives and progress. `build --new-save` starts over from the new capture with your current online operatives instead, and moves the old save to a dated folder next to it.
+Run `capture`, start the game online once more, then run `build`. If you have a local save, `build` takes the game data (the item catalogue, store offers, crafting costs, settings and level curves) from the new capture and keeps your offline operatives and progress. `build --new-save` starts over from the new capture with your current online operatives instead, and moves the old save to a dated folder next to it. FullSolo has no rule yet for an item that a game update removes or renames, so offline gear holding such an item is untested after that update ([#4](https://github.com/hummat/FullSolo/issues/4)).
 
 For a new FullSolo release, unpack it and run `build` from the new folder. It reinstalls the mods and keeps the installed data and your save.
 

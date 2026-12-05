@@ -322,9 +322,15 @@ rejected(put(saved_backend, character_path .. character_id .. "/data/personal", 
 rejected(saved_backend:url_request(catalogue, { method = "PUT", body = {} }), "URL write accepted")
 check(store.generation == generation, "denied write changed the save")
 -- Reward hook: FullSolo amounts once per mission; nothing on a loss.
+local function has_log(line)
+	for _, entry in ipairs(logs) do
+		if entry == line then return true end
+	end
+	return false
+end
 local mission = {}
 saving.mission_complete(mission, "won", 3, { plasteel = 25, diamantine = 10 })
-check(logs[#logs] == "REWARD won challenge=3 credits=+7440 xp=+3100 plasteel=+25 diamantine=+10", "reward not logged")
+check(has_log("REWARD won challenge=3 credits=+7440 xp=+3100 plasteel=+25 diamantine=+10"), "reward not logged")
 local function wallet(body, currency)
 	for _, entry in ipairs(body.wallets) do
 		if entry.balance.type == currency then return entry end
@@ -354,7 +360,7 @@ check(logs[#logs] == "REWARD failed (save write failed)", "failed reward not log
 rewarded_state(8440, 60, 35, 3200, "failed reward commit changed the save")
 store.fail = false
 saving.mission_complete({}, "won", 9, { plasteel = 0, diamantine = 0 })
-check(logs[#logs] == "REWARD won challenge=9 credits=+19950 xp=+5450 plasteel=+0 diamantine=+0", "challenge not clamped")
+check(has_log("REWARD won challenge=9 credits=+19950 xp=+5450 plasteel=+0 diamantine=+0"), "challenge not clamped")
 rewarded_state(28390, 60, 35, 8650, "second mission not credited")
 check(store.state.mission_seq == 2, "mission sequence not advanced")
 -- Vendor purchases: pre-rolled personal offers only, debited from the account wallet.
@@ -1040,7 +1046,7 @@ check(opened.validate_state({}) and not opened.validate_state({ selected_charact
 -- Reward hook: tactical-overlay material count, difficulty challenge, once per mission, original preserved.
 local mode = {}
 game_mode_class._gamemode_complete(mode, "won", nil)
-check(logs[#logs] == "[FullSoloOffline] REWARD won challenge=2 credits=+4180 xp=+2000 plasteel=+30 diamantine=+3"
+check(has_log("[FullSoloOffline] REWARD won challenge=2 credits=+4180 xp=+2000 plasteel=+30 diamantine=+3")
 	and completed[1] == "won" and wallet_invalidations == 1, "reward hook did not credit the won mission")
 game_mode_class._gamemode_complete(mode, "won", nil)
 game_mode_class._gamemode_complete({}, "lost", nil)

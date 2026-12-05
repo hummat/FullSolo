@@ -1,0 +1,389 @@
+-- Run from the repository root: luajit tests/offline_rewards.lua.
+-- Issues #7 and #9: mission item rewards, Melk's contracts and the marks store of an operative created
+-- offline, through the router and the local save. Only synthetic data; no account exports or original
+-- transport are opened.
+local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
+local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
+local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")
+local Stores = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/stores.lua")
+local failures = 0
+local function check(condition, message)
+	if not condition then failures = failures + 1; io.stderr:write("FAIL ", message, "\n") end
+end
+
+-- Verified Promise constructors and settled fields: promise.lua:66-72,480-494.
+local Promise = {
+	resolved = function(value) return { state = "fulfilled", value = value } end,
+	rejected = function(value) return { state = "rejected", value = value } end,
+}
+local function id(n) return string.format("00000000-0000-0000-0000-%012x", n) end
+local account_id, veteran_id, template_id, stranger_id = id(1), id(2), id(3), id(4)
+local character_path = "/data/" .. account_id .. "/characters/"
+local wallets_path = "/data/" .. account_id .. "/account/wallets"
+local page = "/v2/data/" .. account_id .. "/account/gear?limit=500"
+local data, manifest = {}, { capture_sha256 = string.rep("a", 64), manifest_sha256 = string.rep("b", 64), files = {} }
+local function entry(name, path, body)
+	data[name] = body
+	manifest.files[name .. ".json"] = { kind = "http", request_path = path, envelope = { status = 200 } }
+end
+for _, name in ipairs(Router.required) do entry(name, "/fixture/" .. name, {}) end
+manifest.files["authentication.json"] = { kind = "promise" }
+manifest.files["selected_character.json"] = { kind = "promise" }
+data.authentication = { sub = account_id, account_name = "synthetic" }
+data.selected_character = veteran_id
+data.account = { sub = account_id, characterSlots = 5, rename = {} }
+manifest.files["account.json"].request_path = "/data/" .. account_id .. "/account"
+data.account_core = { data = { { typePath = { "core" }, value = { selected_character = veteran_id,
+	has_created_first_character = true, has_completed_onboarding = true } } } }
+data.account_legal = { data = { { typePath = { "legal" }, value = { privacy_policy = 1 } } } }
+data.account_migrations = { status = {} }
+data.characters = { characters = {
+	{ id = veteran_id, archetype = "veteran", inventory = { slot_primary = "gear-1" }, name = "a", gender = "male",
+		selected_voice = "v", character_height = 1, lore = {} },
+	{ id = template_id, archetype = "zealot", inventory = { slot_insignia = "gear-2" }, name = "b", gender = "male",
+		selected_voice = "v", character_height = 1, lore = {} },
+} }
+local curve = {}
+for level = 1, 30 do curve[level] = (level - 1) * 1000 end
+entry("experience_table_character", "/data/experience-table/character", { levelCurve = curve })
+data.progression = { progressionInfo = { { id = veteran_id, type = "character", currentLevel = 30, talentPoints = 30,
+	expertisePoints = 0, currentXp = 29000, currentXpInLevel = 0, neededXpForNextLevel = -1 } } }
+data.master_items_metadata = { playerItems = { href = "https://catalogue.example/c.json", version = "v" } }
+manifest.files["master_items_download.json"].request_path = "https://catalogue.example/c.json"
+data.game_settings = { properties = {} }
+data.version_status = { allowed = true }
+data.crafting_costs = { costs = { weapon = {}, gadget = {} } }
+data.crafting_mastery_settings = { extractMastery = {} }
+data.stats = { stats = {}, commendations = {} }
+data.commendations = { commendations = {} }
+entry("character_narrative." .. veteran_id, character_path .. veteran_id .. "/narrative", { data = {} })
+-- Account wallets as wallet.lua:14-27 serves them; credits low enough to refuse a third reroll.
+entry("account_wallets", wallets_path, { wallets = {
+	{ balance = { type = "credits", amount = 600 }, lastTransactionId = 1 },
+	{ balance = { type = "marks", amount = 1000 }, lastTransactionId = 1 },
+	{ balance = { type = "plasteel", amount = 0 }, lastTransactionId = 1 },
+	{ balance = { type = "diamantine", amount = 0 }, lastTransactionId = 1 },
+} })
+entry("gear_page_a", page, { _embedded = { items = {
+	{ uuid = "gear-1", slots = { "slot_primary" }, masterDataInstance = { id = "content/items/weapons/player/melee/dual_shivs_p1_m1" } },
+	{ uuid = "gear-2", slots = { "slot_insignia" }, masterDataInstance = { id = "insignia" } },
+} }, _links = {} })
+for name, suffix in pairs({ character_access = "/access", character_difficulty = "/difficulty",
+	character_journey_skip = "/campaigns/player-journey/skip" }) do
+	entry(name .. "." .. template_id, character_path .. template_id .. suffix, { access = {} })
+end
+
+-- Catalogue shapes as master_items_download holds them (fact sheet section 3).
+local weapons = {
+	shivs = "content/items/weapons/player/melee/dual_shivs_p1_m1",
+	autogun = "content/items/weapons/player/ranged/autogun_p1_m1",
+	axe = "content/items/weapons/player/melee/combataxe_p2_m1",
+	lasgun = "content/items/weapons/player/ranged/lasgun_p1_m1",
+}
+local catalogue = { insignia = { slots = { "slot_insignia" } }, face = { slots = { "slot_body_face" }, always_owned = true } }
+local templates, unlock_level = {}, { shivs = 1, autogun = 1, axe = 2, lasgun = 5 }
+for short, master in pairs(weapons) do
+	local melee = master:find("/melee/", 1, true) ~= nil
+	catalogue[master] = { slots = { melee and "slot_primary" or "slot_secondary" }, weapon_template = short .. "_template",
+		trait_category = "bespoke_" .. short, item_type = melee and "WEAPON_MELEE" or "WEAPON_RANGED" }
+	templates[short .. "_template"] = { base_stats = { a = {}, b = {}, c = {}, d = {}, e = {} } }
+	for index = 1, 3 do catalogue["content/items/traits/bespoke_" .. short .. "/blessing_" .. index] = { item_type = "TRAIT" } end
+end
+for index = 1, 3 do
+	catalogue["content/items/perks/melee_common/perk_" .. index] = { item_type = "PERK", weapon_type_restriction = { "melee_common" } }
+	catalogue["content/items/perks/ranged_common/perk_" .. index] = { item_type = "PERK", weapon_type_restriction = { "ranged_common" } }
+	catalogue["content/items/perks/gadget_common/perk_" .. index] = { item_type = "PERK", weapon_type_restriction = { "gadget_defensive" } }
+end
+local gadget = "content/items/gadgets/defensive_gadget_1"
+catalogue[gadget] = { item_type = "GADGET", slots = { "slot_attachment_1" }, trait_restrictions = { "gadget_defensive" } }
+catalogue["content/items/traits/gadget_inate_trait/trait_inate_gadget_toughness"] = { item_type = "PERK",
+	weapon_type_restriction = { "gadget_defensive" } }
+data.master_items_download = catalogue
+
+-- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed, name_input),
+-- weapon_unlock_settings.lua:14-25, weapon template base_stats, rank_settings.lua:17-68,
+-- player_progression_unlocks.lua:10 and rarity_settings.lua (perk and trait counts, indices 0-6).
+local unlocks = { veteran = {} }
+for short, level in pairs(unlock_level) do
+	unlocks.veteran[level] = unlocks.veteran[level] or {}
+	table.insert(unlocks.veteran[level], weapons[short])
+end
+table.sort(unlocks.veteran[1])
+local ranks = {}
+for rank, ratings in ipairs({ { 10, 10, 25 }, { 15, 15, 35 }, { 20, 20, 45 }, { 25, 30, 60 } }) do
+	ranks[rank] = { perk_rating = { weapon = ratings[1], gadget = ratings[2] }, trait_rating = { weapon = ratings[3], gadget = ratings[3] } }
+end
+local rarities = {}
+for index, counts in pairs({ [0] = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 1, 0, 0, 1 }, { 1, 1, 1, 1 }, { 2, 1, 2, 1 }, { 2, 2, 3, 1 },
+	{ 2, 2, 3, 1 } }) do
+	rarities[index] = { weapon = { num_perks = counts[1], num_traits = counts[2] }, gadget = { num_perks = counts[3], num_traits = counts[4] } }
+end
+local game_tables = {
+	["scripts/settings/archetype/archetypes"] = { veteran = { breed = "human", name_input = { max_length = 8 } } },
+	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = unlocks,
+	["scripts/settings/equipment/weapon_templates/weapon_templates"] = templates,
+	["scripts/settings/item/rank_settings"] = ranks,
+	["scripts/settings/item/rarity_settings"] = rarities,
+	["scripts/settings/player/player_progression_unlocks"] = { gadget_slot_1 = 8 },
+}
+local function game_require(path) return assert(game_tables[path], path) end
+local issued = 0
+local function new_id()
+	issued = issued + 1
+	return id(0x1000 + issued)
+end
+local now = 1800000000000 + 1234 -- a Friday, 08:00 UTC
+local week_end = 1800230400000 - 1 -- the last ms before the following Monday 00:00 UTC
+local creation = Creation.new(game_require, new_id)
+local stores = Stores.new(game_require, new_id, function() return now end)
+
+-- Deterministic Lua-literal codec and in-memory io standing in for cjson and the game's io
+-- (tests/offline_save.lua), so every write goes through Save's validation, write and reload.
+local function encode(value)
+	local kind = type(value)
+	if kind == "string" then return string.format("%q", value) end
+	if kind == "number" then return string.format("%.17g", value) end
+	if kind == "boolean" then return tostring(value) end
+	if kind ~= "table" then error("cannot encode " .. kind) end
+	local keys = {}
+	for key in pairs(value) do keys[#keys + 1] = key end
+	table.sort(keys, function(x, y) return tostring(x) < tostring(y) end)
+	local parts = {}
+	for _, key in ipairs(keys) do parts[#parts + 1] = "[" .. encode(key) .. "]=" .. encode(value[key]) end
+	return "{" .. table.concat(parts, ",") .. "}"
+end
+local function decode(bytes)
+	local chunk = assert(loadstring("return " .. bytes))
+	setfenv(chunk, {})
+	return chunk()
+end
+local dir = "./../mods/FullSoloSave/"
+local files = { [dir .. "FULLSOLO_SAVE"] = "fullsolo-local-save" }
+local mock_io = { open = function(path, mode)
+	if mode == "wb" then
+		local buffer = {}
+		files[path] = ""
+		return { write = function(_, bytes) buffer[#buffer + 1] = bytes; files[path] = table.concat(buffer); return true end,
+			close = function() return true end }
+	end
+	if files[path] == nil then return nil, "missing" end
+	local bytes = files[path]
+	return { read = function() return bytes end, close = function() return true end }
+end }
+local binding = { capture_sha256 = manifest.capture_sha256, account_sub = account_id }
+local logs = {}
+local function log(message) logs[#logs + 1] = message end
+local function caller_state() return "StateMainMenu", "synthetic.lua:1" end
+local store, router
+local function open()
+	store = assert(Save.open(mock_io, { encode = encode, decode = decode }, dir, binding,
+		function(state) return Router.validate_state(data, state, creation) end, log))
+	check(store.enabled, "save enabled")
+	router = assert(Router.new(data, manifest, Promise, log, caller_state, store, creation, stores))
+end
+open()
+local function request(path, options)
+	local result = router:title_request(path, options)
+	return result.state == "fulfilled" and result.value.body or nil, result
+end
+local function logged(text)
+	for _, line in ipairs(logs) do
+		if line:find(text, 1, true) then return true end
+	end
+	return false
+end
+-- The latest REQUEST line (a first denial adds a FIRST line after it).
+local function denied_with(reason)
+	for index = #logs, 1, -1 do
+		if logs[index]:find("REQUEST ", 1, true) then return logs[index]:find("denied (" .. reason .. ")", 1, true) ~= nil end
+	end
+	return false
+end
+local function wallet(currency)
+	for _, held in ipairs(request(wallets_path).wallets) do
+		if held.balance.type == currency then return held.balance.amount, held.lastTransactionId end
+	end
+end
+local function served_gear(uuid)
+	for _, item in ipairs(request(page)._embedded.items) do
+		if item.uuid == uuid then return item end
+	end
+end
+local function won() return router.mission_complete({}, "won", 5, { plasteel = 1000, diamantine = 500 }) end
+
+-- Contracts (contracts.lua:6-34). Without one, createIfMissing=false is the 404 contracts_service.lua:34-44
+-- reads as "none"; createIfMissing=true creates and saves five observable tasks for the week.
+local contract_path = character_path .. veteran_id .. "/contracts/current"
+local _, missing = request(contract_path .. "?createIfMissing=false")
+check(missing.state == "rejected" and missing.value.code == 404, "missing contract not a 404")
+local contract = request(contract_path .. "?createIfMissing=true")
+check(contract and contract.contract and #contract.contract.tasks == 5 and contract.contract.refreshTime == string.format("%d", week_end)
+	and contract.contract.rerollCost.type == "credits" and contract.contract.rerollCost.amount == 0
+	and contract.contract.reward.type == "marks" and not contract.contract.fulfilled, "contract not created")
+contract = contract and contract.contract or { tasks = {} }
+for _, task in ipairs(contract.tasks) do
+	local criteria = task.criteria
+	check(criteria.value == 0 and (criteria.taskType == "CompleteMissions" or criteria.taskType == "CollectResource")
+		and not task.fulfilled, "unobservable or progressed task created")
+end
+check((request(contract_path .. "?createIfMissing=false") or {}).contract.id == contract.id, "created contract not served again")
+
+-- Reroll (contracts_view.lua:133-160): the first is free, the next costs more, the wallet's
+-- lastTransactionId must match and moves on, a fulfilled task cannot be rerolled, and an unaffordable
+-- reroll is refused without a change.
+local function reroll(task_id, transaction)
+	return request(contract_path .. "/tasks/" .. task_id .. "?lastTransactionId=" .. transaction, { method = "DELETE" })
+end
+local credits, transaction = wallet("credits")
+local first = reroll(contract.tasks[1].id, transaction)
+local refreshed = first and first.refreshedContract
+check(refreshed and refreshed.tasks[1].id ~= contract.tasks[1].id
+	and refreshed.tasks[1].criteria.complexity == contract.tasks[1].criteria.complexity
+	and (refreshed.tasks[1].criteria.taskType .. tostring(refreshed.tasks[1].criteria.resourceTypes and refreshed.tasks[1].criteria.resourceTypes[1]))
+		~= (contract.tasks[1].criteria.taskType .. tostring(contract.tasks[1].criteria.resourceTypes and contract.tasks[1].criteria.resourceTypes[1]))
+	and refreshed.rerollCost.amount > 0, "free reroll not applied")
+local after, moved = wallet("credits")
+check(after == credits and moved == transaction + 1, "free reroll changed credits or kept the transaction id")
+check(not reroll(contract.tasks[2].id, transaction) and denied_with("stale transaction"), "stale reroll accepted")
+local cost = refreshed and refreshed.rerollCost.amount or 0
+local second = reroll(contract.tasks[2].id, moved)
+check(second and second.refreshedContract.tasks[2].id ~= contract.tasks[2].id, "paid reroll not applied")
+local left, last = wallet("credits")
+check(left == credits - cost and last == moved + 1, "reroll not debited")
+contract = (request(contract_path .. "?createIfMissing=false") or {}).contract or contract
+check(left < contract.rerollCost.amount and not reroll(contract.tasks[3].id, last) and denied_with("insufficient balance")
+	and wallet("credits") == left, "unaffordable reroll accepted")
+
+-- A won mission: CompleteMissions counts it, CollectResource the counted materials; fulfilled tasks pay
+-- their marks at once. Completing before every task is fulfilled is refused.
+local marks = wallet("marks")
+local paid, missions_left = 0, 0
+for _, task in ipairs(contract.tasks) do
+	if task.criteria.taskType == "CollectResource" then paid = paid + task.reward.amount end
+	if task.criteria.taskType == "CompleteMissions" then missions_left = math.max(missions_left, task.criteria.count) end
+end
+logs = {}
+local outcome = won()
+local progressed = (request(contract_path .. "?createIfMissing=false") or {}).contract
+check(outcome and progressed and logged("CONTRACT progress tasks=5 "), "won mission did not progress the contract")
+for index, task in ipairs(progressed and progressed.tasks or {}) do
+	local criteria = task.criteria
+	if criteria.taskType == "CompleteMissions" then
+		check(criteria.value == 1 and not task.fulfilled, "won mission not counted")
+	else
+		check(criteria.value == criteria.count and task.fulfilled and task.rewarded, "collected materials not counted")
+	end
+	check(task.id == contract.tasks[index].id, "mission replaced a task")
+end
+check(wallet("marks") == marks + paid, "fulfilled tasks not paid exactly")
+local complete_path = contract_path .. "/complete"
+check(not request(complete_path, { method = "POST" }) and denied_with("contract unfulfilled"), "unfulfilled contract completed")
+
+-- Missions until every task is fulfilled and a weapon dropped (stores.mission_drop at challenge 5).
+local drop
+for _ = 2, 40 do
+	if drop and missions_left <= 1 then break end
+	local result = won()
+	missions_left = missions_left - 1
+	drop = drop or result and result.drop
+end
+progressed = (request(contract_path .. "?createIfMissing=false") or {}).contract
+local task_rewards = 0
+for _, task in ipairs(progressed and progressed.tasks or {}) do task_rewards = task_rewards + task.reward.amount end
+check(progressed and progressed.fulfilled and not progressed.rewarded and wallet("marks") == marks + task_rewards,
+	"contract not fulfilled by missions")
+marks = wallet("marks")
+local completed = request(complete_path, { method = "POST" })
+check(completed and completed.contract.rewarded and wallet("marks") == marks + progressed.reward.amount,
+	"contract reward not paid exactly")
+check(not request(complete_path, { method = "POST" }) and denied_with("already rewarded"), "contract completed twice")
+
+-- The drop: saved as gear of the operative, served on the gear page with the reported overrides.
+check(drop and logged("REWARD drop rarity="), "no mission drop")
+drop = drop or {}
+local item = drop.gear_id and served_gear(drop.gear_id)
+check(item and item.characterId == veteran_id and item.masterDataInstance.id == drop.master_id
+	and item.masterDataInstance.overrides.rarity == drop.overrides.rarity and catalogue[drop.master_id]
+	and item.slots[1] == catalogue[drop.master_id].slots[1], "drop not served as the operative's gear")
+
+-- Marks store of an operative created offline (store.lua:120-146), generated and sold like the credits store.
+local made = request("/data/" .. account_id .. "/characters", { method = "POST", body = { newCharacter = {
+	archetype = "veteran", name = "New", gender = "male", selected_voice = "v", character_height = 1, breed = "human",
+	lore = { backstory = {} }, inventory = { slot_body_face = { id = "face" } } } } })
+assert(made, "created operative refused")
+local created_id = made.characterId
+local marks_path = "/store/storefront/marks_store_veteran?accountId=" .. account_id .. "&characterId=" .. created_id .. "&personal=true"
+local marks_store = request(marks_path)
+local gadgets = 0
+check(marks_store and marks_store.name == "marks_store_veteran" and #marks_store.personal == 10
+	and marks_store.currentRotationEnd == string.format("%d", (math.floor(now / 86400000) + 1) * 86400000 - 1),
+	"created operative's marks store not served")
+for _, offer in ipairs(marks_store and marks_store.personal or {}) do
+	local overrides = offer.description.overrides
+	if offer.description.type == "gadget" then
+		gadgets = gadgets + 1
+		check(overrides.rarity == 2 and #overrides.traits == 1, "level-1 marks gadget not rarity 2")
+	else
+		check(overrides.rarity == 1 and (overrides.characterLevel > 1 or overrides.baseItemLevel == 115), "level-1 marks weapon off budget")
+	end
+	check(offer.price.amount.type == "marks" and offer.price.amount.amount > 0 and offer.price.amount.amount % 5 == 0,
+		"marks offer not priced in marks")
+end
+check(gadgets == 1, "marks store without one gadget")
+local bought = marks_store and marks_store.personal[1]
+marks, transaction = wallet("marks")
+local purchase = bought and request("/store/" .. account_id .. "/wallets/" .. account_id .. "/purchases", { method = "POST", body = {
+	storeName = "marks_store_veteran", characterId = created_id, offerId = bought.offerId, catalogId = marks_store.catalog.id,
+	latestTransactionId = transaction, ownedSkus = {} } })
+local spent, after_purchase = wallet("marks")
+check(purchase and purchase.offer.state == "owned" and spent == marks - bought.price.amount.amount
+	and after_purchase == transaction + 1, "marks offer not debited")
+check(bought and served_gear(bought.description.gearId) and served_gear(bought.description.gearId).characterId == created_id
+	and request(marks_path).personal[1].state == "owned", "marks purchase not served")
+-- At level 30 every offer is rarity 5: weapons at the full budget, the gadget with three perks.
+local top = stores.marks_store(catalogue, { id = veteran_id, archetype = "veteran" }, 30)
+for _, offer in ipairs(top and top.personal or {}) do
+	local overrides = offer.description.overrides
+	check(overrides.rarity == 5 and (offer.description.type == "gadget" and #overrides.perks == 3
+		or overrides.baseItemLevel == 380 and #overrides.perks == 2 and #overrides.traits == 2), "level-30 marks offer not rarity 5")
+end
+check(top and #top.personal == 10, "level-30 marks store not generated")
+
+-- Reload: the drop, the completed contract and the marks purchase come back from the save.
+local contract_id = completed and completed.contract.id
+open()
+check(logged("SAVE loaded generation="), "save not reloaded")
+check(drop.gear_id and served_gear(drop.gear_id) and served_gear(drop.gear_id).masterDataInstance.id == drop.master_id,
+	"drop lost on reload")
+local reloaded = (request(contract_path .. "?createIfMissing=false") or {}).contract
+check(reloaded and reloaded.id == contract_id and reloaded.rewarded, "contract lost on reload")
+check(bought and served_gear(bought.description.gearId), "marks purchase lost on reload")
+
+-- Rotation: past refreshTime a paid contract is gone and the next one runs to the following week.
+now = week_end + 1
+local _, expired = request(contract_path .. "?createIfMissing=false")
+check(expired.state == "rejected" and expired.value.code == 404, "expired contract served")
+local renewed = request(contract_path .. "?createIfMissing=true")
+check(renewed and renewed.contract.id ~= contract_id
+	and renewed.contract.refreshTime == string.format("%d", week_end + 7 * 86400000), "next week's contract not created")
+
+-- Tampered saves are refused; the saved state passes.
+check(Router.validate_state(data, store.state, creation), "saved state refused")
+local function tampered(change, message)
+	local state = Router.copy(store.state)
+	change(state, state.contracts[veteran_id])
+	check(not Router.validate_state(data, state, creation), message)
+end
+tampered(function(_, saved) saved.tasks[1].criteria.value = saved.tasks[1].criteria.count + 1 end, "progress over count accepted")
+tampered(function(_, saved) saved.tasks[1].criteria.taskType = "KillBosses" end, "unobserved task type accepted")
+tampered(function(_, saved) saved.tasks[1].fulfilled = true end, "fulfilled task below its count accepted")
+tampered(function(_, saved) saved.rewarded = true end, "unfulfilled contract marked rewarded")
+tampered(function(_, saved) saved.reward.type = "credits" end, "contract reward in credits accepted")
+tampered(function(_, saved) saved.tasks[2].id = saved.tasks[1].id end, "duplicate task id accepted")
+tampered(function(state, saved) state.contracts[stranger_id] = saved end, "contract of an unknown operative accepted")
+for _, line in ipairs(logs) do
+	check(not line:find(account_id, 1, true) and not line:find(veteran_id, 1, true) and not line:find(created_id, 1, true),
+		"identity leaked into log")
+end
+if failures > 0 then os.exit(1) end
+print("offline rewards: ok")

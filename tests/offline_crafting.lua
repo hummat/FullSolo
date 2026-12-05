@@ -353,7 +353,7 @@ check(meta and #meta.perks[4].perks == 3 and contains(meta.perks[1].perks, perk(
 -- Mission mastery xp: the equipped axe's track gains the mission xp up to its last tier.
 logs = {}
 check(router.mission_complete({}, "won", 1, { plasteel = 0, diamantine = 0 }), "mission reward")
-check(logs[#logs] == "REWARD mastery tracks=1 xp=+2000" and track_state(axe_track).xpTracked == 600, "mission mastery xp")
+check(logged("REWARD mastery tracks=1 xp=+2000") and track_state(axe_track).xpTracked == 600, "mission mastery xp")
 check(request(tiers .. "2", { method = "POST" }) ~= nil and request(tiers .. "3", { method = "POST" }) ~= nil
 	and request(tiers .. "4", { method = "POST" }) == nil, "claims follow mission xp")
 

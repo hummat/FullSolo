@@ -208,6 +208,27 @@ local function collected_material(material_type)
 	local large_count = collected_materials[material_type] and collected_materials[material_type].large or 0
 	return small_count * small_value + large_count * large_value
 end
+-- The end-of-round card of a mission item reward. end_player_view.lua:349-527,588-612 builds a weaponDrop
+-- card from rewards[1].master_id and its overrides (rarity, baseItemLevel), named as
+-- progression_manager.lua:857-917 renames the server's card. Offline the original's fetch_session_report
+-- (progression_manager.lua:71-84) takes SoloPlay's local report, set synchronously with character.rewards
+-- = {} (SoloPlay workarounds/session_report.lua:62-144); end_view.lua:305-316 hands that table to the
+-- summary view later. That path skips _parse_report, where the online drop invalidates the gear cache
+-- (progression_manager.lua:459-466), so drop the cache here (gear_service.lua:75-91).
+local function show_drop(drop)
+	local report = Managers.progression and Managers.progression._session_report
+	local character = type(report) == "table" and report.character
+	if type(character) ~= "table" or character.local_session_report ~= true or type(character.rewards) ~= "table" then
+		log("REWARD drop card skipped (no local session report)")
+	else
+		character.rewards[#character.rewards + 1] = { kind = "weaponDrop", rewards = { { gear_id = drop.gear_id,
+			master_id = drop.master_id, reward_type = "gear", source = "weaponDrop", amount_gained = 0,
+			overrides = drop.overrides } } }
+		log("REWARD drop card added")
+	end
+	local data_service = Managers.data_service
+	if data_service and data_service.gear then data_service.gear:invalidate_gear_cache() end
+end
 GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason)
 	local materials
 	if result == "won" and store.enabled then
@@ -220,7 +241,9 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	-- Progression and profiles have no client cache to drop: profiles_service.lua:27-88 refetches.
 	local data_service = rewarded and Managers.data_service
 	if data_service and data_service.store then data_service.store:invalidate_wallets_cache() end
-	return gamemode_complete(self, result, reason)
+	local value = gamemode_complete(self, result, reason)
+	if rewarded and rewarded.drop then show_drop(rewarded.drop) end
+	return value
 end
 log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")
 -- state_mission_server_exit.lua:41-43 hot-joins the hub after a mission. Offline that boot fails

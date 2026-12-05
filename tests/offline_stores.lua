@@ -198,8 +198,12 @@ local function buy(name, id, fields)
 	for key, value in pairs(fields) do body[key] = value end
 	return request("/store/" .. account_id .. "/wallets/" .. account_id .. "/purchases", { method = "POST", body = body })
 end
+-- The latest REQUEST line (the first denial adds a FIRST line after it).
 local function denied_with(reason)
-	return logs[#logs]:find("denied (" .. reason .. ")", 1, true) ~= nil
+	for index = #logs, 1, -1 do
+		if logs[index]:find("REQUEST ", 1, true) then return logs[index]:find("denied (" .. reason .. ")", 1, true) ~= nil end
+	end
+	return false
 end
 
 -- The credits rule every generated weapon must meet (stores.lua): stats from the template, a credits
@@ -238,7 +242,6 @@ for _, offer in ipairs(level_one and level_one.personal or {}) do
 		and offer.description.overrides.itemLevel == offer.description.overrides.baseItemLevel
 		and valid_weapon(offer, 1), "level-1 offer breaks the credits rule")
 end
-check(request(store_path("marks_store_veteran", created_id, true)) == nil, "created operative's marks store served")
 -- The same rotation serves the same offers; the next hour serves others.
 now = now + hour - 2000
 local again = credits()

@@ -694,8 +694,71 @@ end
 local state_fields = {
 	selected_character = true, characters = true, progression = true, wallets = true, narrative = true,
 	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
-	gear_crafted = true, gear_removed = true, mastery = true, blessings = true,
+	gear_crafted = true, gear_removed = true, mastery = true, blessings = true, contracts = true,
 }
+
+-- Melk's contracts as stores.lua generates them (issue #9): the task types FullSolo observes, progress
+-- within the count, a task fulfilled exactly at its count and paid then (so rewarded with it), the
+-- contract fulfilled exactly when every task is and rewarded only after. No captured data is involved,
+-- so a game-data re-sync never invalidates the saved contract of a known operative. Problems carry no ids.
+local CONTRACT_FIELDS = { id = true, rotation = true, creationTime = true, refreshTime = true, reward = true,
+	rerollCost = true, fulfilled = true, rewarded = true, tasks = true }
+local TASK_FIELDS = { id = true, fulfilled = true, rewarded = true, reward = true, criteria = true }
+local CRITERIA_FIELDS = { taskType = true, count = true, value = true, complexity = true, resourceTypes = true }
+local COMPLEXITIES = { easy = true, medium = true, hard = true }
+local RESOURCES = { plasteel = true, diamantine = true }
+local function amount_of(value, currency)
+	return type(value) == "table" and only_fields(value, { type = true, amount = true }) and value.type == currency
+		and natural(value.amount)
+end
+local function epoch_ms(value) return type(value) == "string" and value:match("^%d+$") ~= nil end
+local function resource_list(list)
+	if type(list) ~= "table" or #list == 0 then return false end
+	local count = 0
+	for _ in pairs(list) do count = count + 1 end
+	if count ~= #list then return false end
+	for _, name in ipairs(list) do
+		if not RESOURCES[name] then return false end
+	end
+	return true
+end
+local function contract_problem(contract)
+	if type(contract) ~= "table" or not only_fields(contract, CONTRACT_FIELDS) then return "wrong-type" end
+	if type(contract.id) ~= "string" or not contract.id:match("^" .. UUID .. "$") then return "wrong-id" end
+	if contract.rotation ~= "week" or not epoch_ms(contract.creationTime) or not epoch_ms(contract.refreshTime)
+		or tonumber(contract.creationTime) > tonumber(contract.refreshTime) then
+		return "wrong-time"
+	end
+	if not amount_of(contract.reward, "marks") or not amount_of(contract.rerollCost, "credits") then return "wrong-amount" end
+	if type(contract.fulfilled) ~= "boolean" or type(contract.rewarded) ~= "boolean" then return "wrong-type" end
+	local ids, all = { [contract.id] = true }, true
+	local function task_valid(task)
+		if not only_fields(task, TASK_FIELDS) or type(task.id) ~= "string" or not task.id:match("^" .. UUID .. "$")
+			or ids[task.id] then
+			return false
+		end
+		ids[task.id] = true
+		local criteria = task.criteria
+		if type(criteria) ~= "table" or not only_fields(criteria, CRITERIA_FIELDS) then return false end
+		if criteria.taskType == "CompleteMissions" then
+			if criteria.resourceTypes ~= nil then return false end
+		elseif criteria.taskType ~= "CollectResource" or not resource_list(criteria.resourceTypes) then
+			return false
+		end
+		if not COMPLEXITIES[criteria.complexity] or not natural(criteria.count) or criteria.count < 1
+			or not natural(criteria.value) or criteria.value > criteria.count then
+			return false
+		end
+		if task.fulfilled ~= (criteria.value == criteria.count) or task.rewarded ~= task.fulfilled
+			or not amount_of(task.reward, "marks") then
+			return false
+		end
+		all = all and task.fulfilled
+		return true
+	end
+	if not valid_list(contract.tasks, task_valid) or #contract.tasks == 0 then return "task invalid" end
+	if contract.fulfilled ~= all or contract.rewarded and not contract.fulfilled then return "wrong-state" end
+end
 
 -- Operatives created offline (save field `created`, issue #5) by id, and their gear by uuid.
 local function index_created(state)
@@ -938,6 +1001,13 @@ function Router.validate_state(data, state, creation)
 				end
 				return true
 			end)
+		end,
+		-- Melk's contract of a captured or created operative.
+		contracts = function(id, contract)
+			if not operative(id) then return false, "unknown-operative" end
+			local problem = contract_problem(contract)
+			if problem then return false, problem end
+			return true
 		end,
 	}
 	for name, check in pairs(checks) do
@@ -1336,11 +1406,12 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		return 1
 	end
-	-- A created operative's stores (stores.lua): its generated credits store, and the armoury of the
-	-- first captured operative of its archetype re-priced for its level. Nil and a reason without ids.
-	local function generated_store(id)
+	-- A created operative's stores (stores.lua): its generated credits or marks store, and the armoury of
+	-- the first captured operative of its archetype re-priced for its level. Nil and a reason without ids.
+	local function generated_store(id, currency)
 		if not stores then return nil, "stores unavailable" end
-		return stores.credits_store(data.master_items_download, created(id), operative_level(id))
+		local generate = currency == "marks" and stores.marks_store or stores.credits_store
+		return generate(data.master_items_download, created(id), operative_level(id))
 	end
 	local function created_armoury(id)
 		if not stores then return nil, "stores unavailable" end
@@ -1354,25 +1425,30 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		return nil, "uncaptured store"
 	end
-	-- store.lua:185-206 GET /store/storefront/<name>?accountId&characterId[&personal=true]: the credits
-	-- store with personal=true (store.lua:60-62), the armoury without (store.lua:32-34). Marks and
-	-- cosmetics stores of created operatives stay denied.
-	local function created_storefront(id, name, path)
+	-- The generated store a created operative's personal storefront name stands for: "credits" or "marks".
+	local function personal_store(id, name)
 		local archetype = created(id).archetype
-		local personal = name == "credits_store_" .. archetype
-		if not personal and name ~= "credits_store_bespoke_weapons_" .. archetype then return nil, "created operative" end
+		if name == "credits_store_" .. archetype then return "credits" end
+		if name == "marks_store_" .. archetype then return "marks" end
+	end
+	-- store.lua:185-206 GET /store/storefront/<name>?accountId&characterId[&personal=true]: the credits
+	-- store (store.lua:60-62) and Melk's marks store (store.lua:120-146) with personal=true, the armoury
+	-- without (store.lua:32-34). Cosmetics stores of created operatives stay denied.
+	local function created_storefront(id, name, path)
+		local currency = personal_store(id, name)
+		if not currency and name ~= "credits_store_bespoke_weapons_" .. created(id).archetype then return nil, "created operative" end
 		local self_href = "/store/storefront/" .. name .. "?accountId=" .. account .. "&characterId=" .. id
-			.. (personal and "&personal=true" or "")
+			.. (currency and "&personal=true" or "")
 		if Router.normalize(path, false) ~= Router.normalize(self_href, false) then return nil, "created operative" end
 		local body, problem
-		if personal then body, problem = generated_store(id) else body, problem = created_armoury(id) end
+		if currency then body, problem = generated_store(id, currency) else body, problem = created_armoury(id) end
 		if not body then return nil, problem end
 		body._links = { self = { href = self_href }, config = { href = "/store/storefront/" .. name .. "/config" } }
 		-- vendor_view_base.lua:749,774: a bought offer shows as state "owned".
 		for _, offer in ipairs(type(body.personal) == "table" and body.personal or {}) do
 			if owns(store.state, offer) then offer.state = "owned" end
 		end
-		if personal then log("STORE credits generated level=" .. operative_level(id) .. " offers=" .. #body.personal) end
+		if currency then log("STORE " .. currency .. " generated level=" .. operative_level(id) .. " offers=" .. #body.personal) end
 		return body
 	end
 
@@ -1501,8 +1577,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		local offer
 		if created(id) then
-			if name ~= "credits_store_" .. created(id).archetype then return nil, "store not sold locally" end
-			local storefront, problem = generated_store(id)
+			local currency = personal_store(id, name)
+			if not currency then return nil, "store not sold locally" end
+			local storefront, problem = generated_store(id, currency)
 			if not storefront then return nil, problem end
 			if storefront.catalog.id ~= body.catalogId then return nil, "catalog mismatch" end
 			for _, entry in ipairs(storefront.personal) do
@@ -1613,6 +1690,116 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if not character then return nil, "unknown operative" end
 		if body.storeName == "credits_store_bespoke_weapons_" .. character.archetype then return armoury_purchase(id, body) end
 		return personal_purchase(id, body)
+	end
+
+	-- The wallet a currency is paid into: the operative's when the capture holds it there, else the
+	-- account's (store_service.lua:366 combines both). Nil without a captured wallet.
+	local function wallet_owner(id, currency)
+		return captured_wallet(data, id, currency) and id or captured_wallet(data, account, currency) and account or nil
+	end
+	-- Credits an amount; lastTransactionId moves on as the client's cached wallet does (store_service.lua:
+	-- 450-472). Returns the amount granted, 0 without a captured wallet.
+	local function grant(draft, id, currency, amount)
+		local owner = wallet_owner(id, currency)
+		if not owner or amount <= 0 then return 0 end
+		local wallet = captured_wallet(data, owner, currency)
+		local saved = section(draft, "wallets", owner)[currency] or {}
+		local transaction = saved.lastTransactionId or wallet.lastTransactionId
+		draft.wallets[owner][currency] = {
+			amount = (saved.amount or wallet.balance.amount) + amount,
+			lastTransactionId = type(transaction) == "number" and transaction + 1 or nil,
+		}
+		return amount
+	end
+
+	-- Melk's contracts (issue #9), saved per operative, captured or created. contracts.lua:6-34:
+	-- GET <characters>/<char>/contracts/current?createIfMissing=<bool> answers body.contract, a 404 meaning
+	-- none (contracts_service.lua:34-44); POST .../contracts/current/complete answers body.contract, whose
+	-- reward the client adds to its cached wallet (store_service.lua:534-547); DELETE
+	-- .../contracts/current/tasks/<task>?lastTransactionId=<n> answers body.refreshedContract, and the client
+	-- debits the reroll cost and moves lastTransactionId on (store_service.lua:503-512). The client never
+	-- reports progress; mission_complete tracks it.
+	local function contract_path(path)
+		if type(path) ~= "string" or path:sub(1, #character_prefix) ~= character_prefix then return nil end
+		return path:sub(#character_prefix + 1):match("^(" .. UUID .. ")/contracts/current(.*)$")
+	end
+	-- The operative's current contract: the saved one until its refreshTime, and after it while fulfilled
+	-- and unpaid, so the next hub visit still completes it (mechanism_hub.lua:87-102). Nil otherwise.
+	local function current_contract(id)
+		local contract = store.state.contracts and store.state.contracts[id]
+		if not contract then return nil end
+		local now = stores and stores.now()
+		if not now then return nil end
+		if tonumber(contract.refreshTime) < now and not (contract.fulfilled and not contract.rewarded) then return nil end
+		return contract
+	end
+	-- get_current_contract always sends createIfMissing (contracts.lua:7-9). A missing contract is created
+	-- (stores.contract) and saved only with createIfMissing=true; mechanism_hub.lua:76-89 asks so once
+	-- Melk's store was visited.
+	local function contract_get(path, id, rest)
+		if not operative(id) or (rest ~= "?createIfMissing=true" and rest ~= "?createIfMissing=false") then
+			return denied("GET", path)
+		end
+		if not stores then return denied("GET", path, "stores unavailable") end
+		local state = select(1, caller_state())
+		local contract = current_contract(id)
+		if contract then
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. state)
+			return Promise.resolved({ status = 200, body = { contract = copy(contract) } })
+		end
+		if rest == "?createIfMissing=false" then
+			log("REQUEST GET " .. Router.display_path(path) .. " not found (404) state=" .. state)
+			return Promise.rejected({ code = 404, status = 404, description = "FullSoloOffline no contract" })
+		end
+		if not store.enabled then return denied("GET", path, "save disabled") end
+		-- Rewards and reroll costs need the wallets they are paid into and from.
+		if not wallet_owner(id, "marks") or not captured_wallet(data, account, "credits") then
+			return denied("GET", path, "uncaptured wallet")
+		end
+		local created_contract, problem = stores.contract()
+		if not created_contract then return denied("GET", path, problem) end
+		return save("CONTRACT created tasks=" .. #created_contract.tasks, function(draft)
+			draft.contracts = draft.contracts or {}
+			draft.contracts[id] = copy(created_contract)
+		end, { status = 200, body = { contract = created_contract } })
+	end
+	-- Complete and reroll: the delta, the response and the log label, or nil and a reason without ids.
+	local function contract_write(method, id, rest)
+		if not operative(id) then return nil, "unknown operative" end
+		if not stores then return nil, "stores unavailable" end
+		if not store.enabled then return nil, "save disabled" end
+		local contract = current_contract(id)
+		if not contract then return nil, "no contract" end
+		if method == "POST" and rest == "/complete" then
+			if not contract.fulfilled then return nil, "contract unfulfilled" end
+			if contract.rewarded then return nil, "already rewarded" end
+			local reward = contract.reward
+			if not wallet_owner(id, reward.type) then return nil, "uncaptured wallet" end
+			local completed = copy(contract)
+			completed.rewarded = true
+			return function(draft)
+				grant(draft, id, reward.type, reward.amount)
+				draft.contracts[id] = copy(completed)
+			end, { status = 200, body = { contract = completed } }, "CONTRACT completed " .. reward.type .. "=+" .. reward.amount
+		end
+		local task_id, transaction = rest:match("^/tasks/(" .. UUID .. ")%?lastTransactionId=(%d+)$")
+		if method ~= "DELETE" or not task_id then return nil, "unknown contract request" end
+		local index
+		for position, task in ipairs(contract.tasks) do
+			if task.id == task_id then index = position end
+		end
+		if not index then return nil, "unknown task" end
+		-- contracts_view.lua:230-232 offers rerolls of unfulfilled tasks only.
+		if contract.tasks[index].fulfilled then return nil, "task fulfilled" end
+		local cost = contract.rerollCost
+		local charge, problem = debit({ latestTransactionId = tonumber(transaction) }, cost)
+		if not charge then return nil, problem end
+		local refreshed, issue = stores.rerolled(contract, index)
+		if not refreshed then return nil, issue end
+		return function(draft)
+			charge(draft)
+			draft.contracts[id] = copy(refreshed)
+		end, { status = 200, body = { refreshedContract = refreshed } }, "CONTRACT reroll " .. cost.type .. "=-" .. cost.amount
 	end
 
 	-- Crafting at Hadron (issue #8). crafting.lua:10-32,128-213 POST /data/<account>/account/crafting {op, ...}
@@ -2081,6 +2268,13 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if not mutate then return denied(method, path, response) end
 				return save("REQUEST POST " .. Router.display_path(path), mutate, response)
 			end
+			local contract_owner, contract_rest
+			if not url then contract_owner, contract_rest = contract_path(path) end
+			if contract_owner then
+				local mutate, response, label = contract_write(method, contract_owner, contract_rest)
+				if not mutate then return denied(method, path, response) end
+				return save(label, mutate, response)
+			end
 			if not url and method == "POST" and path == characters_path then
 				local mutate, response = create(options.body)
 				if not mutate then return denied(method, path, response) end
@@ -2148,6 +2342,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 			return Promise.resolved(fetched)
 		end
+		local contract_owner, contract_rest
+		if not url then contract_owner, contract_rest = contract_path(path) end
+		if contract_owner then return contract_get(path, contract_owner, contract_rest) end
 		local owner
 		if not url then owner = Router.character_id(path) end
 		if owner and created(owner) then
@@ -2222,7 +2419,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
-		-- Returns true only after a successful commit.
+		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides } } for the
+		-- end-of-round card (early.lua).
 		mission_complete = function(mission, result, challenge, materials)
 			if rewarded[mission] then
 				log("REWARD skipped (already applied)")
@@ -2256,31 +2454,80 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					raised[track.id] = { xp = math.min(track_xp + xp, limit), rewarded = claimed }
 				end
 			end
+			-- Mission item reward (stores.mission_drop, FullSolo's rule): saved as purchased gear is, on the
+			-- last gear page, seeded by the operative and the mission count.
+			local drop
+			if not stores or not last_gear_page then
+				log("REWARD drop unavailable (" .. (stores and "no last gear page" or "stores unavailable") .. ")")
+			else
+				local seed = id .. "|drop|" .. ((store.state.mission_seq or 0) + 1)
+				local master_id, overrides = stores.mission_drop(catalogue, operative(id), operative_level(id), level, seed)
+				if master_id == nil then
+					log("REWARD drop skipped (" .. overrides .. ")")
+				elseif master_id == false then
+					log("REWARD drop none")
+				else
+					local uuid = stores.new_id()
+					if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") or taken(uuid) then
+						log("REWARD drop skipped (id unavailable)")
+					else
+						drop = { uuid = uuid, item = { characterId = id, slots = copy(catalogue[master_id].slots),
+							masterDataInstance = { id = master_id, overrides = overrides } } }
+					end
+				end
+			end
+			-- Contract progress (FullSolo's rule; the server's tracking is unobserved): CompleteMissions counts
+			-- the won mission, CollectResource the listed materials the tactical overlay counted. A task reaching
+			-- its count is fulfilled and pays its marks at once; the contract is fulfilled with its last task
+			-- and pays its own reward on complete. A contract past its refreshTime gains nothing.
+			local contract = current_contract(id)
+			local updated, advanced, paid = nil, 0, 0
+			if contract and not contract.fulfilled then
+				updated = copy(contract)
+				local all = true
+				for _, task in ipairs(updated.tasks) do
+					local criteria, gain = task.criteria, 0
+					if criteria.taskType == "CompleteMissions" then
+						gain = 1
+					else
+						for _, resource in ipairs(criteria.resourceTypes) do
+							gain = gain + math.floor(tonumber(materials[resource]) or 0)
+						end
+					end
+					if not task.fulfilled and gain > 0 then
+						advanced = advanced + 1
+						criteria.value = math.min(criteria.value + gain, criteria.count)
+						if criteria.value == criteria.count then
+							task.fulfilled, task.rewarded = true, true
+							paid = paid + task.reward.amount
+						end
+					end
+					all = all and task.fulfilled
+				end
+				updated.fulfilled = all
+				if paid > 0 and not wallet_owner(id, "marks") then
+					log("CONTRACT progress skipped (uncaptured wallet)")
+					updated = nil
+				end
+			end
 			local granted
 			local ok = store:commit(function(draft)
 				granted = { credits = 0, plasteel = 0, diamantine = 0 }
 				draft.mission_seq = (draft.mission_seq or 0) + 1
-				for currency, amount in pairs(amounts) do
-					-- The wallet the capture holds the currency in: the operative's, else the account's
-					-- (store_service.lua:366 combines both).
-					local owner = captured_wallet(data, id, currency) and id
-						or captured_wallet(data, account, currency) and account
-					if owner and amount > 0 then
-						local wallet = captured_wallet(data, owner, currency)
-						local saved = section(draft, "wallets", owner)[currency] or {}
-						local transaction = saved.lastTransactionId or wallet.lastTransactionId
-						draft.wallets[owner][currency] = {
-							amount = (saved.amount or wallet.balance.amount) + amount,
-							lastTransactionId = type(transaction) == "number" and transaction + 1 or nil,
-						}
-						granted[currency] = amount
-					end
-				end
+				for currency, amount in pairs(amounts) do granted[currency] = grant(draft, id, currency, amount) end
 				local progression = section(draft, "progression", id)
 				progression.currentXp = (progression.currentXp or captured_xp[id] or 0) + xp
 				for track_id, entry in pairs(raised) do
 					draft.mastery = draft.mastery or {}
 					draft.mastery[track_id] = entry
+				end
+				if drop then
+					draft.gear_added = draft.gear_added or {}
+					draft.gear_added[drop.uuid] = copy(drop.item)
+				end
+				if updated then
+					draft.contracts[id] = copy(updated)
+					grant(draft, id, "marks", paid)
 				end
 			end)
 			if not ok then
@@ -2292,7 +2539,25 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			local count = 0
 			for _ in pairs(raised) do count = count + 1 end
 			if count > 0 then log("REWARD mastery tracks=" .. count .. " xp=+" .. xp) end
-			return true
+			local result_drop
+			if drop then
+				local overrides = drop.item.masterDataInstance.overrides
+				log("REWARD drop rarity=" .. overrides.rarity .. " itemLevel=" .. overrides.itemLevel)
+				result_drop = { gear_id = drop.uuid, master_id = drop.item.masterDataInstance.id, overrides = copy(overrides) }
+			end
+			if updated then
+				local fulfilled = 0
+				for _, task in ipairs(updated.tasks) do
+					if task.fulfilled then fulfilled = fulfilled + 1 end
+				end
+				log("CONTRACT progress tasks=" .. advanced .. " fulfilled=" .. fulfilled .. "/" .. #updated.tasks
+					.. " marks=+" .. paid .. (updated.fulfilled and " contract=fulfilled" or ""))
+			elseif not contract then
+				log("CONTRACT progress none (no current contract)")
+			elseif contract.fulfilled then
+				log("CONTRACT progress none (contract fulfilled)")
+			end
+			return { drop = result_drop }
 		end,
 	}
 end

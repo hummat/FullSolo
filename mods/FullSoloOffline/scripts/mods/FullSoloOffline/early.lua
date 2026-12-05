@@ -229,6 +229,75 @@ local function show_drop(drop)
 	local data_service = Managers.data_service
 	if data_service and data_service.gear then data_service.gear:invalidate_gear_cache() end
 end
+-- Weapon mastery on the end-of-round card and its tier claims, as _parse_report does online with the
+-- report's track cards (progression_manager.lua:287-354), which the local report skips. `rewards` are
+-- the router's credited tracks in the shape _get_mastery_rewards builds (:493-529). The weapon slot
+-- without a credited track gets the zero-gain entry of :307-327; then every entry gets exp_per_level
+-- (mastery.lua:86-103) and claim_levels_by_new_exp claims the tiers its saved xp reaches
+-- (mastery_service.lua:537-604, through the adapter's tier-claim route). end_player_view.lua:426-475
+-- reads mastery_rewards when the summary view opens, after these promises settle.
+local function show_mastery(rewards)
+	local Mastery = require("scripts/utilities/mastery")
+	local progression = Managers.progression
+	local service = Managers.data_service and Managers.data_service.mastery
+	if not progression or not service then
+		log("REWARD mastery card skipped (mastery service unavailable)")
+		return
+	end
+	local report = progression._session_report
+	local character = type(report) == "table" and report.character
+	local mastery_rewards = {}
+	for i = 1, #rewards do mastery_rewards[i] = rewards[i] end
+	if type(character) == "table" and character.local_session_report == true then
+		character.mastery_rewards = mastery_rewards
+		log("REWARD mastery card added tracks=" .. #rewards)
+	else
+		log("REWARD mastery card skipped (no local session report)")
+	end
+	local weapon_slots = { slot_primary = true, slot_secondary = true }
+	local mastery_promises = {}
+	for i = 1, #mastery_rewards do
+		weapon_slots[mastery_rewards[i].weapon_slot] = nil
+		mastery_promises[i] = service:get_mastery(mastery_rewards[i].trackId)
+	end
+	-- progression_manager.lua:800-810: the backend profile, else the local player's in a dummy report.
+	local profile = progression:_get_profile()
+	for slot in pairs(weapon_slots) do
+		local item = profile and profile.loadout and profile.loadout[slot]
+		if item then
+			mastery_promises[#mastery_promises + 1] = service:get_mastery_by_pattern(item.parent_pattern):next(function(mastery_data)
+				mastery_rewards[#mastery_rewards + 1] = { gainedXp = 0, weapon_slot = slot, startXp = mastery_data.current_xp,
+					trackId = mastery_data.id, masteryId = item.trait_category }
+				return Promise.resolved(mastery_data)
+			end)
+		end
+	end
+	local claims = 0
+	Promise.all(unpack(mastery_promises)):next(function(masteries_data)
+		local claim_promises = {}
+		for i = 1, #mastery_promises do
+			local mastery_data = masteries_data[i]
+			-- get_mastery resolves {} for an unknown track (mastery_service.lua:413-415); nothing to claim.
+			if type(mastery_data) == "table" and next(mastery_data) ~= nil and mastery_rewards[i] then
+				local mastery_reward = mastery_rewards[i]
+				mastery_reward.exp_per_level = Mastery.get_weapon_xp_per_level(mastery_data)
+				if mastery_reward.gainedXp == 0 then mastery_reward.startXp = mastery_data.current_xp or 0 end
+				claim_promises[#claim_promises + 1] = service:claim_levels_by_new_exp(mastery_data)
+			end
+		end
+		claims = #claim_promises
+		return Promise.all(unpack(claim_promises))
+	end):next(function(claimed)
+		-- claim_levels_by_new_exp resolves the refreshed track after claiming, else nothing (:587-603).
+		local count = 0
+		for i = 1, claims do
+			if claimed[i] ~= nil then count = count + 1 end
+		end
+		log("REWARD mastery claims settled tracks=" .. claims .. " claimed=" .. count)
+	end):catch(function()
+		log("REWARD mastery claims failed")
+	end)
+end
 GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason)
 	local materials
 	if result == "won" and store.enabled then
@@ -243,6 +312,7 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	if data_service and data_service.store then data_service.store:invalidate_wallets_cache() end
 	local value = gamemode_complete(self, result, reason)
 	if rewarded and rewarded.drop then show_drop(rewarded.drop) end
+	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then show_mastery(rewarded.mastery) end
 	return value
 end
 log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")

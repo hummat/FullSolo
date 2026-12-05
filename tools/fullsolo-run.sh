@@ -5,7 +5,8 @@
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu|hub]
 #                                 [--select-operative N] [--buy-offer credits|armoury|marks] [--create-operative ARCHETYPE]
-#                                 [--equip-bought] [--craft OP[,OP...]] [--contracts] [--contract-reroll N] [--missions N]
+#                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
+#                                 [--missions N]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
 #
@@ -210,7 +211,7 @@ blocked_run() {
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;
-			--invulnerable | --equip-bought | --contracts)
+			--invulnerable | --equip-bought | --buy-blessing | --contracts)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
 				shift

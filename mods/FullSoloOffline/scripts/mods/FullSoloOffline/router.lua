@@ -2421,8 +2421,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
-		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides } } for the
-		-- end-of-round card (early.lua).
+		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides }, mastery = { ... } }
+		-- for the end-of-round cards and the tier claims (early.lua).
 		mission_complete = function(mission, result, challenge, materials)
 			if rewarded[mission] then
 				log("REWARD skipped (already applied)")
@@ -2443,8 +2443,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			local amounts = { credits = REWARD_CREDITS[level], plasteel = materials.plasteel, diamantine = materials.diamantine }
 			-- FullSolo's mastery rule, not the server's (its mastery xp per mission is unobserved): the mastery
 			-- track of each weapon the operative holds in slot_primary and slot_secondary gains the operative's
-			-- mission xp, up to the track's last tier. Claimed tiers stay; the client claims them itself.
-			local raised = {}
+			-- mission xp, up to the track's last tier. Claimed tiers stay; early.lua claims the tiers reached.
+			-- `mastery` lists each credited track as progression_manager.lua:493-529 reads a track reward card
+			-- (weapon_slot, gainedXp, startXp, trackId, masteryId = the weapon's trait category).
+			local raised, mastery = {}, {}
 			local inventory = inventories(data, store.state, (index_created(store.state)))[id] or {}
 			for _, slot in ipairs({ "slot_primary", "slot_secondary" }) do
 				local item = type(inventory[slot]) == "string" and served_gear(inventory[slot])
@@ -2454,6 +2456,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					local track_xp, claimed = progress(track.id)
 					local limit = math.max(track_xp, track.tiers[#track.tiers].xpLimit)
 					raised[track.id] = { xp = math.min(track_xp + xp, limit), rewarded = claimed }
+					mastery[#mastery + 1] = { weapon_slot = slot, gainedXp = raised[track.id].xp - track_xp, startXp = track_xp,
+						trackId = track.id, masteryId = master.trait_category }
 				end
 			end
 			-- Mission item reward (stores.mission_drop, FullSolo's rule): saved as purchased gear is, on the
@@ -2538,9 +2542,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			log("REWARD won challenge=" .. tostring(challenge) .. " credits=+" .. granted.credits .. " xp=+" .. xp
 				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine)
-			local count = 0
-			for _ in pairs(raised) do count = count + 1 end
-			if count > 0 then log("REWARD mastery tracks=" .. count .. " xp=+" .. xp) end
+			if #mastery > 0 then log("REWARD mastery tracks=" .. #mastery .. " xp=+" .. xp) end
 			local result_drop
 			if drop then
 				local overrides = drop.item.masterDataInstance.overrides
@@ -2559,7 +2561,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			elseif contract.fulfilled then
 				log("CONTRACT progress none (contract fulfilled)")
 			end
-			return { drop = result_drop }
+			return { drop = result_drop, mastery = mastery }
 		end,
 	}
 end

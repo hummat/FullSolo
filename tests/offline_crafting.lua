@@ -350,10 +350,17 @@ check(request(lasgun_tiers .. "0", { method = "POST" }) ~= nil, "lasgun tier cla
 local meta = request("/data/crafting/items/" .. axe:gsub("/", "%%2F") .. "/meta")
 check(meta and #meta.perks[4].perks == 3 and contains(meta.perks[1].perks, perk("melee", 1)), "perk metadata")
 
--- Mission mastery xp: the equipped axe's track gains the mission xp up to its last tier.
+-- Mission mastery xp: the equipped axe's track gains the mission xp up to its last tier. The result lists
+-- it as the end-of-round track card does (progression_manager.lua:493-529): slot, start, gain, track, category.
 logs = {}
-check(router.mission_complete({}, "won", 1, { plasteel = 0, diamantine = 0 }), "mission reward")
+local axe_start = (track_state(axe_track) or {}).xpTracked or 0
+local mission = router.mission_complete({}, "won", 1, { plasteel = 0, diamantine = 0 })
+check(mission, "mission reward")
 check(logged("REWARD mastery tracks=1 xp=+2000") and track_state(axe_track).xpTracked == 600, "mission mastery xp")
+local credited = mission and mission.mastery or {}
+check(#credited == 1 and credited[1].weapon_slot == "slot_primary" and credited[1].trackId == axe_track
+	and credited[1].masteryId == "bespoke_axe" and credited[1].startXp == axe_start and axe_start < 600
+	and credited[1].gainedXp == 600 - axe_start, "credited track not reported with its start and gain")
 check(request(tiers .. "2", { method = "POST" }) ~= nil and request(tiers .. "3", { method = "POST" }) ~= nil
 	and request(tiers .. "4", { method = "POST" }) == nil, "claims follow mission xp")
 

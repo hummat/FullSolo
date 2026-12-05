@@ -31,8 +31,10 @@ local function is_generation(value)
 	return type(value) == "number" and value >= 1 and value == math.floor(value) and value < 2 ^ 53
 end
 
--- Returns "absent", "damaged", "refused" (with reason) or "valid" (with the decoded slot).
-local function load_slot(io, json, path, binding, validate_state)
+-- Returns "absent", "damaged", "refused" (with reason) or "valid" (with the decoded slot and the number
+-- of ids migrate_state rewrote). migrate_state, if given, rewrites the state in place before validation
+-- and returns that number, or nil and a reason that refuses the save.
+local function load_slot(io, json, path, binding, validate_state, migrate_state)
 	local bytes = read_file(io, path)
 	if bytes == nil then return "absent" end
 	if not bytes then return "damaged" end
@@ -45,15 +47,21 @@ local function load_slot(io, json, path, binding, validate_state)
 	end
 	if slot.capture_sha256 ~= binding.capture_sha256 then return "refused", "binding mismatch (capture)" end
 	if slot.account_sub ~= binding.account_sub then return "refused", "binding mismatch (account)" end
+	local migrated = 0
+	if migrate_state then
+		local count, problem = migrate_state(slot.state)
+		if not count then return "refused", problem end
+		migrated = count
+	end
 	local valid = validate_state(slot.state)
 	if not valid then return "damaged" end
-	return "valid", slot
+	return "valid", slot, migrated
 end
 
 local Store = {}
 Store.__index = Store
 
-function Save.open(io, json, dir, binding, validate_state, log)
+function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
 	local function refuse(reason)
 		log("SAVE refused " .. reason)
 		return nil, reason
@@ -72,11 +80,11 @@ function Save.open(io, json, dir, binding, validate_state, log)
 		return refuse("binding unavailable")
 	end
 
-	local status, slots = {}, {}
+	local status, slots, migrated = {}, {}, {}
 	for name, file in pairs(SLOTS) do
-		local result, detail = load_slot(io, json, dir .. file, binding, validate_state)
+		local result, detail, count = load_slot(io, json, dir .. file, binding, validate_state, migrate_state)
 		if result == "refused" then return refuse(detail .. " in slot " .. name) end
-		status[name], slots[name] = result, detail
+		status[name], slots[name], migrated[name] = result, detail, count
 	end
 	store.enabled = true
 	if status.a == "absent" and status.b == "absent" then
@@ -99,6 +107,8 @@ function Save.open(io, json, dir, binding, validate_state, log)
 	if status[other] == "damaged" then log("SAVE slot " .. other .. " damaged; using " .. newest) end
 	store.generation, store.state, store._target = slots[newest].generation, slots[newest].state, other
 	log("SAVE loaded generation=" .. store.generation)
+	-- The rewritten ids reach the slots with the next write.
+	if migrated[newest] > 0 then log("SAVE migrated gear ids n=" .. migrated[newest]) end
 	return store
 end
 

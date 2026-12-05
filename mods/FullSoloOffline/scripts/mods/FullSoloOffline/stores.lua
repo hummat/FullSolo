@@ -129,6 +129,16 @@ local function generator(seed)
 	return rng
 end
 
+-- A generated id as a version 4 UUID, the only form the client takes for a gear id: math.is_uuid
+-- (math.lua:723-731) wants version digit 4 and variant digit 8-b, and the inventory drops any other gear
+-- id (inventory_background_view.lua:3632), leaving its slot empty (issue #21). Every captured gear id has
+-- that form. Only those two digits change, so a version 4 id maps to itself and the generator's
+-- sequence stays as it was.
+function Stores.gear_id(id)
+	return id:sub(1, 14) .. "4" .. id:sub(16, 19) .. string.format("%x", 8 + tonumber(id:sub(20, 20), 16) % 4)
+		.. id:sub(21)
+end
+
 -- Catalogue entries the stores draw from, as sorted id lists (master_items_download keys):
 -- weapon blessings are TRAIT entries in traits/<weapon master trait_category>/ (all 142 captured
 -- blessings sit there; their weapon_type_restriction does not always name the weapon's pattern),
@@ -337,8 +347,8 @@ function Stores.new(require, new_id, now_ms)
 				tags = {}, category = "item_instance", internalName = sku_name, description = sku_name, name = sku_name },
 			price = { id = rng.uuid(), priceFormula = "dynamic_price_formula", priority = 0,
 				amount = { type = currency, amount = price } },
-			description = { gearId = rng.uuid(), overrides = overrides, id = master_id, rotation = rotation, type = kind,
-				properties = {} },
+			description = { gearId = Stores.gear_id(rng.uuid()), overrides = overrides, id = master_id, rotation = rotation,
+				type = kind, properties = {} },
 			media = {},
 		}
 	end

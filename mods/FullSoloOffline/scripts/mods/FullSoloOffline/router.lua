@@ -1021,6 +1021,69 @@ function Router.validate_state(data, state, creation)
 	return true
 end
 
+-- Issue #21: before Stores.gear_id the generated stores minted gear ids outside version 4 form, which
+-- the client's inventory drops. A save's gear ids in another form are rewritten with `gear_id`
+-- (Stores.gear_id) wherever the save names gear: the keys of gear_added, gear_crafted, gear_removed and
+-- each created operative's gear, and the values of each saved and created inventory. Regenerated offers
+-- carry the same rewritten ids, so purchases stay owned. Returns the number of rewritten ids, or nil and
+-- a reason without ids when a rewritten id would name something the save or the dataset already names.
+-- Runs on a loaded save before Router.validate_state, which then checks the result as any save.
+local V4 = "^" .. string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-4" .. string.rep("%x", 3) .. "%-[89ab]"
+	.. string.rep("%x", 3) .. "%-" .. string.rep("%x", 12) .. "$"
+function Router.migrate_gear_ids(data, state, gear_id)
+	if type(state) ~= "table" then return 0 end
+	local keyed, inventories_of = {}, {}
+	for _, field in ipairs({ "gear_added", "gear_crafted", "gear_removed" }) do
+		if type(state[field]) == "table" then keyed[#keyed + 1] = state[field] end
+	end
+	local function inventory_of(holder)
+		if type(holder) == "table" and type(holder.inventory) == "table" then
+			inventories_of[#inventories_of + 1] = holder.inventory
+		end
+	end
+	for _, entry in pairs(type(state.characters) == "table" and state.characters or {}) do inventory_of(entry) end
+	-- Every id the dataset or the save names, gear or not; gear the ids the save names as gear.
+	local named, gear = { [data.authentication.sub] = true }, {}
+	for id, entry in pairs(type(state.created) == "table" and state.created or {}) do
+		named[id] = true
+		if type(entry) == "table" then
+			if type(entry.gear) == "table" then keyed[#keyed + 1] = entry.gear end
+			inventory_of(entry.character)
+		end
+	end
+	for id in pairs(index_operatives(data)) do named[id] = true end
+	for id in pairs(index_gear(data)) do named[id] = true end
+	for id in pairs(offered_gear(data)) do named[id] = true end
+	for _, map in ipairs(keyed) do
+		for id in pairs(map) do named[id], gear[id] = true, true end
+	end
+	for _, inventory in ipairs(inventories_of) do
+		for _, id in pairs(inventory) do named[id], gear[id] = true, true end
+	end
+	local renamed, claimed, count = {}, {}, 0
+	for id in pairs(gear) do
+		if type(id) == "string" and id:match("^" .. UUID .. "$") and not id:match(V4) then
+			local new = gear_id(id)
+			if named[new] or claimed[new] then return nil, "gear id migration collision" end
+			renamed[id], claimed[new], count = new, true, count + 1
+		end
+	end
+	if count == 0 then return 0 end
+	for _, map in ipairs(keyed) do
+		local moved = {}
+		for id, value in pairs(map) do
+			if renamed[id] then moved[id] = value end
+		end
+		for id, value in pairs(moved) do map[id], map[renamed[id]] = nil, value end
+	end
+	for _, inventory in ipairs(inventories_of) do
+		for slot, id in pairs(inventory) do
+			if renamed[id] then inventory[slot] = renamed[id] end
+		end
+	end
+	return count
+end
+
 -- FullSolo's own end-of-mission amounts for challenge 1-5, not the server's: its formula is unknown.
 -- Challenges 2-5 take the median credits and xp the online mission board offered at that challenge
 -- (tools/records.py summary over the first record, 188 missions; mission_board.lua:7-17). The board

@@ -127,10 +127,11 @@ local game_tables = {
 	["scripts/settings/player/player_progression_unlocks"] = { gadget_slot_1 = 8 },
 }
 local function game_require(path) return assert(game_tables[path], path) end
+-- Version 4 UUIDs, as Application.guid gives the adapter in the game.
 local issued = 0
 local function new_id()
 	issued = issued + 1
-	return id(0x1000 + issued)
+	return string.format("00000000-0000-4000-8000-%012x", 0x1000 + issued)
 end
 local now = 1800000000000 + 1234 -- a Friday, 08:00 UTC
 local week_end = 1800230400000 - 1 -- the last ms before the following Monday 00:00 UTC
@@ -171,13 +172,16 @@ local mock_io = { open = function(path, mode)
 	return { read = function() return bytes end, close = function() return true end }
 end }
 local binding = { capture_sha256 = manifest.capture_sha256, account_sub = account_id }
+local codec = { encode = encode, decode = decode }
 local logs = {}
 local function log(message) logs[#logs + 1] = message end
 local function caller_state() return "StateMainMenu", "synthetic.lua:1" end
+-- Save.open as early.lua calls it.
+local function validate(state) return Router.validate_state(data, state, creation) end
+local function migrate(state) return Router.migrate_gear_ids(data, state, Stores.gear_id) end
 local store, router
 local function open()
-	store = assert(Save.open(mock_io, { encode = encode, decode = decode }, dir, binding,
-		function(state) return Router.validate_state(data, state, creation) end, log))
+	store = assert(Save.open(mock_io, codec, dir, binding, validate, log, migrate))
 	check(store.enabled, "save enabled")
 	router = assert(Router.new(data, manifest, Promise, log, caller_state, store, creation, stores))
 end
@@ -358,6 +362,59 @@ check(drop.gear_id and served_gear(drop.gear_id) and served_gear(drop.gear_id).m
 local reloaded = (request(contract_path .. "?createIfMissing=false") or {}).contract
 check(reloaded and reloaded.id == contract_id and reloaded.rewarded, "contract lost on reload")
 check(bought and served_gear(bought.description.gearId), "marks purchase lost on reload")
+
+-- Issue #21: generated stores mint gear ids in version 4 form, the only form math.is_uuid
+-- (math.lua:723-731) and so the client's inventory take.
+local V4 = "^" .. string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-4" .. string.rep("%x", 3) .. "%-[89ab]"
+	.. string.rep("%x", 3) .. "%-" .. string.rep("%x", 12) .. "$"
+local credits_store = request("/store/storefront/credits_store_veteran?accountId=" .. account_id .. "&characterId="
+	.. created_id .. "&personal=true")
+for _, storefront in ipairs({ marks_store or false, top or false, credits_store or false }) do
+	check(storefront and #storefront.personal > 0, "generated store not served")
+	for _, offer in ipairs(storefront and storefront.personal or {}) do
+		check(offer.description.gearId:match(V4), "generated gear id not version 4")
+	end
+end
+-- A save from before the fix holds the bought item, equipped and crafted, under the id the stores
+-- minted then: the served id with version and variant digits outside version 4 form.
+local gear_id = bought and bought.description.gearId or new_id()
+local old_id = gear_id:sub(1, 14) .. "2" .. gear_id:sub(16, 19)
+	.. string.format("%x", tonumber(gear_id:sub(20, 20), 16) - 8) .. gear_id:sub(21)
+local slot = bought and catalogue[bought.description.id].slots[1] or "slot_secondary"
+local kept = files[dir .. "slot-a.json"]
+local function old_save(also_new)
+	local state = Router.copy(store.state)
+	state.gear_added[old_id], state.gear_added[gear_id] = state.gear_added[gear_id], also_new and state.gear_added[gear_id] or nil
+	state.gear_crafted = { [old_id] = { rarity = 2 } }
+	state.characters = state.characters or {}
+	state.characters[created_id] = state.characters[created_id] or {}
+	state.characters[created_id].inventory = { [slot] = old_id }
+	files[dir .. "slot-a.json"] = encode({ version = 1, generation = store.generation + 1,
+		capture_sha256 = binding.capture_sha256, account_sub = account_id, state = state })
+end
+-- A rewritten id that names gear the save already holds refuses the save.
+logs = {}
+old_save(true)
+check(not Save.open(mock_io, codec, dir, binding, validate, log, migrate)
+	and logged("SAVE refused gear id migration collision in slot a"), "colliding gear id migration not refused")
+files[dir .. "slot-a.json"] = kept
+-- Otherwise loading rewrites the id everywhere; the offer stays owned and its other values unchanged.
+old_save(false)
+open()
+check(logged("SAVE migrated gear ids n=1"), "old gear id not migrated")
+local migrated = served_gear(gear_id)
+check(migrated and not served_gear(old_id) and migrated.characterId == created_id
+	and migrated.masterDataInstance.overrides.rarity == 2, "migrated gear not served")
+local listed
+for _, character in ipairs(request("/fixture/characters").characters) do
+	if character.id == created_id then listed = character end
+end
+check(listed and listed.inventory[slot] == gear_id, "migrated gear not equipped")
+local offer = request(marks_path).personal[1]
+check(bought and offer.state == "owned" and offer.offerId == bought.offerId and offer.sku.id == bought.sku.id
+	and offer.price.id == bought.price.id and offer.price.amount.amount == bought.price.amount.amount
+	and offer.description.gearId == gear_id
+	and offer.description.overrides.baseItemLevel == bought.description.overrides.baseItemLevel, "migrated purchase not owned")
 
 -- Rotation: past refreshTime a paid contract is gone and the next one runs to the following week.
 now = week_end + 1

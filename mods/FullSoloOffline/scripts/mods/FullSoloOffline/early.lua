@@ -174,10 +174,12 @@ local data, manifest = Router.load(read_json)
 local store
 if Router.validate(data, manifest) then
 	-- local-save-design §1: two slots in a marked directory outside the mod (cwd is binaries, as for
-	-- read_json). Save.open logs SAVE loaded/fresh/disabled/refused itself.
+	-- read_json). Save.open logs SAVE loaded/fresh/disabled/refused itself, and SAVE migrated when it
+	-- rewrote gear ids of an older save (issue #21).
 	store = Save.open(Mods.lua.io, { encode = cjson.encode, decode = cjson.decode }, "./../mods/FullSoloSave/",
 		{ capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub },
-		function(saved_state) return Router.validate_state(data, saved_state, creation) end, log)
+		function(saved_state) return Router.validate_state(data, saved_state, creation) end, log,
+		function(saved_state) return Router.migrate_gear_ids(data, saved_state, Stores.gear_id) end)
 	if not store then
 		log("STARTUP refused: local save unavailable; native auth remains inactive")
 		return

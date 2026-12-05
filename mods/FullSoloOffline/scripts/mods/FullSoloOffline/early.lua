@@ -141,6 +141,11 @@ Router = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/router")
 if type(Router) ~= "table" then error("FullSoloOffline router unavailable; startup refused") end
 local Save = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/save")
 if type(Save) ~= "table" then error("FullSoloOffline save unavailable; startup refused") end
+local Creation = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/creation")
+if type(Creation) ~= "table" then error("FullSoloOffline creation unavailable; startup refused") end
+-- character_create.lua:1435 ids new operatives with Application.guid; the game's require reads the
+-- archetype, weapon unlock and weapon template settings only while an operative is created.
+local creation = Creation.new(require, function() return Application.guid() end)
 local function read_json(filename)
 	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
 	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
@@ -165,14 +170,14 @@ if Router.validate(data, manifest) then
 	-- read_json). Save.open logs SAVE loaded/fresh/disabled/refused itself.
 	store = Save.open(Mods.lua.io, { encode = cjson.encode, decode = cjson.decode }, "./../mods/FullSoloSave/",
 		{ capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub },
-		function(saved_state) return Router.validate_state(data, saved_state) end, log)
+		function(saved_state) return Router.validate_state(data, saved_state, creation) end, log)
 	if not store then
 		log("STARTUP refused: local save unavailable; native auth remains inactive")
 		return
 	end
 end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
-local router = Router.new(data, manifest, Promise, log, caller_state, store)
+local router = Router.new(data, manifest, Promise, log, caller_state, store, creation)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
 	return

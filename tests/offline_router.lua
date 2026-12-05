@@ -1,6 +1,7 @@
 -- Run from the repository root: luajit tests/offline_router.lua.
 -- Only synthetic data. No account exports or original transport are opened.
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
+local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")
 local failures = 0
 local function check(condition, message)
 	if not condition then failures = failures + 1; io.stderr:write("FAIL ", message, "\n") end
@@ -129,13 +130,13 @@ local function log(message) logs[#logs + 1] = message end
 local function caller_state() return "StateTitle", "synthetic.lua:1" end
 -- Mock store honouring the save.lua contract: commit mutates a deep copy, validates it with the
 -- router's validate_state, and only then replaces state and generation. `fail` forces a write failure.
-local function mock_store(enabled)
+local function mock_store(enabled, source, creation)
 	local store = { enabled = enabled, generation = 0, state = {}, fail = false }
 	function store:commit(mutate)
 		if not self.enabled then return false, "save disabled" end
 		local draft = Router.copy(self.state)
 		mutate(draft)
-		local ok, problem = Router.validate_state(data, draft)
+		local ok, problem = Router.validate_state(source or data, draft, creation)
 		if not ok then return false, "invalid state: " .. problem end
 		if self.fail then
 			log("SAVE write failed (synthetic)")
@@ -305,7 +306,7 @@ check(store.generation == generation, "denied write changed the save")
 -- Reward hook: FullSolo amounts once per mission; nothing on a loss.
 local mission = {}
 saving.mission_complete(mission, "won", 3, { plasteel = 25, diamantine = 10 })
-check(logs[#logs] == "REWARD won challenge=3 credits=+900 xp=+2250 plasteel=+25 diamantine=+10", "reward not logged")
+check(logs[#logs] == "REWARD won challenge=3 credits=+7440 xp=+3100 plasteel=+25 diamantine=+10", "reward not logged")
 local function wallet(body, currency)
 	for _, entry in ipairs(body.wallets) do
 		if entry.balance.type == currency then return entry end
@@ -320,23 +321,23 @@ local function rewarded_state(credits, diamantine, plasteel, xp, message)
 		and wallet(operative_wallets, "plasteel").balance.amount == plasteel
 		and progression.currentXp == xp and progression.currentXpInLevel == xp - 100, message)
 end
-rewarded_state(1900, 60, 35, 2350, "won mission not credited")
+rewarded_state(8440, 60, 35, 3200, "won mission not credited")
 check(wallet(served(account_path .. "/wallets"), "credits").lastTransactionId == 8
 	and wallet(served(account_path .. "/wallets"), "coins").lastTransactionId == nil, "transaction ids not advanced")
 check(store.state.mission_seq == 1 and served("/fixture/progression").progressionInfo[2].currentXp == 7,
 	"reward not applied once to the selected operative")
 saving.mission_complete(mission, "won", 3, { plasteel = 25, diamantine = 10 })
-rewarded_state(1900, 60, 35, 2350, "same mission rewarded twice")
+rewarded_state(8440, 60, 35, 3200, "same mission rewarded twice")
 saving.mission_complete({}, "lost", 3, nil)
-rewarded_state(1900, 60, 35, 2350, "lost mission rewarded")
+rewarded_state(8440, 60, 35, 3200, "lost mission rewarded")
 store.fail = true
 saving.mission_complete({}, "won", 1, { plasteel = 0, diamantine = 0 })
 check(logs[#logs] == "REWARD failed (save write failed)", "failed reward not logged")
-rewarded_state(1900, 60, 35, 2350, "failed reward commit changed the save")
+rewarded_state(8440, 60, 35, 3200, "failed reward commit changed the save")
 store.fail = false
 saving.mission_complete({}, "won", 9, { plasteel = 0, diamantine = 0 })
-check(logs[#logs] == "REWARD won challenge=9 credits=+1800 xp=+4500 plasteel=+0 diamantine=+0", "challenge not clamped")
-rewarded_state(3700, 60, 35, 6850, "second mission not credited")
+check(logs[#logs] == "REWARD won challenge=9 credits=+19950 xp=+5450 plasteel=+0 diamantine=+0", "challenge not clamped")
+rewarded_state(28390, 60, 35, 8650, "second mission not credited")
 check(store.state.mission_seq == 2, "mission sequence not advanced")
 -- Vendor purchases: pre-rolled personal offers only, debited from the account wallet.
 local function credits_state()
@@ -361,11 +362,11 @@ end
 generation = store.generation
 store.fail = true
 rejected(buy(saved_backend, "credits_store_veteran", "offer-1", 9), "failed purchase commit resolved the promise")
-unchanged(3700, 9, generation, "active", "failed purchase commit changed the served state")
+unchanged(28390, 9, generation, "active", "failed purchase commit changed the served state")
 store.fail = false
 rejected(buy(saved_backend, "credits_store_veteran", "offer-1", 8), "stale transaction id accepted")
 check(logs[#logs]:find("denied (stale transaction)", 1, true), "stale transaction reason not logged")
-unchanged(3700, 9, generation, "active", "stale purchase changed the served state")
+unchanged(28390, 9, generation, "active", "stale purchase changed the served state")
 local bought = buy(saved_backend, "credits_store_veteran", "offer-1", 9)
 local result = bought.state == "fulfilled" and bought.value.body
 local item = result and result.items[1]
@@ -374,7 +375,7 @@ check(result and result.amount.amount == 500 and result.amount.type == "credits"
 	and item.slots[1] == "slot_primary" and item.masterDataInstance.id == "weapon"
 	and item.masterDataInstance.overrides.rarity == 3, "purchase response not as offer.lua reads it")
 check(logs[#logs] == "REQUEST POST /store/<id>/wallets/<id>/purchases saved state=StateTitle", "purchase not logged")
-unchanged(3200, 10, generation + 1, "owned", "purchase not served")
+unchanged(27890, 10, generation + 1, "owned", "purchase not served")
 local added = served_gear("gear-new")
 check(added and added.characterId == character_id and added.masterDataInstance.id == "weapon" and added.slots[1] == "slot_primary",
 	"purchased gear served without its fields")
@@ -396,14 +397,14 @@ for _, case in ipairs({
 	rejected(buy(saved_backend, args[1], args[2], args[3], args[4]), "purchase accepted: " .. reason)
 	check(logs[#logs] == "REQUEST POST /store/<id>/wallets/<id>/purchases denied (" .. reason .. ") state=StateTitle",
 		"purchase denial not logged: " .. reason)
-	unchanged(3200, 10, generation, "owned", "denied purchase changed the served state: " .. reason)
+	unchanged(27890, 10, generation, "owned", "denied purchase changed the served state: " .. reason)
 end
 rejected(saved_backend:title_request(purchase_path, { method = "POST", body = { storeName = "credits_store_veteran",
 	catalogId = "catalog-credits_store_veteran", priceId = "price-offer-dear", characterId = character_id,
 	latestTransactionId = 10 } }), "public offer purchase accepted")
 rejected(buy(saved_backend, "credits_store_veteran", "offer-dear", 10, nil,
 	"/store/" .. account_id .. "/wallets/" .. character_id .. "/purchases"), "operative wallet purchase accepted")
-unchanged(3200, 10, generation, "owned", "denied purchase changed the served state")
+unchanged(27890, 10, generation, "owned", "denied purchase changed the served state")
 check(put(saved_backend, inventory_path, { { instanceId = "gear-new", slotId = "slot_primary" } }).state == "fulfilled"
 	and served_operative(1).inventory.slot_primary == "gear-new", "purchased gear not equippable")
 -- validate_state guards the save file itself.
@@ -418,7 +419,8 @@ for _, bad in ipairs({
 	{ wallets = { [account_id] = { marks = { amount = 1 } } } },
 	{ wallets = { [foreign_id] = { credits = { amount = 1 } } } },
 	{ unknown = true },
-	{ purchased_offers = { ["offer-random"] = true } },
+	{ purchased_offers = { ["offer-1"] = true }, gear_added = { ["gear-random"] = { characterId = character_id,
+		slots = { "slot_primary" }, masterDataInstance = { id = "weapon", overrides = {} } } } },
 	{ purchased_offers = { ["offer-1"] = "yes" } },
 	{ characters = { [character_id] = { inventory = { slot_primary = "gear-new" } } } },
 	{ gear_added = { ["gear-new"] = { characterId = character_id, slots = { "slot_primary" },
@@ -430,6 +432,62 @@ for _, bad in ipairs({
 }) do
 	check(not Router.validate_state(data, bad), "invalid saved state accepted")
 end
+-- Re-sync (tools/resync.py): the stores come from a newer rotation. marks_store offer ids recur
+-- across rotations with new gear, so offer-1 returns with other gear; the save's purchase is history.
+local rotated = Router.copy(data)
+rotated["storefront_credits_store_veteran." .. character_id].personal = {
+	offer("offer-1", "gear-next", "weapon", 500), offer("offer-random", "gear-random", "random-item", 10),
+}
+check(Router.validate_state(rotated, store.state), "save with a purchase from an earlier rotation refused")
+local rotated_store = mock_store(true, rotated)
+rotated_store.state = Router.copy(store.state)
+local rotated_router = Router.new(rotated, manifest, Promise, log, caller_state, rotated_store)
+assert(rotated_router)
+local rotated_backend = {}
+Router.install(rotated_backend, rotated_router)
+local function rotated_served(path) return rotated_backend:title_request(path).value.body end
+local function rotated_gear(uuid)
+	for _, entry in ipairs(rotated_served(next_page)._embedded.items) do
+		if entry.uuid == uuid then return entry end
+	end
+end
+local rotated_offer = rotated_served(storefront_path("credits_store_veteran", character_id)).personal[1]
+check(rotated_gear("gear-new") and rotated_gear("gear-new").masterDataInstance.id == "weapon"
+	and rotated_served("/fixture/characters").characters[1].inventory.slot_primary == "gear-new",
+	"historic purchased gear not served")
+check(rotated_offer.state == "active", "new offer reusing a purchased offer id shown as owned")
+local rebought = buy(rotated_backend, "credits_store_veteran", "offer-1", 10)
+check(rebought.state == "fulfilled" and rebought.value.body.items[1].uuid == "gear-next"
+	and rotated_store.state.gear_added["gear-new"] and rotated_store.state.gear_added["gear-next"]
+	and rotated_served(storefront_path("credits_store_veteran", character_id)).personal[1].state == "owned",
+	"new offer reusing a purchased offer id not sold")
+local logged = #logs
+rejected(buy(rotated_backend, "credits_store_veteran", "offer-1", 11), "new rotation offer bought twice")
+check(logs[logged + 1] and logs[logged + 1]:find("denied (already purchased)", 1, true),
+	"second purchase not refused as already purchased")
+-- A historic item keeps the shape a purchase wrote: known operative, catalogue item, slots.
+for _, tamper in ipairs({
+	function(entry) entry.masterDataInstance.id = "unknown" end,
+	function(entry) entry.characterId = foreign_id end,
+	function(entry) entry.characterId = nil end,
+	function(entry) entry.slots = { 1 } end,
+	function(entry) entry.masterDataInstance.extra = true end,
+}) do
+	local tampered = Router.copy(store.state)
+	tamper(tampered.gear_added["gear-new"])
+	check(not Router.validate_state(rotated, tampered), "tampered historic gear accepted")
+end
+-- Gear of a current offer still needs that offer's purchase, sellable or not.
+for _, uuid in ipairs({ "gear-next", "gear-random" }) do
+	local unbought = Router.copy(store.state)
+	unbought.purchased_offers = nil
+	unbought.gear_added[uuid] = Router.copy(unbought.gear_added["gear-new"])
+	check(not Router.validate_state(rotated, unbought), "unpurchased current offer gear accepted")
+end
+-- An unsellable offer's id in purchased_offers is history too: without its gear it owns nothing.
+local random_purchase = Router.copy(store.state)
+random_purchase.purchased_offers["offer-random"] = true
+check(Router.validate_state(data, random_purchase), "purchased id of an unsellable offer refused")
 
 -- A foreign entity URL present in a manifest must still fail, not become a wildcard identity.
 local foreign_manifest = Router.copy(manifest)
@@ -468,9 +526,6 @@ check(not Router.validate(missing, manifest), "damaged second operative talents 
 missing = Router.copy(data)
 missing.gear_page_b._embedded.items = {}
 check(not Router.validate(missing, manifest), "second operative missing gear accepted")
-missing = Router.copy(data)
-missing.progression.progressionInfo[2] = nil
-check(not Router.validate(missing, manifest), "second operative missing progression accepted")
 missing = Router.copy(data)
 missing["character_narrative." .. character_id] = nil
 check(not Router.validate(missing, manifest), "missing selected narrative accepted")
@@ -548,10 +603,230 @@ check(loaded.campaigns == nil and Router.validate(loaded, loaded_manifest), "dat
 local plain = Router.new(loaded, loaded_manifest, Promise, log, caller_state, mock_store(false))
 assert(plain)
 rejected(plain:title_request("/data/campaigns"), "uncaptured campaigns served")
+-- Leveling along a synthetic cumulative curve (progression.lua:12-16; end_view.lua:1227-1237). The
+-- second operative has no captured entry, as a newly created one (profile_utils.lua:80-82).
+local function curve_dataset(needed)
+	local source, source_manifest = Router.copy(data), Router.copy(manifest)
+	source.experience_table_character = { levelCurve = { 0, 1000, 3000, 4000, 6000, 9000 } }
+	source_manifest.files["experience_table_character.json"] = {
+		kind = "http", request_path = "/data/experience-table/character", envelope = { status = 200 } }
+	source.progression.progressionInfo = { { id = character_id, type = "character", currentLevel = 2,
+		currentXp = 1500, currentXpInLevel = 500, neededXpForNextLevel = needed, talentPoints = 2,
+		specializationTalentPoints = 0, expertisePoints = 0, eligibleForLevel = false, unclaimedRewards = {} } }
+	return Router.load(reader(source, source_manifest))
+end
+local function progression_entry(target, id)
+	for _, entry in ipairs(target:title_request("/fixture/progression").value.body.progressionInfo) do
+		if entry.id == id then return entry end
+	end
+end
+-- The list entry as served, also checking the single-entry GET (progression.lua:24-41) serves the same.
+local function leveled(target, id, level, xp, in_level, needed, message)
+	local entry = progression_entry(target, id)
+	check(entry and entry.currentLevel == level and entry.currentXp == xp and entry.currentXpInLevel == in_level
+		and entry.neededXpForNextLevel == needed and entry.talentPoints == level and entry.eligibleForLevel == false, message)
+	local single = target:title_request("/fixture/progression/character/" .. id)
+	local same = entry and single.state == "fulfilled"
+	for key, value in pairs(same and entry or {}) do
+		same = same and (type(value) == "table" or single.value.body[key] == value)
+	end
+	check(same, "single progression GET differs from the list: " .. message)
+	return entry
+end
+local function reward(target, challenge)
+	target.mission_complete({}, "won", challenge, { plasteel = 0, diamantine = 0 })
+end
+local curve_data, curve_manifest = curve_dataset(1500)
+local leveling = Router.new(curve_data, curve_manifest, Promise, log, caller_state, mock_store(true))
+check(leveling ~= nil and logs[#logs - 1] == "DATA leveling curve levels=6", "consistent curve not used")
+assert(leveling)
+check(leveling:title_request("/data/experience-table/character").value.body.levelCurve[6] == 9000, "curve not served")
+leveled(leveling, character_id, 2, 1500, 500, 1500, "captured entry changed without a reward")
+reward(leveling, 1)
+leveled(leveling, character_id, 3, 3500, 500, 500, "reward did not cross one level")
+reward(leveling, 5)
+leveled(leveling, character_id, 5, 8950, 2950, 50, "reward did not cross several levels")
+reward(leveling, 5)
+leveled(leveling, character_id, 6, 14400, 5400, -1, "maximum level not capped with XP kept")
+local missing_entry = leveling:title_request("/fixture/progression/character/" .. other_id)
+check(missing_entry.state == "rejected" and missing_entry.value.status == 404, "operative without entry not a 404")
+check(leveling.select_character(nil, other_id).state == "fulfilled", "second operative selection rejected")
+reward(leveling, 1)
+local appended = leveled(leveling, other_id, 2, 2000, 1000, 1000, "operative without entry not leveled")
+check(appended and appended.type == "character" and appended.specializationTalentPoints == 0
+	and appended.expertisePoints == 0 and type(appended.unclaimedRewards) == "table"
+	and #leveling:title_request("/fixture/progression").value.body.progressionInfo == 2, "appended entry incomplete")
+-- A curve that does not reproduce the captured entry leaves levels as captured.
+curve_data, curve_manifest = curve_dataset(400)
+local unleveled = Router.new(curve_data, curve_manifest, Promise, log, caller_state, mock_store(true))
+check(unleveled ~= nil and logs[#logs - 1] == "DATA leveling disabled (curve inconsistent with captured progression)",
+	"inconsistent curve refused startup or not logged")
+assert(unleveled)
+reward(unleveled, 1)
+local kept = progression_entry(unleveled, character_id)
+check(kept.currentLevel == 2 and kept.currentXp == 3500 and kept.currentXpInLevel == 2500
+	and kept.neededXpForNextLevel == 400, "inconsistent curve leveled")
 check(original_calls == 0, "original transport called")
 for _, line in ipairs(logs) do
 	check(not line:find(account_id, 1, true) and not line:find(character_id, 1, true)
 		and not line:find(other_id, 1, true), "identity leaked into log")
+end
+
+-- Operative creation (issue #5): characters.lua:87-108 POST, characters.lua:402-419 name check. The
+-- second operative has no progression entry and captured journey GETs, so it is the template.
+local creating_data, creating_manifest = curve_dataset(1500)
+local function template_entry(name, suffix, body)
+	creating_data[name .. "." .. other_id] = body
+	creating_manifest.files[name .. "." .. other_id .. ".json"] = {
+		kind = "http", request_path = character_path .. other_id .. suffix, envelope = { status = 200 } }
+end
+template_entry("character_access", "/access", { access = { { type = "campaign", key = "player-journey", completed = true } },
+	_links = { self = { href = "template" } } })
+template_entry("character_difficulty", "/difficulty", { difficulty = { current = { challenge = 2 } } })
+template_entry("character_journey_skip", "/campaigns/player-journey/skip", { skippable = true })
+creating_data.characters.characters[2].inventory.slot_insignia = "gear-5"
+local creating_items = creating_data.gear_page_b._embedded.items
+creating_items[#creating_items + 1] = { uuid = "gear-5", slots = { "slot_insignia" }, masterDataInstance = { id = "insignia" } }
+local masters = creating_data.master_items_download
+masters.insignia = { slots = { "slot_insignia" } }
+masters.face = { slots = { "slot_body_face" }, always_owned = true }
+masters.ogryn_face = { slots = { "slot_body_face" }, always_owned = true, breeds = { "ogryn" } }
+masters.tattoo = { slots = { "slot_body_tattoo" } }
+masters.melee = { slots = { "slot_primary" }, weapon_template = "melee_template" }
+masters.ranged = { slots = { "slot_secondary" }, weapon_template = "ranged_template" }
+-- The game tables creation reads through require: archetypes.lua:6-24 (breed, name_input.max_length,
+-- requires_dlc), weapon_unlock_settings.lua:14-31 ([archetype][level] master ids), weapon template base_stats.
+local game_tables = {
+	["scripts/settings/archetype/archetypes"] = {
+		veteran = { breed = "human", name_input = { max_length = 6 } },
+		broker = { breed = "human", name_input = { max_length = 6 }, requires_dlc = "broker" },
+	},
+	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = {
+		veteran = { { "melee", "ranged" } }, broker = { { "melee", "ranged" } },
+	},
+	["scripts/settings/equipment/weapon_templates/weapon_templates"] = {
+		melee_template = { base_stats = { a = {}, b = {}, c = {}, d = {} } }, ranged_template = { base_stats = { x = {} } },
+	},
+}
+local issued = {}
+local creation = Creation.new(function(path) return assert(game_tables[path], path) end, function()
+	issued[#issued + 1] = string.format("00000000-0000-0000-0000-%012x", 0x100 + #issued)
+	return issued[#issued]
+end)
+local creating_store = mock_store(true, creating_data, creation)
+local creating = Router.new(creating_data, creating_manifest, Promise, log, caller_state, creating_store, creation)
+assert(creating)
+local function name_check(name, archetype)
+	return creating:title_request("/data/characters/name/" .. name .. "/check?archetype=" .. archetype)
+end
+check(name_check("Ab%20cd", "veteran").value.body.permitted == true, "valid name not permitted")
+check(name_check("Abcdefg", "veteran").value.body.permitted == false, "overlong name permitted")
+rejected(name_check("Abc", "unknown"), "name check for an unknown archetype answered")
+rejected(creating:title_request("/data/characters/name/Abc/check?nameType=comp&archetype=veteran"), "companion name check answered")
+local function new_character(changes)
+	local request = { id = "client-guid", archetype = "veteran", name = "Ab cd", gender = "male", selected_voice = "voice",
+		character_height = 1, breed = "human", career = {}, abilities = { combat_ability = "x" },
+		lore = { backstory = { origin = "o" } }, inventory = { slot_body_face = { id = "face" } } }
+	for field, value in pairs(changes or {}) do request[field] = value end
+	return { newCharacter = request }
+end
+local creations_path = "/data/" .. account_id .. "/characters"
+local function create(target, changes)
+	return target:title_request(creations_path, { method = "POST", body = new_character(changes) })
+end
+-- Refusals commit nothing: unowned or unknown items, wrong slots or breeds, uncaptured DLC archetypes.
+for message, changes in pairs({
+	["unowned item"] = { inventory = { slot_body_tattoo = { id = "tattoo" } } },
+	["unknown item"] = { inventory = { slot_body_face = { id = "missing" } } },
+	["item in a foreign slot"] = { inventory = { slot_insignia = { id = "face" } } },
+	["item of another breed"] = { inventory = { slot_body_face = { id = "ogryn_face" } } },
+	["requested weapon"] = { inventory = { slot_primary = { id = "melee" } } },
+	["uncaptured DLC archetype"] = { archetype = "broker" },
+	["overlong name"] = { name = "Abcdefg" },
+	["unknown field"] = { companion = {} },
+}) do
+	rejected(create(creating, changes), "creation accepted: " .. message)
+end
+check(creating_store.generation == 0, "refused creation committed")
+local made = create(creating)
+check(made.state == "fulfilled" and made.value.status == 200, "valid creation refused")
+local created_id = made.value.body.characterId
+local made_character = made.value.body.character
+check(created_id ~= "client-guid" and made_character.id == created_id and made_character.name == "Ab cd"
+	and made_character.vocation == nil, "creation response malformed")
+-- Served afterwards: the list, the gear page with starters and template cosmetics, and the journey GETs.
+local listed = creating:title_request("/fixture/characters").value.body.characters
+check(#listed == 3 and listed[3].id == created_id, "created operative not listed")
+local page_items = {}
+for _, entry in ipairs(creating:title_request(next_page).value.body._embedded.items) do page_items[entry.uuid] = entry end
+local primary = page_items[listed[3].inventory.slot_primary]
+local secondary = page_items[listed[3].inventory.slot_secondary]
+local insignia = page_items[listed[3].inventory.slot_insignia]
+local face = page_items[listed[3].inventory.slot_body_face]
+check(primary and primary.characterId == created_id and primary.masterDataInstance.id == "melee"
+	and #primary.masterDataInstance.overrides.base_stats == 4 and primary.masterDataInstance.overrides.base_stats[1].value == 0.35
+	and primary.masterDataInstance.overrides.itemLevel == 85, "melee starter not served")
+check(secondary and secondary.masterDataInstance.id == "ranged" and secondary.masterDataInstance.overrides.base_stats[1].value == 1.4,
+	"ranged starter not served")
+check(insignia and insignia.masterDataInstance.id == "insignia" and insignia.characterId == nil
+	and face and face.masterDataInstance.id == "face", "requested or template cosmetics not served")
+local created_path = character_path .. created_id
+local access = creating:title_request(created_path .. "/access").value.body
+check(access.access[1].completed == true and access._links == nil, "template access not served")
+check(creating:title_request(created_path .. "/difficulty").value.body.difficulty.current.challenge == 2
+	and creating:title_request(created_path .. "/campaigns/player-journey/skip").value.body.skippable == true,
+	"template journey GETs not served")
+check(#creating:title_request(created_path .. "/wallets").value.body.wallets == 0
+	and #creating:title_request(created_path .. "/data/narrative").value.body.data == 0, "created defaults not served")
+rejected(creating:title_request(created_path .. "/unknown"), "uncaptured created route served")
+local skip = creating:title_request(created_path .. "/campaigns/player-journey/skip",
+	{ method = "POST", body = { player_journey_option_popup = true } })
+check(skip.state == "fulfilled" and skip.value.status == 202, "journey skip of a created operative refused")
+rejected(creating:title_request(character_path .. other_id .. "/campaigns/player-journey/skip",
+	{ method = "POST", body = { player_journey_option_popup = true } }), "journey skip of a captured operative accepted")
+-- Playing it: selection, equip, talents, narrative events and leveling all save over the created entry.
+check(creating.select_character(nil, created_id).state == "fulfilled", "created operative selection rejected")
+check(put(creating, created_path .. "/inventory/", { { instanceId = listed[3].inventory.slot_primary, slotId = "slot_primary" } })
+	.state == "fulfilled", "created gear equip rejected")
+rejected(put(creating, created_path .. "/inventory/", { { instanceId = "gear-4", slotId = "slot_primary" } }),
+	"other operative's gear equipped")
+check(put(creating, created_path .. "/data/vocation", { data = { talents = "new-talents" } }).state == "fulfilled",
+	"created talents rejected")
+check(put(creating, created_path .. "/data/narrative|events", { data = { level_unlock = "true" } }).state == "fulfilled",
+	"created narrative event rejected")
+check(creating:title_request("/fixture/characters").value.body.characters[3].vocation.talents == "new-talents",
+	"created talents not served")
+check(creating:title_request(created_path .. "/data/narrative|events").value.body.data[1].value.level_unlock == true,
+	"created narrative event not served")
+reward(creating, 1)
+leveled(creating, created_id, 2, 2000, 1000, 1000, "created operative not leveled")
+check(Router.validate_state(creating_data, creating_store.state, creation), "created save refused on reload")
+-- A fresh router over the saved state (a cold restart) still serves it.
+local restarted_store = mock_store(true, creating_data, creation)
+restarted_store.state = Router.copy(creating_store.state)
+local restarted = Router.new(creating_data, creating_manifest, Promise, log, caller_state, restarted_store, creation)
+assert(restarted)
+check(restarted:title_request("/fixture/characters").value.body.characters[3].id == created_id
+	and restarted:title_request("/fixture/account_core").value.body.data[1].value.selected_character == created_id,
+	"created operative lost on restart")
+-- Tampered saves: foreign gear in a created inventory, a taken id, or no creation rules.
+local tampered = Router.copy(creating_store.state)
+tampered.created[created_id].character.inventory.slot_primary = "gear-1"
+check(not Router.validate_state(creating_data, tampered, creation), "created inventory naming foreign gear accepted")
+tampered = Router.copy(creating_store.state)
+tampered.created[other_id] = tampered.created[created_id]
+tampered.created[created_id] = nil
+check(not Router.validate_state(creating_data, tampered, creation), "created operative reusing a captured id accepted")
+check(not Router.validate_state(creating_data, creating_store.state), "created operatives accepted without creation rules")
+-- characterSlots caps the operatives (main_menu_view.lua:452-456).
+creating_data.account.characterSlots = 3
+rejected(create(creating), "creation beyond characterSlots accepted")
+-- Without a template operative, creation stays denied.
+local templateless = Router.new(curve_data, curve_manifest, Promise, log, caller_state, mock_store(true, curve_data, creation), creation)
+assert(templateless)
+rejected(create(templateless), "creation without a template accepted")
+for _, line in ipairs(logs) do
+	for _, id in ipairs(issued) do check(not line:find(id, 1, true), "created id leaked into log") end
 end
 
 -- Exercise every installed producer denial using only verified class methods. References
@@ -631,7 +906,9 @@ end }
 Mods = { lua = { debug = debug, io = { open = function(path)
 	local filename = path:match("([^/]+)$")
 	return { read = function() return filename end, close = function() end }
-end } }, file = { dofile = function(path) return path:match("/save$") and Save or Router end } }
+end } }, file = { dofile = function(path)
+	return path:match("/save$") and Save or path:match("/creation$") and Creation or Router
+end } }
 -- Global cjson.decode: backend_manager.lua:244. Decoder mock maps synthetic filenames.
 cjson = { decode = function(filename)
 	return filename == "manifest.json" and manifest or data[filename:gsub("%.json$", "")]
@@ -663,11 +940,11 @@ check(opened.validate_state({}) and not opened.validate_state({ selected_charact
 -- Reward hook: tactical-overlay material count, difficulty challenge, once per mission, original preserved.
 local mode = {}
 game_mode_class._gamemode_complete(mode, "won", nil)
-check(logs[#logs] == "[FullSoloOffline] REWARD won challenge=2 credits=+600 xp=+1500 plasteel=+30 diamantine=+3"
+check(logs[#logs] == "[FullSoloOffline] REWARD won challenge=2 credits=+4180 xp=+2000 plasteel=+30 diamantine=+3"
 	and completed[1] == "won" and wallet_invalidations == 1, "reward hook did not credit the won mission")
 game_mode_class._gamemode_complete(mode, "won", nil)
 game_mode_class._gamemode_complete({}, "lost", nil)
-check(early_store.state.mission_seq == 1 and early_store.state.wallets[account_id].credits.amount == 1600
+check(early_store.state.mission_seq == 1 and early_store.state.wallets[account_id].credits.amount == 5180
 	and completed[2] == "won" and completed[3] == "lost", "reward hook repeated a mission or rewarded a loss")
 check(wallet_invalidations == 1, "wallet cache dropped without a committed reward")
 -- A failed reward commit leaves the cached wallets alone.

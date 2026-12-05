@@ -4,7 +4,7 @@
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu]
-#                                 [--select-operative N] [--buy-offer credits]
+#                                 [--select-operative N] [--buy-offer credits] [--create-operative ARCHETYPE]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
 #
@@ -202,7 +202,8 @@ blocked_run() {
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
-			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-operative | --buy-offer)
+			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-operative | --buy-offer | \
+				--create-operative)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2

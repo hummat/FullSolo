@@ -42,6 +42,8 @@ function Router.display_path(path)
 	end
 	path = path:gsub("^%a[%w+.%-]*://[^/]*", "")
 	path = path:gsub(UUID, "<id>")
+	-- characters.lua:402-419 puts an operative name into the name-check path.
+	path = path:gsub("^(/data/characters/name/)[^/?]*", "%1<name>")
 	path = path:gsub("([?&][^=&]+)=([^&]*)", "%1=<value>")
 	return path:gsub("[%c]", "?")
 end
@@ -158,14 +160,20 @@ function Router.validate(data, manifest)
 				operatives[#operatives + 1] = { character = character, pointer = pointer }
 				require_type(character.archetype, "string", pointer .. "/archetype")
 				require_type(character.inventory, "table", pointer .. "/inventory")
-				require_type(character.vocation, "table", pointer .. "/vocation")
-				require_type(type(character.vocation) == "table" and character.vocation.talents or nil,
-					"string", pointer .. "/vocation/talents")
 				-- ProfileUtils.character_to_profile reads these directly (profile_utils.lua:664-677).
 				for field, expected in pairs({ name = "string", gender = "string", selected_voice = "string",
-					character_height = "number", lore = "table", narrative = "table" }) do
+					character_height = "number", lore = "table" }) do
 					require_type(character[field], expected, pointer .. "/" .. field)
 				end
+				-- GET /characters serves a new operative without vocation and narrative (online creation
+				-- record); the client reads both as optional (profile_utils.lua:44,54,677).
+				if character.vocation ~= nil then
+					require_type(character.vocation, "table", pointer .. "/vocation")
+					if type(character.vocation) == "table" then
+						require_type(character.vocation.talents, "string", pointer .. "/vocation/talents")
+					end
+				end
+				if character.narrative ~= nil then require_type(character.narrative, "table", pointer .. "/narrative") end
 			end
 		end
 	end
@@ -245,12 +253,12 @@ function Router.validate(data, manifest)
 			if type(entry) == "table" and type(entry.id) == "string" then progression_by_id[entry.id] = entry end
 		end
 	end
+	-- A new operative has no entry until the server first records XP for it; the client reads a
+	-- missing entry as level 1 without points (profile_utils.lua:80-82,654-656).
 	for id, pointer in pairs(captured) do
 		local entry = progression_by_id[id]
 		local at = (pointer:gsub("^characters/", "progression/"))
-		if not entry then
-			problem(at, "missing")
-		else
+		if entry then
 			require_type(entry.currentLevel, "number", at .. "/currentLevel")
 			require_type(entry.talentPoints, "number", at .. "/talentPoints")
 			require_type(entry.expertisePoints, "number", at .. "/expertisePoints")
@@ -347,12 +355,17 @@ function Router.load(read_json)
 		data[name] = read_json(name .. ".json")
 	end
 	-- Optional entries: present in the manifest -> loaded and served by their captured request;
-	-- absent -> their GETs stay denied. campaigns is GET /data/campaigns (mission_board.lua:225-234).
+	-- absent -> their GETs stay denied. campaigns is GET /data/campaigns (mission_board.lua:225-234);
+	-- experience_table_<type> is GET /data/experience-table/<type> (progression.lua:12-16).
+	local optional = {
+		["account_wallets.json"] = true, ["campaigns.json"] = true,
+		["experience_table_character.json"] = true, ["experience_table_account.json"] = true,
+	}
 	if type(manifest) == "table" and type(manifest.files) == "table" then
 		for filename in pairs(manifest.files) do
 			local name = filename:match("^(gear_page_%x+)%.json$")
 				or filename:match("^([%w_%-]+%." .. UUID .. ")%.json$")
-				or (filename == "account_wallets.json" or filename == "campaigns.json") and filename:match("^(.-)%.json$")
+				or optional[filename] and filename:match("^(.-)%.json$")
 			if name then data[name] = read_json(filename) end
 		end
 	end
@@ -398,6 +411,47 @@ end
 
 local function natural(value)
 	return type(value) == "number" and value >= 0 and value < math.huge and value == math.floor(value)
+end
+
+-- The served character level curve, body.levelCurve of GET /data/experience-table/character
+-- (progression.lua:12-16; progression_manager.lua:194-203 takes max_level = #curve). It is cumulative:
+-- curve[L] is the total XP at which level L starts (end_view.lua:1227-1237 counts the entries the
+-- total reaches; end_player_view.lua:759-784 shows curve[L]..curve[L+1] as the level's bar).
+-- curve[1] == 0 is FullSolo's requirement: a missing entry is level 1 with no XP. The curve must
+-- reproduce every captured character entry, else it is not used. Returns the curve, or nil and a
+-- reason without ids. `data` must already pass Router.validate.
+local function level_curve(data)
+	local body = data.experience_table_character
+	if body == nil then return nil, "curve not captured" end
+	local curve = type(body) == "table" and body.levelCurve
+	if type(curve) ~= "table" or #curve == 0 or curve[1] ~= 0 then return nil, "curve malformed" end
+	local count = 0
+	for _ in pairs(curve) do count = count + 1 end
+	if count ~= #curve then return nil, "curve malformed" end
+	for level, xp in ipairs(curve) do
+		if not natural(xp) or (level > 1 and xp < curve[level - 1]) then return nil, "curve malformed" end
+	end
+	-- Captured entries: currentXpInLevel counts from curve[currentLevel]; neededXpForNextLevel is the
+	-- rest to curve[currentLevel + 1] (inventory_background_view.lua:588-592), -1 at the maximum
+	-- (progression_manager.lua:941-943) and 0 while a level-up is pending (progression_manager.lua:932-939).
+	for _, entry in ipairs(data.progression.progressionInfo) do
+		if type(entry) == "table" and entry.type == "character" then
+			local level, xp = entry.currentLevel, entry.currentXp
+			if not natural(level) or curve[level] == nil or not natural(xp) or type(entry.currentXpInLevel) ~= "number"
+				or xp - entry.currentXpInLevel ~= curve[level]
+				or entry.neededXpForNextLevel ~= (curve[level + 1] and curve[level + 1] - xp or -1) then
+				return nil, "curve inconsistent with captured progression"
+			end
+		end
+	end
+	return curve
+end
+
+-- The highest level whose curve entry the total reaches, capped at the curve's last level.
+local function level_of(curve, xp)
+	local level = 1
+	while curve[level + 1] and curve[level + 1] <= xp do level = level + 1 end
+	return level
 end
 
 local function check_map(map, check)
@@ -449,14 +503,50 @@ local function index_offers(data)
 	return offers, by_gear
 end
 
+-- Gear ids of every captured personal offer, sellable or not.
+local function offered_gear(data)
+	local gear_ids = {}
+	for name, body in pairs(data) do
+		if name:match("^storefront_") and type(body) == "table" and type(body.personal) == "table" then
+			for _, offer in ipairs(body.personal) do
+				local description = type(offer) == "table" and offer.description
+				if type(description) == "table" and description.gearId ~= nil then gear_ids[description.gearId] = true end
+			end
+		end
+	end
+	return gear_ids
+end
+
+-- The save owns a captured offer when it bought that offer's gear. A purchased offer id alone may
+-- be history: after a re-sync (tools/resync.py) the stores come from a newer rotation, and
+-- marks_store offer ids recur across rotations with new gear.
+local function owns(state, offer)
+	local description = type(offer) == "table" and offer.description
+	return type(description) == "table" and state.purchased_offers ~= nil
+		and state.purchased_offers[offer.offerId] == true
+		and state.gear_added ~= nil and state.gear_added[description.gearId] ~= nil
+end
+
 local state_fields = {
 	selected_character = true, characters = true, progression = true, wallets = true, narrative = true,
-	mission_seq = true, purchased_offers = true, gear_added = true,
+	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
 }
 
--- Local save deltas may name captured operatives, captured or purchased gear, captured wallets and
--- sellable captured offers only. Problems never carry ids. `data` must already pass Router.validate.
-function Router.validate_state(data, state)
+-- Operatives created offline (save field `created`, issue #5) by id, and their gear by uuid.
+local function index_created(state)
+	local characters, gear = {}, {}
+	for id, entry in pairs(type(state.created) == "table" and state.created or {}) do
+		characters[id] = entry.character
+		for uuid, item in pairs(entry.gear) do gear[uuid] = item end
+	end
+	return characters, gear
+end
+
+-- Local save deltas may name captured or created operatives, captured, purchased or created gear
+-- and captured wallets. Purchased offer ids and gear no current offer names are history from an
+-- earlier store rotation. Problems never carry ids. `data` must already pass Router.validate.
+-- `creation` is creation.lua's object; without it a save holding created operatives is refused.
+function Router.validate_state(data, state, creation)
 	if type(state) ~= "table" then return false, "state wrong-type" end
 	for key in pairs(state) do
 		if not state_fields[key] then return false, "state unknown-field" end
@@ -464,22 +554,47 @@ function Router.validate_state(data, state)
 	local operatives = index_operatives(data)
 	local gear = index_gear(data)
 	local offers, offer_by_gear = index_offers(data)
+	local offered = offered_gear(data)
 	local account = data.authentication.sub
 	local purchased = type(state.purchased_offers) == "table" and state.purchased_offers or {}
 	local added = type(state.gear_added) == "table" and state.gear_added or {}
-	if state.selected_character ~= nil and not operatives[state.selected_character] then
+	-- Each created entry passes creation.check; its id and gear uuids name nothing captured, purchased,
+	-- sellable or created elsewhere.
+	if state.created ~= nil then
+		if not creation then return false, "created unavailable" end
+		local seen = {}
+		local function taken(id)
+			return id == account or operatives[id] or gear[id] or added[id] or offer_by_gear[id] or seen[id]
+		end
+		local ok, problem = check_map(state.created, function(id, entry)
+			if not id:match("^" .. UUID .. "$") then return false, "wrong-id" end
+			if taken(id) then return false, "taken-id" end
+			seen[id] = true
+			local valid, issue = creation.check(id, entry, data.master_items_download)
+			if not valid then return false, issue end
+			for uuid in pairs(entry.gear) do
+				if taken(uuid) or state.created[uuid] then return false, "taken-id" end
+				seen[uuid] = true
+			end
+			return true
+		end)
+		if not ok then return false, "created " .. problem end
+	end
+	local created, created_gear = index_created(state)
+	local function operative(id) return operatives[id] or created[id] end
+	if state.selected_character ~= nil and not operative(state.selected_character) then
 		return false, "selected_character unknown-operative"
 	end
 	if state.mission_seq ~= nil and not natural(state.mission_seq) then return false, "mission_seq not-natural" end
 	local checks = {
 		characters = function(id, entry)
-			local character = operatives[id]
+			local character = operative(id)
 			if not character then return false, "unknown-operative" end
 			return check_map(entry, function(field, value)
 				if field == "inventory" then
 					return check_map(value, function(slot, gear_id)
 						if character.inventory[slot] == nil then return false, "unknown-slot" end
-						if not gear[gear_id] and not added[gear_id] then return false, "unknown-gear" end
+						if not gear[gear_id] and not added[gear_id] and not created_gear[gear_id] then return false, "unknown-gear" end
 						return true
 					end)
 				elseif field == "vocation" then
@@ -493,7 +608,7 @@ function Router.validate_state(data, state)
 			end)
 		end,
 		progression = function(id, entry)
-			if not operatives[id] then return false, "unknown-operative" end
+			if not operative(id) then return false, "unknown-operative" end
 			return check_map(entry, function(field, value)
 				if field ~= "currentXp" then return false, "unknown-field" end
 				if not natural(value) then return false, "not-natural" end
@@ -516,8 +631,10 @@ function Router.validate_state(data, state)
 			end)
 		end,
 		narrative = function(id, entry)
-			-- Only operatives whose narrative is captured, so the merged read can be served.
-			if not operatives[id] or data["character_narrative." .. id] == nil then return false, "unknown-operative" end
+			-- Only operatives whose narrative is captured or created empty, so the merged read can be served.
+			if not created[id] and (not operatives[id] or data["character_narrative." .. id] == nil) then
+				return false, "unknown-operative"
+			end
 			return check_map(entry, function(kind, values)
 				-- narrative_manager.lua:182-213: stories hold chapter backend ids, events booleans.
 				local expected = kind == "events" and "boolean" or kind == "stories" and "number"
@@ -528,24 +645,29 @@ function Router.validate_state(data, state)
 				end)
 			end)
 		end,
-		purchased_offers = function(offer_id, value)
+		-- Any id: one no current store names is a purchase from an earlier rotation. Ownership of a
+		-- current offer also needs its gear (owns).
+		purchased_offers = function(_, value)
 			if value ~= true then return false, "wrong-type" end
-			if not offers[offer_id] then return false, "unknown-offer" end
 			return true
 		end,
-		-- Purchased gear as the gear pages serve it (gear.lua:10-34 keys it by uuid): the uuid is the
-		-- purchased offer's gearId and never a captured one.
+		-- Purchased gear as the gear pages serve it (gear.lua:10-34 keys it by uuid), never captured.
+		-- Gear of a current offer is that purchased offer's gearId. Gear no current offer names was
+		-- bought in an earlier rotation: it must name a known operative and catalogue item.
 		gear_added = function(uuid, item)
 			if gear[uuid] then return false, "captured-gear" end
 			local offer_id = offer_by_gear[uuid]
-			if not offer_id or purchased[offer_id] ~= true then return false, "unpurchased-gear" end
+			if offer_id and purchased[offer_id] ~= true or not offer_id and offered[uuid] then
+				return false, "unpurchased-gear"
+			end
 			if type(item) ~= "table" then return false, "wrong-type" end
 			for field in pairs(item) do
 				if field ~= "characterId" and field ~= "slots" and field ~= "masterDataInstance" then
 					return false, "unknown-field"
 				end
 			end
-			if item.characterId ~= offers[offer_id].operative then return false, "wrong-operative" end
+			local owner = offer_id and offers[offer_id].operative or operative(item.characterId) and item.characterId
+			if not owner or item.characterId ~= owner then return false, "wrong-operative" end
 			local slots, count = item.slots, 0
 			if type(slots) ~= "table" or #slots == 0 then return false, "slots wrong-type" end
 			for _, slot in pairs(slots) do
@@ -554,8 +676,9 @@ function Router.validate_state(data, state)
 			end
 			if count ~= #slots then return false, "slots wrong-type" end
 			local master = item.masterDataInstance
-			if type(master) ~= "table" or master.id ~= offers[offer_id].offer.description.id
-				or type(master.overrides) ~= "table" then
+			if type(master) ~= "table" or type(master.overrides) ~= "table" or type(master.id) ~= "string"
+				or type(data.master_items_download[master.id]) ~= "table"
+				or offer_id and master.id ~= offers[offer_id].offer.description.id then
 				return false, "wrong-master"
 			end
 			for field in pairs(master) do
@@ -573,10 +696,12 @@ function Router.validate_state(data, state)
 	return true
 end
 
--- FullSolo's own end-of-mission amounts for challenge 1-5 (local-save-design §4). They are not the
--- server's: its amounts come from the session report's eor and its formula is unknown.
-local REWARD_CREDITS = { 400, 600, 900, 1300, 1800 }
-local REWARD_XP = { 1000, 1500, 2250, 3250, 4500 }
+-- FullSolo's own end-of-mission amounts for challenge 1-5, not the server's: its formula is unknown.
+-- Challenges 2-5 take the median credits and xp the online mission board offered at that challenge
+-- (tools/records.py summary over the first record, 188 missions; mission_board.lua:7-17). The board
+-- offered no challenge 1 mission, so challenge 1 repeats challenge 2.
+local REWARD_CREDITS = { 4180, 4180, 7440, 14820, 19950 }
+local REWARD_XP = { 2000, 2000, 3100, 4250, 5450 }
 
 local function section(state, name, id)
 	state[name] = state[name] or {}
@@ -585,8 +710,8 @@ local function section(state, name, id)
 end
 
 -- store: the save.lua contract (enabled, state, commit). A disabled store denies every write except
--- the in-memory selection.
-function Router.new(data, manifest, Promise, log, caller_state, store)
+-- the in-memory selection. creation: creation.lua's object, or nil to deny operative creation.
+function Router.new(data, manifest, Promise, log, caller_state, store, creation)
 	local valid, errors, _, captured = Router.validate(data, manifest)
 	if not valid then
 		for _, issue in ipairs(errors) do log("DATA refused " .. issue) end
@@ -595,7 +720,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 	local account = data.authentication.sub
 	local operatives, operative_index = index_operatives(data)
 	local gear = index_gear(data)
-	local offers = index_offers(data)
+	local offers, offer_gear = index_offers(data)
 	-- Purchased gear joins the captured page without a next link (gear.lua:22-32 reads all pages).
 	local last_gear_page
 	for name, body in pairs(data) do
@@ -603,9 +728,96 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 			last_gear_page = last_gear_page == nil and name or false
 		end
 	end
-	local captured_xp = {}
+	local captured_xp, progressed = {}, {}
 	for _, entry in ipairs(data.progression.progressionInfo) do
-		if type(entry) == "table" and type(entry.id) == "string" then captured_xp[entry.id] = tonumber(entry.currentXp) end
+		if type(entry) == "table" and type(entry.id) == "string" then
+			captured_xp[entry.id] = tonumber(entry.currentXp)
+			progressed[entry.id] = true
+		end
+	end
+	-- backend_utilities.lua:237-283 prefixes /data/<account>/characters to per-operative paths.
+	local character_prefix = "/data/" .. account .. "/characters/"
+	-- Operatives created offline live in the save; Router.validate_state has checked them.
+	local function created_entries() return store.state.created or {} end
+	local function created(id)
+		local entry = created_entries()[id]
+		return entry and entry.character
+	end
+	local function operative(id) return operatives[id] or created(id) end
+	local function created_ids()
+		local ids = {}
+		for id in pairs(created_entries()) do ids[#ids + 1] = id end
+		table.sort(ids)
+		return ids
+	end
+	-- Logs name operatives by their place in the served list (created ones follow the captured ones).
+	local function index_of(id)
+		if operative_index[id] then return operative_index[id] end
+		for index, other in ipairs(created_ids()) do
+			if other == id then return #data.characters.characters + index end
+		end
+	end
+	local function gear_item(uuid)
+		local added = store.state.gear_added
+		if gear[uuid] or (added and added[uuid]) then return gear[uuid] or added[uuid] end
+		for _, entry in pairs(created_entries()) do
+			if entry.gear[uuid] then return entry.gear[uuid] end
+		end
+	end
+	-- FullSolo's creation template: the first captured operative without a progression entry (a new
+	-- one, profile_utils.lua:80-82) whose access, difficulty and journey-skip GETs (mission_board.lua:
+	-- 241-292) were captured. A created operative is served these bodies and gets the template's
+	-- server-filled cosmetics (creation.lua). Without a template, creation is denied.
+	local template_inventory, template_routes, template_access
+	for _, character in ipairs(data.characters.characters) do
+		local id = character.id
+		local prefix = character_prefix .. id
+		local found, count = {}, 0
+		for _, name in ipairs(template_inventory == nil and not progressed[id] and { "character_access",
+			"character_difficulty", "character_journey_skip" } or {}) do
+			local source, body = manifest.files[name .. "." .. id .. ".json"], data[name .. "." .. id]
+			local path = type(source) == "table" and source.request_path
+			if type(body) == "table" and type(path) == "string" and path:sub(1, #prefix) == prefix then
+				local served = copy(body)
+				served._links = nil -- Names the template; the client reads only the payload (mission_board.lua:247,262,290).
+				found[path:sub(#prefix + 1)] = { status = source.envelope.status, response_time = source.envelope.response_time, body = served }
+				count = count + 1
+				if name == "character_access" then template_access = served.access end
+			end
+		end
+		if count == 3 then
+			template_routes, template_inventory = found, {}
+			for slot, uuid in pairs(character.inventory) do
+				if gear[uuid] then template_inventory[slot] = gear[uuid].masterDataInstance.id end
+			end
+		end
+	end
+	-- The record's access list after the journey skip marks the player-journey campaign completed
+	-- (before it, not). Only such a template makes the skip POST a no-op for a created operative.
+	local journey_skipped = false
+	for _, entry in ipairs(template_inventory and type(template_access) == "table" and template_access or {}) do
+		if type(entry) == "table" and entry.type == "campaign" and entry.key == "player-journey" and entry.completed == true then
+			journey_skipped = true
+		end
+	end
+	-- Without a usable curve, saved XP only moves the captured entry and no level changes.
+	local curve, curve_problem = level_curve(data)
+	-- Sets an entry's level fields from a saved total along the curve. Returns false instead of
+	-- lowering the entry's level. The server's level-up PUT and its level rewards (progression.lua:66-83,
+	-- progression_manager.lua:973-991) are not reproduced: entries never wait at neededXpForNextLevel 0.
+	-- talentPoints = level is FullSolo's rule: the client takes the points from this entry only
+	-- (profile_utils.lua:81,655; talent_builder_view.lua:1378-1383) and every captured level-30 entry
+	-- holds 30. The server's rule below level 30 is unknown; captured points are never lowered.
+	local function level_entry(entry, xp)
+		local level = level_of(curve, xp)
+		if level < (entry.currentLevel or 1) then return false end
+		entry.currentLevel = level
+		entry.currentXp = xp
+		entry.currentXpInLevel = xp - curve[level]
+		entry.neededXpForNextLevel = curve[level + 1] and curve[level + 1] - xp or -1
+		entry.eligibleForLevel = false
+		entry.talentPoints = math.max(tonumber(entry.talentPoints) or 0, level)
+		return true
 	end
 	local routes, route_names = {}, {}
 	-- With a disabled store the selection lives in router memory only.
@@ -660,26 +872,48 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 			-- account.lua:44-46,131-145: get_selected_character reads this entry on every call.
 			local id = selection()
 			body.data[1].value.selected_character = id
-			log("SERVE core selected_index=" .. operative_index[id])
+			log("SERVE core selected_index=" .. index_of(id))
 		elseif name == "characters" then
-			-- profiles_service.lua:27-75 builds each profile from inventory and vocation.
+			-- profiles_service.lua:27-75 builds each profile from inventory and vocation. Created
+			-- operatives follow the captured ones, without vocation until a talent write.
+			for _, id in ipairs(created_ids()) do body.characters[#body.characters + 1] = copy(created(id)) end
 			for _, character in ipairs(body.characters) do
 				local saved = state.characters and state.characters[character.id]
 				if saved then
 					for slot, gear_id in pairs(saved.inventory or {}) do character.inventory[slot] = gear_id end
-					for field, packed in pairs(saved.vocation or {}) do character.vocation[field] = packed end
+					if saved.vocation then
+						character.vocation = character.vocation or {}
+						for field, packed in pairs(saved.vocation) do character.vocation[field] = packed end
+					end
 				end
 			end
 		elseif name == "progression" then
-			-- progression.lua:43-58; currentXpInLevel moves with currentXp.
+			-- progression.lua:43-58. With a curve a saved total re-derives the level; without one
+			-- currentXpInLevel moves with currentXp and the captured level stays.
+			local listed = {}
 			for _, entry in ipairs(body.progressionInfo) do
 				local saved = state.progression and state.progression[entry.id]
-				if saved and saved.currentXp then
+				listed[entry.id] = true
+				if saved and saved.currentXp and not (curve and level_entry(entry, saved.currentXp)) then
 					local gained = saved.currentXp - (tonumber(entry.currentXp) or 0)
 					entry.currentXp = saved.currentXp
 					if type(entry.currentXpInLevel) == "number" then
 						entry.currentXpInLevel = entry.currentXpInLevel + gained
 					end
+				end
+			end
+			-- An operative captured or created without an entry gets one with the captured entries' keys
+			-- once it has saved XP; the other fields hold what a fresh level-1 operative has.
+			local ids = {}
+			for _, character in ipairs(data.characters.characters) do ids[#ids + 1] = character.id end
+			for _, id in ipairs(created_ids()) do ids[#ids + 1] = id end
+			for _, id in ipairs(curve and state.progression and ids or {}) do
+				local saved = state.progression[id]
+				if saved and saved.currentXp and not listed[id] then
+					local entry = { id = id, type = "character", specializationTalentPoints = 0,
+						expertisePoints = 0, unclaimedRewards = {} }
+					level_entry(entry, saved.currentXp)
+					body.progressionInfo[#body.progressionInfo + 1] = entry
 				end
 			end
 		elseif name == "account_wallets" or name:match("^character_wallets%.") then
@@ -715,15 +949,20 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 			end
 		elseif name:match("^storefront_") then
 			-- vendor_view_base.lua:749,774: a bought offer shows as state "owned".
-			for _, offer in ipairs(state.purchased_offers and type(body.personal) == "table" and body.personal or {}) do
-				if type(offer) == "table" and state.purchased_offers[offer.offerId] then offer.state = "owned" end
+			for _, offer in ipairs(type(body.personal) == "table" and body.personal or {}) do
+				if owns(state, offer) then offer.state = "owned" end
 			end
-		elseif name == last_gear_page and state.gear_added then
-			local uuids = {}
-			for uuid in pairs(state.gear_added) do uuids[#uuids + 1] = uuid end
+		elseif name == last_gear_page and (state.gear_added or state.created) then
+			-- Created gear joins purchased gear, as the record's pages served it after creation.
+			local items, uuids = {}, {}
+			for uuid, item in pairs(state.gear_added or {}) do items[uuid] = item end
+			for _, entry in pairs(created_entries()) do
+				for uuid, item in pairs(entry.gear) do items[uuid] = item end
+			end
+			for uuid in pairs(items) do uuids[#uuids + 1] = uuid end
 			table.sort(uuids)
 			for _, uuid in ipairs(uuids) do
-				local item = copy(state.gear_added[uuid])
+				local item = copy(items[uuid])
 				item.uuid = uuid
 				body._embedded.items[#body._embedded.items + 1] = item
 			end
@@ -736,7 +975,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 	-- How the server stores master-only slots is unknown, so masterId entries are denied.
 	local function equip(id, body)
 		if type(body) ~= "table" or #body == 0 then return nil end
-		local character = operatives[id]
+		local character = operative(id)
 		local changes, count = {}, 0
 		for _ in pairs(body) do count = count + 1 end
 		if count ~= #body then return nil end
@@ -745,7 +984,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 				or type(entry.slotId) ~= "string" then
 				return nil
 			end
-			local item = gear[entry.instanceId] or (store.state.gear_added or {})[entry.instanceId]
+			local item = gear_item(entry.instanceId)
 			if not item or character.inventory[entry.slotId] == nil then return nil end
 			-- cjson decodes a JSON null characterId to a userdata, so only a string names an owner.
 			if type(item.characterId) == "string" and item.characterId ~= id then return nil end
@@ -779,7 +1018,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 	-- characters.lua:205-217 PUT <characters>/<char>/data/narrative|events {data={[name]="true"|"false"}}
 	-- and narrative|stories {data={[name]=chapter_id}}. Events are saved as the captured booleans.
 	local function narrative(id, kind, body)
-		if data["character_narrative." .. id] == nil then return nil end
+		if data["character_narrative." .. id] == nil and not created(id) then return nil end
 		local values = type(body) == "table" and body.data
 		if type(values) ~= "table" or next(values) == nil then return nil end
 		local changes = {}
@@ -805,14 +1044,12 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 			for key, value in pairs(changes) do saved[kind][key] = value end
 		end
 	end
-	-- backend_utilities.lua:237-283 prefixes /data/<account>/characters to these paths.
-	local character_prefix = "/data/" .. account .. "/characters/"
 	local function write(method, path, body)
 		if method ~= "PUT" or type(path) ~= "string" or path:sub(1, #character_prefix) ~= character_prefix then
 			return nil
 		end
 		local id, rest = path:sub(#character_prefix + 1):match("^(" .. UUID .. ")(/.*)$")
-		if not id or not operatives[id] then return nil end
+		if not id or not operative(id) then return nil end
 		if rest == "/inventory/" then return equip(id, body) end
 		if rest == "/data/vocation" then return talents(id, body) end
 		if rest == "/data/narrative|events" then return narrative(id, "events", body) end
@@ -847,8 +1084,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 		end
 		if not last_gear_page then return nil, "no last gear page" end
 		local state = store.state
-		if state.purchased_offers and state.purchased_offers[offer_id] then return nil, "already purchased" end
 		local description, price = entry.offer.description, entry.offer.price.amount
+		if owns(state, entry.offer) then return nil, "already purchased" end
 		local gear_id = description.gearId
 		if gear[gear_id] or (state.gear_added and state.gear_added[gear_id]) then return nil, "gear exists" end
 		local wallet = captured_wallet(data, account, price.type)
@@ -881,6 +1118,78 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 		end, { status = 200, body = { amount = copy(price), offer = owned, items = { bought } } }
 	end
 
+	-- An id or uuid already naming the account, an operative, gear or a sellable offer's gear.
+	local function taken(id)
+		if id == account or operative(id) or gear_item(id) or offer_gear[id] then return true end
+		for _, entry in pairs(created_entries()) do
+			if entry.gear[id] then return true end
+		end
+		return false
+	end
+	-- characters.lua:87-108 POST /data/<account>/characters {newCharacter}; the client needs
+	-- body.character.id back. The record answered { character, characterId }. Returns the delta
+	-- and the response, or nil and a reason without ids.
+	local characters_path = "/data/" .. account .. "/characters"
+	local function create(body)
+		if not store.enabled then return nil, "save disabled" end
+		if not creation then return nil, "creation unavailable" end
+		if not template_inventory then return nil, "no creation template" end
+		if type(body) ~= "table" or type(body.newCharacter) ~= "table" or next(body, next(body)) ~= nil then
+			return nil, "malformed body"
+		end
+		-- state_title.lua:664 and main_menu_view.lua:452-456: account characterSlots caps the operatives.
+		local slots = type(data.account) == "table" and data.account.characterSlots
+		if not natural(slots) or #data.characters.characters + #created_ids() >= slots then return nil, "no free slot" end
+		local owned = {}
+		for _, item in pairs(gear) do owned[item.masterDataInstance.id] = true end
+		local entry, problem = creation.build(body.newCharacter, {
+			catalogue = data.master_items_download, template = template_inventory, taken = taken,
+			owned = function(master_id) return owned[master_id] == true end,
+			owned_archetype = function(name)
+				for _, character in ipairs(data.characters.characters) do
+					if character.archetype == name then return true end
+				end
+				return false
+			end,
+		})
+		if not entry then return nil, problem end
+		local id = entry.character.id
+		return function(draft)
+			draft.created = draft.created or {}
+			draft.created[id] = copy(entry)
+		end, { status = 200, body = { character = copy(entry.character), characterId = id } }
+	end
+	-- characters.lua:402-419 GET /data/characters/name/<url-encoded>/check?archetype=<name>, read as
+	-- body.permitted (character_appearance_view.lua:1838-1851). Companion names (nameType) are denied.
+	local function check_name(path)
+		local encoded, archetype = path:match("^/data/characters/name/([^/?]+)/check%?archetype=([%w_]+)$")
+		local name = creation and creation.decode_name(encoded)
+		if not name then return nil, "unsupported name check" end
+		local permitted, problem = creation.name_permitted(name, archetype)
+		if permitted == nil then return nil, problem end
+		return { status = 200, body = { permitted = permitted } }
+	end
+	-- Per-operative GETs of a created operative: the creation template's access, difficulty and
+	-- journey skip; narrative and narrative|events empty as the record served them after creation,
+	-- plus saved deltas; character wallets empty as the record served them (wallet.lua:14-20).
+	local function created_route(id, path)
+		local rest = path:sub(#character_prefix + #id + 1)
+		if path:sub(1, #character_prefix + #id) ~= character_prefix .. id then return nil end
+		if template_routes and template_routes[rest] then return copy(template_routes[rest]) end
+		local body
+		if rest == "/data/narrative" then
+			body = { data = {} }
+			overlay("character_narrative." .. id, body)
+		elseif rest == "/data/narrative|events" then
+			body = { data = {} }
+			overlay("character_narrative_events." .. id, body)
+		elseif rest == "/wallets" then
+			body = { wallets = {} }
+		end
+		return body and { status = 200, body = body }
+	end
+
+	local single_progression = manifest.files["progression.json"].request_path .. "/character/"
 	local function request(path, options, url)
 		local method = options and options.method
 		if method == nil then method = "GET" end
@@ -891,9 +1200,55 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 				if not mutate then return denied(method, path, response) end
 				return save("REQUEST POST " .. Router.display_path(path), mutate, response)
 			end
+			if not url and method == "POST" and path == characters_path then
+				local mutate, response = create(options.body)
+				if not mutate then return denied(method, path, response) end
+				return save("CREATE operative index=" .. (#data.characters.characters + #created_ids() + 1), mutate, response)
+			end
+			-- mission_board.lua:294-316 POST <characters>/<char>/campaigns/player-journey/skip; the record
+			-- answered 202 with an empty body. A created operative already has the post-skip template
+			-- access, so FullSolo resolves it without a change; a captured operative's skip is denied.
+			local skip_id = not url and method == "POST" and type(path) == "string"
+				and path:match("^" .. character_prefix:gsub("%-", "%%-") .. "(" .. UUID .. ")/campaigns/player%-journey/skip$")
+			if skip_id and created(skip_id) and journey_skipped then
+				log("REQUEST POST " .. Router.display_path(path) .. " resolved (template skipped) state=" .. select(1, caller_state()))
+				return Promise.resolved({ status = 202, body = {} })
+			end
 			local mutate = not url and store.enabled and write(method, path, options.body)
 			if not mutate then return denied(method, path) end
 			return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, { status = 200, body = {} })
+		end
+		-- progression.lua:24-41 GET <progression>/character/<id>: backend_utilities.lua:187-199,237-242
+		-- joins the progression link and "character/<id>". Served from the overlaid list entry; an
+		-- operative without one gets the 404 the client reads as "no progression" (progression.lua:30-33).
+		if not url and type(path) == "string" and path:sub(1, #single_progression) == single_progression then
+			local id = path:sub(#single_progression + 1):match("^(" .. UUID .. ")$")
+			if not id or not operative(id) then return denied(method, path) end
+			local body = copy(data.progression)
+			overlay("progression", body)
+			local state = select(1, caller_state())
+			for _, entry in ipairs(body.progressionInfo) do
+				if entry.id == id and entry.type == "character" then
+					log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. state)
+					return Promise.resolved({ status = 200, body = entry })
+				end
+			end
+			log("REQUEST GET " .. Router.display_path(path) .. " not found (404) state=" .. state)
+			return Promise.rejected({ code = 404, status = 404, description = "FullSoloOffline no progression entry" })
+		end
+		if not url and type(path) == "string" and path:match("^/data/characters/name/") then
+			local response, problem = check_name(path)
+			if not response then return denied(method, path, problem) end
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved(response)
+		end
+		local owner
+		if not url then owner = Router.character_id(path) end
+		if owner and created(owner) then
+			local response = not path:find("?", 1, true) and created_route(owner, path)
+			if not response then return denied(method, path, "created operative") end
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved(response)
 		end
 		local key = Router.normalize(path, url)
 		local wrong_id = false
@@ -903,8 +1258,6 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 			end
 		end
 		-- A request naming an operative only reaches that operative's entry, never an unkeyed route.
-		local owner
-		if not url then owner = Router.character_id(path) end
 		local route = key and owner ~= false
 			and (url and "url " or "title ") .. "GET " .. (owner and ("character=" .. owner .. " ") or "") .. key
 		local response = route and routes[route]
@@ -918,6 +1271,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 	end
 
 	local rewarded = setmetatable({}, { __mode = "k" })
+	log(curve and "DATA leveling curve levels=" .. #curve or "DATA leveling disabled (" .. curve_problem .. ")")
 	log("DATA manifest_sha256=" .. manifest.manifest_sha256 .. " capture_sha256=" .. manifest.capture_sha256)
 	return {
 		authentication = function()
@@ -931,7 +1285,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 		-- account.lua:38-42,108-117: selection is a PUT whose response is discarded. Any captured
 		-- operative is accepted; account/data/core reflects it afterwards.
 		select_character = function(_, character_id)
-			if not captured[character_id] then
+			if not operative(character_id) then
 				return denied("PUT", "/data/" .. account .. "/account/data/core")
 			end
 			if character_id == selection() then
@@ -943,7 +1297,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store)
 				log("SELECT operative resolved locally (changed) state=" .. select(1, caller_state()))
 				return Promise.resolved(nil)
 			end
-			return save("SELECT operative index=" .. operative_index[character_id],
+			return save("SELECT operative index=" .. index_of(character_id),
 				function(draft) draft.selected_character = character_id end, nil)
 		end,
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the

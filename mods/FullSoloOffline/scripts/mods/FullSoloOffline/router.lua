@@ -599,9 +599,13 @@ function Router.validate_state(data, state, creation)
 			if not character then return false, "unknown-operative" end
 			return check_map(entry, function(field, value)
 				if field == "inventory" then
+					-- The item must fit the slot; the operative need not have held the slot before.
 					return check_map(value, function(slot, gear_id)
-						if character.inventory[slot] == nil then return false, "unknown-slot" end
-						if not gear[gear_id] and not added[gear_id] and not created_gear[gear_id] then return false, "unknown-gear" end
+						local item = gear[gear_id] or added[gear_id] or created_gear[gear_id]
+						if not item then return false, "unknown-gear" end
+						local fits = false
+						for _, name in ipairs(type(item.slots) == "table" and item.slots or {}) do fits = fits or name == slot end
+						if not fits then return false, "wrong-slot" end
 						return true
 					end)
 				elseif field == "vocation" then
@@ -1038,10 +1042,11 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	-- Write side (local-save-design §3). Each handler checks the request and returns the delta to
 	-- commit, or nil to deny it.
 	-- characters.lua:32-55 PUT <characters>/<char>/inventory/ [{instanceId,slotId}] or [{masterId,slotId}].
-	-- How the server stores master-only slots is unknown, so masterId entries are denied.
+	-- How the server stores master-only slots is unknown, so masterId entries are denied. The item's
+	-- slots name where it may go; the slot need not be filled yet (a created operative has no curio or
+	-- clothing slots until one is equipped, inventory_background_view.lua:887-943 equips into empty ones).
 	local function equip(id, body)
 		if type(body) ~= "table" or #body == 0 then return nil end
-		local character = operative(id)
 		local changes, count = {}, 0
 		for _ in pairs(body) do count = count + 1 end
 		if count ~= #body then return nil end
@@ -1051,14 +1056,12 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				return nil
 			end
 			local item = gear_item(entry.instanceId)
-			if not item or character.inventory[entry.slotId] == nil then return nil end
+			if not item or type(item.slots) ~= "table" then return nil end
 			-- cjson decodes a JSON null characterId to a userdata, so only a string names an owner.
 			if type(item.characterId) == "string" and item.characterId ~= id then return nil end
-			if type(item.slots) == "table" then
-				local fits = false
-				for _, slot in ipairs(item.slots) do fits = fits or slot == entry.slotId end
-				if not fits then return nil end
-			end
+			local fits = false
+			for _, slot in ipairs(item.slots) do fits = fits or slot == entry.slotId end
+			if not fits then return nil end
 			changes[entry.slotId] = entry.instanceId
 		end
 		return function(draft)
@@ -1344,6 +1347,39 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		return body and { status = 200, body = body }
 	end
+	-- characters.lua:147-151 GET <characters>/<id>?includeInventoryDetails=true&includeProgressionDetails=true,
+	-- which profile_synchronizer_host.lua:232-261 sends after every equip (items.lua:1289-1298) to rebuild
+	-- the profile a mission spawns. profile_utils.lua:508-528 reads character, _embedded.items (gear with
+	-- uuid) and _embedded.progression; FullSolo assembles them from the served list, gear and progression.
+	-- The parameters follow pairs() order (backend_utilities.lua:217-231), so both orders match.
+	local function account_character(path)
+		if path:sub(1, #character_prefix) ~= character_prefix then return nil end
+		local id, query = path:sub(#character_prefix + 1):match("^(" .. UUID .. ")%?(.+)$")
+		if not id or not operative(id) or (query ~= "includeInventoryDetails=true&includeProgressionDetails=true"
+			and query ~= "includeProgressionDetails=true&includeInventoryDetails=true") then
+			return nil
+		end
+		local characters = copy(data.characters)
+		overlay("characters", characters)
+		local character
+		for _, entry in ipairs(characters.characters) do
+			if entry.id == id then character = entry end
+		end
+		local items = {}
+		for _, uuid in pairs(character.inventory) do
+			local item = copy(gear_item(uuid))
+			if item then
+				item.uuid = uuid
+				items[#items + 1] = item
+			end
+		end
+		local progression, entry = copy(data.progression), nil
+		overlay("progression", progression)
+		for _, candidate in ipairs(progression.progressionInfo) do
+			if candidate.id == id and candidate.type == "character" then entry = candidate end
+		end
+		return { status = 200, body = { character = character, _embedded = { items = items, progression = entry } } }
+	end
 
 	local single_progression = manifest.files["progression.json"].request_path .. "/character/"
 	local function request(path, options, url)
@@ -1397,6 +1433,11 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			if not response then return denied(method, path, problem) end
 			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 			return Promise.resolved(response)
+		end
+		local fetched = not url and type(path) == "string" and account_character(path)
+		if fetched then
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved(fetched)
 		end
 		local owner
 		if not url then owner = Router.character_id(path) end

@@ -279,6 +279,24 @@ rejected(put(saved_backend, character_path .. foreign_id .. "/inventory/", { { i
 	"foreign operative equip accepted")
 rejected(saved_backend:title_request(inventory_path .. "slot_primary", { method = "DELETE" }), "unequip accepted")
 check(store.generation == generation and served_operative(1).inventory.slot_primary == "gear-2", "denied equip changed the save")
+-- An item goes into an empty slot it fits: a created operative's curio and clothing slots start empty.
+check(put(saved_backend, inventory_path, { { instanceId = "gear-3", slotId = "slot_secondary" } }).state == "fulfilled"
+	and served_operative(1).inventory.slot_secondary == "gear-3", "equip into an empty slot refused")
+-- characters.lua:147-151: the profile synchronizer's fetch after an equip gets the saved loadout,
+-- whichever order pairs() gave its parameters.
+local fetched = saved_backend:title_request(character_path .. character_id
+	.. "?includeProgressionDetails=true&includeInventoryDetails=true")
+local fetched_items = {}
+for _, item in ipairs(fetched.state == "fulfilled" and fetched.value.body._embedded.items or {}) do
+	fetched_items[item.uuid] = item
+end
+check(fetched.state == "fulfilled" and fetched.value.body.character.inventory.slot_primary == "gear-2"
+	and fetched_items["gear-2"] and fetched_items["gear-2"].masterDataInstance.id == "weapon" and fetched_items["gear-3"]
+	and fetched.value.body._embedded.progression.currentLevel == 30, "operative fetch after equip not served")
+rejected(saved_backend:title_request(character_path .. foreign_id
+	.. "?includeInventoryDetails=true&includeProgressionDetails=true"), "foreign operative fetch served")
+rejected(saved_backend:title_request(character_path .. character_id .. "?includeInventoryDetails=true"),
+	"partial operative fetch served")
 -- characters.lua:171-176: talents round-trip as opaque packed strings.
 check(put(saved_backend, vocation_path, { data = { talents = "new-talents", expertise = "new-expertise" } }).state == "fulfilled",
 	"talents write rejected")
@@ -839,6 +857,10 @@ check(put(creating, created_path .. "/inventory/", { { instanceId = listed[3].in
 	.state == "fulfilled", "created gear equip rejected")
 rejected(put(creating, created_path .. "/inventory/", { { instanceId = "gear-4", slotId = "slot_primary" } }),
 	"other operative's gear equipped")
+local created_fetch = creating:title_request(created_path .. "?includeInventoryDetails=true&includeProgressionDetails=true")
+check(created_fetch.state == "fulfilled" and created_fetch.value.body.character.id == created_id
+	and #created_fetch.value.body._embedded.items > 0 and created_fetch.value.body._embedded.progression == nil,
+	"created operative fetch not served")
 check(put(creating, created_path .. "/data/vocation", { data = { talents = "new-talents" } }).state == "fulfilled",
 	"created talents rejected")
 check(put(creating, created_path .. "/data/narrative|events", { data = { level_unlock = "true" } }).state == "fulfilled",

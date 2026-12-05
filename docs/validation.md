@@ -646,3 +646,8 @@ This is the first run of the full re-sync mode: the offline game starts again fr
 - `online` left `SoloPlay, autopilot`, and the restored load order matched the original byte for byte.
 
 Native Windows has not run the tool; this run covers the same files under Proton.
+
+**2026-12-05, blocked run 25b of the autopilot's online guard (Linux).** darktide-devkit `603529b` makes the autopilot refuse purchases, crafting, blessings, talents, penance claims, contracts and operative creation unless FullSoloOffline has set the global `FULLSOLO_OFFLINE`; FullSolo `406a746` sets it once the backend transport is replaced. The devkit's spec covers the refusal without the marker, so no live run tests it. Run 25b checked the other side: `tools/fullsolo-run.sh offline --label tower-run25b --stop-at hub --select-archetype broker:1 --buy-offer credits --save evidence/2026-12-05-tower-run25a`, with the offline zip rebuilt from `local/data/2f801b6c782f`.
+
+- The plan was not refused. In the hub the autopilot bought credits offer 1 of 25 (2185 credits, one item), and the adapter wrote the save's generation 3 on top of run 25a's generation 2.
+- The hub checks opened all five views and quit; this time the game exited without the #10 hang. The block dropped 2 datagrams.

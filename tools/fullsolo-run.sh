@@ -5,6 +5,7 @@
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu|hub]
 #                                 [--select-operative N] [--buy-offer credits|armoury] [--create-operative ARCHETYPE]
+#                                 [--missions N]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
 #
@@ -69,10 +70,11 @@ prepare() {
 	touch "$evidence/.launch"
 }
 
-# Runs the devkit runner, keeping its output; sets $runner_status.
+# Runs the devkit runner, keeping its output; sets $runner_status. The runner writes hang captures
+# and new crash dumps into the evidence directory.
 run_autopilot() {
 	runner_status=0
-	"$RUNNER" "$@" 2>&1 | tee "$evidence/autopilot.out" || runner_status=$?
+	"$RUNNER" "$@" --evidence-dir "$evidence" 2>&1 | tee "$evidence/autopilot.out" || runner_status=$?
 }
 
 # Copies the console log and the newest probe capture written since prepare.
@@ -203,7 +205,7 @@ blocked_run() {
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-operative | --buy-offer | \
-				--create-operative)
+				--create-operative | --missions)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2

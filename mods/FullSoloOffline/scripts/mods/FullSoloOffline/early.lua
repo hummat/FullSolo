@@ -195,6 +195,15 @@ Router.install(BackendManager, router)
 -- state_main_menu.lua:176-196 awaits this write before SoloPlay can start a mission.
 require("scripts/backend/account").set_selected_character = router.select_character
 log("HOOK Account.set_selected_character installed (captured operatives; saved when the local save is enabled)")
+-- Penance progress in the coop missions this client hosts (issue #11). Without it missions play as before.
+local penance_ok, penances = pcall(function()
+	local Penances = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/penances")
+	return Penances.install(router, log, require)
+end)
+if not penance_ok then
+	log("PENANCE tracking unavailable (" .. tostring(penances) .. ")")
+	penances = nil
+end
 -- game_mode_coop_complete_objective.lua:153-161 runs once per mission end on the local host
 -- (SoloPlay does not hook it). require returns the class table GameModeManager instantiates later
 -- (game_mode_manager.lua:9-14), so the wrapper applies to every coop mission.
@@ -301,6 +310,7 @@ local function show_mastery(rewards)
 	end)
 end
 GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason)
+	if penances then penances.mission_ended(result) end
 	local materials
 	if result == "won" and store.enabled then
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }

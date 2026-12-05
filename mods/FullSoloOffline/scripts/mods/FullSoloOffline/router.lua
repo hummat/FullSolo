@@ -3,6 +3,9 @@
 local Router = {}
 local UUID = string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-"
 	.. string.rep("%x", 4) .. "%-" .. string.rep("%x", 4) .. "%-" .. string.rep("%x", 12)
+-- A version 4 UUID, the only form the client takes for a gear id (stores.lua Stores.gear_id, issue #21).
+local V4 = "^" .. string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-4" .. string.rep("%x", 3) .. "%-[89ab]"
+	.. string.rep("%x", 3) .. "%-" .. string.rep("%x", 12) .. "$"
 
 local required = {
 	"authentication", "selected_character", "account", "account_core", "account_legal",
@@ -697,6 +700,7 @@ local state_fields = {
 	selected_character = true, characters = true, progression = true, wallets = true, narrative = true,
 	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
 	gear_crafted = true, gear_removed = true, mastery = true, blessings = true, contracts = true,
+	penances = true,
 }
 
 -- Melk's contracts as stores.lua generates them (issue #9): the task types FullSolo observes, progress
@@ -762,6 +766,169 @@ local function contract_problem(contract)
 	if contract.fulfilled ~= all or contract.rewarded and not contract.fulfilled then return "wrong-state" end
 end
 
+-- Penances (issue #11). The penance track's id (achievements_manager.lua:679).
+local PENANCE_TRACK = "dec942ce-b6ba-439c-95e2-022c5d71394d"
+
+-- Penances by id from GET /data/<account>/account/commendations?includeAll=true (achievements_manager.lua:
+-- 77-109,330-363): captured completion, whether the mission host computes it (trigger "server"; a
+-- "backend" penance the backend derives from data FullSolo does not have), its score and the master ids
+-- of its item rewards (player_rewards via achievements_manager.lua:766-793), nil when a reward is not an item.
+local function index_penances(data)
+	local penances = {}
+	local body = data.commendations
+	for _, entry in ipairs(type(body) == "table" and type(body.commendations) == "table" and body.commendations or {}) do
+		if type(entry) == "table" and type(entry.id) == "string" then
+			local rewards = {}
+			for _, reward in pairs(type(entry.rewards) == "table" and entry.rewards or {}) do
+				if rewards and type(reward) == "table" and reward.rewardType == "item" and type(reward.masterId) == "string" then
+					rewards[#rewards + 1] = reward.masterId
+				else
+					rewards = nil
+				end
+			end
+			if rewards then table.sort(rewards) end
+			penances[entry.id] = { complete = entry.complete == true, server = entry.trigger == "server",
+				score = natural(entry.score) and entry.score or 0, rewards = rewards }
+		end
+	end
+	return penances
+end
+
+-- The penance track (GET /tracks/<id>): tiers of non-decreasing xpLimit whose rewards are all items
+-- (penance_overview_view.lua:3559-3574 grants only those), with the captured xp and last claimed tier of
+-- GET /data/<account>/trackstate/<id> (track.state; tracks.lua:18-44). Nil unless both are captured.
+local function penance_track(data)
+	local tiers = type(data["track_" .. PENANCE_TRACK]) == "table" and data["track_" .. PENANCE_TRACK].tiers
+	local body = data["track_state_" .. PENANCE_TRACK]
+	local entry = type(body) == "table" and body.track
+	if type(tiers) ~= "table" or #tiers == 0 or type(entry) ~= "table" then return nil end
+	for index, tier in ipairs(tiers) do
+		if type(tier) ~= "table" or not natural(tier.xpLimit) or index > 1 and tier.xpLimit < tiers[index - 1].xpLimit
+			or type(tier.rewards) ~= "table" then
+			return nil
+		end
+		for _, reward in pairs(tier.rewards) do
+			if type(reward) ~= "table" or reward.type ~= "item" or type(reward.id) ~= "string" then return nil end
+		end
+	end
+	local xp, rewarded = track_progress(entry)
+	return tiers, xp, rewarded
+end
+
+-- A tier's reward names, sorted, and their master ids in that order.
+local function tier_rewards(tier)
+	local names, masters = {}, {}
+	for name in pairs(tier.rewards) do names[#names + 1] = name end
+	table.sort(names)
+	for index, name in ipairs(names) do masters[index] = tier.rewards[name].id end
+	return names, masters
+end
+
+-- Backend tiers 0 .. n - 1 are claimable at an xp total: those whose xpLimit it reaches
+-- (achievements_manager.lua:698-715; penance_overview_view.lua:1950-1987 claims tier index - 1).
+local function reached_tiers(tiers, xp)
+	local count = 0
+	while tiers[count + 1] and tiers[count + 1].xpLimit <= xp do count = count + 1 end
+	return count
+end
+
+-- The served penance track xp: the captured xp plus the score of each penance completed offline. That the
+-- track's xp is the sum of completed scores is read from the capture (the captured sum equals the captured
+-- xpTracked); the server's own rule is unknown.
+local function penance_xp(data, penances, saved)
+	local _, xp = penance_track(data)
+	xp = xp or 0
+	for id in pairs(type(saved) == "table" and type(saved.completed) == "table" and saved.completed or {}) do
+		xp = xp + (penances[id] and penances[id].score or 0)
+	end
+	return xp
+end
+
+-- Gear a claim minted: version 4 uuids that `free` accepts, mapping to known catalogue items, exactly the
+-- reward master ids (as a multiset).
+local function minted(map, masters, catalogue, free)
+	if type(map) ~= "table" then return false end
+	local wanted, count = {}, 0
+	for _, master in ipairs(masters) do wanted[master] = (wanted[master] or 0) + 1 end
+	for uuid, master in pairs(map) do
+		if type(uuid) ~= "string" or not uuid:match(V4) or type(master) ~= "string" or not wanted[master]
+			or wanted[master] == 0 or type(catalogue[master]) ~= "table" or not free(uuid) then
+			return false
+		end
+		wanted[master], count = wanted[master] - 1, count + 1
+	end
+	return count == #masters
+end
+
+local function stat_value(value)
+	return type(value) == "number" and value == math.floor(value) and math.abs(value) < 2 ^ 53
+end
+
+-- The save field `penances`: completed = { [penance] = true } the client completed offline, stats =
+-- { [stat] = value } it saved, claimed = { [penance] = { [gear uuid] = master id } } reward claims and
+-- track = { ["<tier>"] = { [gear uuid] = master id } } penance track tiers claimed beyond the captured ones.
+-- A completed penance is one the capture holds incomplete and the mission host computes; a claim needs its
+-- completion and grants exactly its item rewards; track tiers follow the captured last tier without a gap
+-- and stay below the tiers the served xp reaches. Returns a problem without ids, or nil.
+local PENANCE_FIELDS = { completed = true, stats = true, claimed = true, track = true }
+local function penance_problem(data, saved, free)
+	if type(saved) ~= "table" or not only_fields(saved, PENANCE_FIELDS) then return "wrong-type" end
+	local penances, catalogue = index_penances(data), data.master_items_download
+	local completed = saved.completed or {}
+	local ok, problem = check_map(completed, function(id, value)
+		if value ~= true then return false, "wrong-type" end
+		local penance = penances[id]
+		if not penance or not penance.server or penance.complete then return false, "not-trackable" end
+		return true
+	end)
+	if not ok then return "completed " .. problem end
+	ok, problem = check_map(saved.stats or {}, function(name, value)
+		if not name:match("^[%w_]+$") then return false, "wrong-name" end
+		if not stat_value(value) then return false, "not-integer" end
+		return true
+	end)
+	if not ok then return "stats " .. problem end
+	ok, problem = check_map(saved.claimed or {}, function(id, gear)
+		if not completed[id] then return false, "not-completed" end
+		local rewards = penances[id].rewards
+		if not rewards or #rewards == 0 then return false, "no-rewards" end
+		if not minted(gear, rewards, catalogue, free) then return false, "wrong-gear" end
+		return true
+	end)
+	if not ok then return "claimed " .. problem end
+	if saved.track == nil then return nil end
+	local tiers, _, rewarded = penance_track(data)
+	if not tiers then return "track uncaptured" end
+	local reached, last = reached_tiers(tiers, penance_xp(data, penances, saved)), rewarded
+	ok, problem = check_map(saved.track, function(key, gear)
+		local tier = key:match("^%d+$") and tonumber(key)
+		if not tier or tier <= rewarded or tier >= reached then return false, "tier out-of-range" end
+		local _, masters = tier_rewards(tiers[tier + 1])
+		if not minted(gear, masters, catalogue, free) then return false, "wrong-gear" end
+		last = math.max(last, tier)
+		return true
+	end)
+	if not ok then return "track " .. problem end
+	for tier = rewarded + 1, last do
+		if saved.track[tostring(tier)] == nil then return "track gap" end
+	end
+end
+
+-- Penance reward gear as the gear pages serve it: the captured penance gear's shape, the master id and
+-- the catalogue's slots, no operative and no overrides. By uuid.
+local function penance_gear(catalogue, saved)
+	local items = {}
+	local function add(map)
+		for uuid, master in pairs(map) do
+			local entry = catalogue[master]
+			items[uuid] = { slots = copy(type(entry) == "table" and entry.slots or {}), masterDataInstance = { id = master } }
+		end
+	end
+	for _, map in pairs(type(saved) == "table" and saved.claimed or {}) do add(map) end
+	for _, map in pairs(type(saved) == "table" and saved.track or {}) do add(map) end
+	return items
+end
+
 -- Operatives created offline (save field `created`, issue #5) by id, and their gear by uuid.
 local function index_created(state)
 	local characters, gear = {}, {}
@@ -814,6 +981,21 @@ function Router.validate_state(data, state, creation)
 	end
 	local created, created_gear = index_created(state)
 	local function operative(id) return operatives[id] or created[id] end
+	-- Penance reward gear: uuids nothing else in the dataset or the save names.
+	local penance_items = {}
+	if state.penances ~= nil then
+		local seen = {}
+		local problem = penance_problem(data, state.penances, function(uuid)
+			if uuid == account or operatives[uuid] or gear[uuid] or added[uuid] or offer_by_gear[uuid] or offered[uuid]
+				or created[uuid] or created_gear[uuid] or seen[uuid] then
+				return false
+			end
+			seen[uuid] = true
+			return true
+		end)
+		if problem then return false, "penances " .. problem end
+		penance_items = penance_gear(data.master_items_download, state.penances)
+	end
 	if state.selected_character ~= nil and not operative(state.selected_character) then
 		return false, "selected_character unknown-operative"
 	end
@@ -848,7 +1030,7 @@ function Router.validate_state(data, state, creation)
 				if field == "inventory" then
 					-- The item must fit the slot; the operative need not have held the slot before.
 					return check_map(value, function(slot, gear_id)
-						local item = gear[gear_id] or added[gear_id] or created_gear[gear_id]
+						local item = gear[gear_id] or added[gear_id] or created_gear[gear_id] or penance_items[gear_id]
 						if not item then return false, "unknown-gear" end
 						local fits = false
 						for _, name in ipairs(type(item.slots) == "table" and item.slots or {}) do fits = fits or name == slot end
@@ -1027,9 +1209,8 @@ end
 -- each created operative's gear, and the values of each saved and created inventory. Regenerated offers
 -- carry the same rewritten ids, so purchases stay owned. Returns the number of rewritten ids, or nil and
 -- a reason without ids when a rewritten id would name something the save or the dataset already names.
--- Runs on a loaded save before Router.validate_state, which then checks the result as any save.
-local V4 = "^" .. string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-4" .. string.rep("%x", 3) .. "%-[89ab]"
-	.. string.rep("%x", 3) .. "%-" .. string.rep("%x", 12) .. "$"
+-- Runs on a loaded save before Router.validate_state, which then checks the result as any save. Penance
+-- reward gear was always minted in version 4 form, so its ids are only reserved here.
 function Router.migrate_gear_ids(data, state, gear_id)
 	if type(state) ~= "table" then return 0 end
 	local keyed, inventories_of = {}, {}
@@ -1054,6 +1235,11 @@ function Router.migrate_gear_ids(data, state, gear_id)
 	for id in pairs(index_operatives(data)) do named[id] = true end
 	for id in pairs(index_gear(data)) do named[id] = true end
 	for id in pairs(offered_gear(data)) do named[id] = true end
+	for _, maps in pairs(type(state.penances) == "table" and { state.penances.claimed, state.penances.track } or {}) do
+		for _, map in pairs(type(maps) == "table" and maps or {}) do
+			for id in pairs(type(map) == "table" and map or {}) do named[id] = true end
+		end
+	end
 	for _, map in ipairs(keyed) do
 		for id in pairs(map) do named[id], gear[id] = true, true end
 	end
@@ -1152,6 +1338,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		for _, entry in pairs(created_entries()) do
 			if entry.gear[uuid] then return entry.gear[uuid] end
 		end
+		return store.state.penances and penance_gear(data.master_items_download, store.state.penances)[uuid]
 	end
 	-- FullSolo's creation template: the first captured operative without a progression entry (a new
 	-- one, profile_utils.lua:80-82) whose access, difficulty and journey-skip GETs (mission_board.lua:
@@ -1252,11 +1439,32 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if saved then return math.max(xp, saved.xp), math.max(rewarded, saved.rewarded) end
 		return xp, rewarded
 	end
+	-- Penances (issue #11): the captured penances, the penance track and the save field `penances`.
+	local penance_index = index_penances(data)
+	local penance_tiers, _, penance_rewarded = penance_track(data)
+	local function penance_state() return store.state.penances or {} end
+	-- The served penance track xp and last claimed tier.
+	local function penance_progress()
+		local saved, rewarded = penance_state(), penance_rewarded or -1
+		for key in pairs(saved.track or {}) do rewarded = math.max(rewarded, tonumber(key)) end
+		return penance_xp(data, penance_index, saved), rewarded
+	end
+	-- The penance track state as served, claims holding each tier's reward names as the captured ones do.
+	local function served_penance_track(entry)
+		local saved = store.state.penances
+		if not saved or not penance_tiers or type(entry) ~= "table" then return entry end
+		if type(entry.state) ~= "table" then entry.state = {} end
+		if type(entry.claims) ~= "table" then entry.claims = {} end
+		entry.state.xpTracked, entry.state.rewarded = penance_progress()
+		for key in pairs(saved.track or {}) do entry.claims[key] = (tier_rewards(penance_tiers[tonumber(key) + 1])) end
+		return entry
+	end
 	-- A track state entry as served: the served xp and claimed tier over the captured entry, or a new entry
 	-- with the captured entries' fields. Claims are the captured ones plus the tiers FullSolo claimed beyond
 	-- them, each holding all its rewards as claimed, the claims the client reads per tier
 	-- (mastery_service.lua:180-192), so it never claims their rewards separately.
 	local function served_track_state(id, entry)
+		if id == PENANCE_TRACK then return served_penance_track(entry) end
 		if not (store.state.mastery and store.state.mastery[id]) then return entry end
 		entry = entry or { id = id, characters = {}, claims = {}, state = { rewardedNodes = {} } }
 		if type(entry.state) ~= "table" then entry.state = {} end
@@ -1312,14 +1520,16 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		return Promise.rejected({ code = 400, description = "FullSoloOffline denied " .. method .. " " .. safe })
 	end
-	-- The game's promise settles only after store:commit; save.lua logs SAVE wrote/write failed.
-	local function save(label, mutate, value)
+	-- The game's promise settles only after store:commit; save.lua logs SAVE wrote/write failed. `details`
+	-- are lines logged after the commit.
+	local function save(label, mutate, value, details)
 		local state = select(1, caller_state())
 		if not store:commit(mutate) then
 			log(label .. " rejected (save write failed) state=" .. state)
 			return Promise.rejected({ code = 400, description = "FullSoloOffline save write failed" })
 		end
 		log(label .. " saved state=" .. state)
+		for _, line in ipairs(details or {}) do log(line) end
 		return Promise.resolved(value)
 	end
 
@@ -1411,13 +1621,14 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if owns(state, offer) then offer.state = "owned" end
 			end
 		elseif name:match("^gear_page_%x+$") then
-			if name == last_gear_page and (state.gear_added or state.created) then
-				-- Created gear joins purchased gear, as the record's pages served it after creation.
+			if name == last_gear_page and (state.gear_added or state.created or state.penances) then
+				-- Created gear and penance rewards join purchased gear, as the record's pages served it after creation.
 				local items, uuids = {}, {}
 				for uuid, item in pairs(state.gear_added or {}) do items[uuid] = item end
 				for _, entry in pairs(created_entries()) do
 					for uuid, item in pairs(entry.gear) do items[uuid] = item end
 				end
+				for uuid, item in pairs(penance_gear(data.master_items_download, state.penances)) do items[uuid] = item end
 				for uuid in pairs(items) do uuids[#uuids + 1] = uuid end
 				table.sort(uuids)
 				for _, uuid in ipairs(uuids) do
@@ -1458,6 +1669,23 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		elseif name:match("^track_state_") and type(body) == "table" then
 			-- A never-played track's capture is a 204 with an empty body; saved progress fills it.
 			body.track = served_track_state(name:match("(" .. UUID .. ")$"), type(body.track) == "table" and body.track or nil)
+		elseif name == "commendations" and state.penances and state.penances.completed then
+			-- achievements_manager.lua:346-363 reads complete per entry; a penance completed offline is complete.
+			for _, entry in ipairs(type(body.commendations) == "table" and body.commendations or {}) do
+				if type(entry) == "table" and state.penances.completed[entry.id] then entry.complete = true end
+			end
+		elseif name == "stats" and state.penances and state.penances.stats then
+			-- stats_manager.lua:254-270 reads body.stats {stat, value}; saved values replace captured ones.
+			local saved, listed, names = state.penances.stats, {}, {}
+			if type(body.stats) ~= "table" then body.stats = {} end
+			for _, entry in ipairs(body.stats) do
+				if type(entry) == "table" and saved[entry.stat] ~= nil then entry.value, listed[entry.stat] = saved[entry.stat], true end
+			end
+			for stat in pairs(saved) do
+				if not listed[stat] then names[#names + 1] = stat end
+			end
+			table.sort(names)
+			for _, stat in ipairs(names) do body.stats[#body.stats + 1] = { stat = stat, value = saved[stat] } end
 		end
 	end
 	-- The operative's level as served: its progression entry after saved XP, else level 1
@@ -2109,17 +2337,205 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		return mutate, response, op
 	end
 
+	-- commendations.lua:40-51 PATCH /commendations: an array of { accountId, stats = { { isPlatformStat = false,
+	-- stat, value } }, completed = { { complete = true, stat = "none", id } } } that stats_manager.lua:809-840
+	-- (changed stats at the end of a tracked session) and achievements_manager.lua:388-410,472-505 (penances
+	-- the client completed) send. Neither reads the response, which is unobserved; FullSolo answers an empty
+	-- body. Only this account's penances that the capture holds incomplete and the mission host computes
+	-- are accepted, the ones the tracking hook (penances.lua) enables.
+	local function commendation_update(body)
+		if not store.enabled then return nil, "save disabled" end
+		if type(body) ~= "table" or #body == 0 then return nil, "malformed body" end
+		local saved = penance_state()
+		local completed, stats, details = {}, {}, {}
+		for _, update in pairs(body) do
+			if type(update) ~= "table" or update.accountId ~= account or type(update.stats) ~= "table"
+				or type(update.completed) ~= "table" then
+				return nil, "malformed update"
+			end
+			for _, change in pairs(update.completed) do
+				if type(change) ~= "table" or change.complete ~= true or type(change.id) ~= "string" then
+					return nil, "malformed completion"
+				end
+				local penance = penance_index[change.id]
+				if not penance then return nil, "unknown penance" end
+				if not penance.server then return nil, "penance computed by the backend" end
+				if penance.complete then return nil, "penance completed online" end
+				completed[change.id] = true
+			end
+			for _, change in pairs(update.stats) do
+				if type(change) ~= "table" or change.isPlatformStat ~= false or type(change.stat) ~= "string"
+					or not change.stat:match("^[%w_]+$") or not stat_value(change.value) then
+					return nil, "malformed stat"
+				end
+				stats[change.stat] = change.value
+			end
+		end
+		local captured_stats = {}
+		for _, entry in ipairs(type(data.stats) == "table" and type(data.stats.stats) == "table" and data.stats.stats or {}) do
+			if type(entry) == "table" and type(entry.stat) == "string" then captured_stats[entry.stat] = entry.value end
+		end
+		local names, ids = {}, {}
+		for name in pairs(stats) do names[#names + 1] = name end
+		for id in pairs(completed) do ids[#ids + 1] = id end
+		table.sort(names)
+		table.sort(ids)
+		for _, name in ipairs(names) do
+			local old = saved.stats and saved.stats[name]
+			if old == nil then old = captured_stats[name] end
+			details[#details + 1] = "PENANCE stat " .. name .. " " .. tostring(old or 0) .. "->" .. stats[name]
+		end
+		for _, id in ipairs(ids) do
+			if not (saved.completed and saved.completed[id]) then details[#details + 1] = "PENANCE completed " .. id end
+		end
+		return function(draft)
+			draft.penances = draft.penances or {}
+			if next(completed) then
+				draft.penances.completed = draft.penances.completed or {}
+				for id in pairs(completed) do draft.penances.completed[id] = true end
+			end
+			if next(stats) then
+				draft.penances.stats = draft.penances.stats or {}
+				for name, value in pairs(stats) do draft.penances.stats[name] = value end
+			end
+		end, { status = 200, body = {} }, "PENANCE progress completed=" .. #ids .. " stats=" .. #names, details
+	end
+	-- A gear uuid for a reward item: stores.new_id (Application.guid in the game) in version 4 form that
+	-- names nothing yet.
+	local function mint(reserved)
+		local uuid = stores and stores.new_id()
+		if type(uuid) ~= "string" or not uuid:match(V4) or taken(uuid) or reserved[uuid] then return nil end
+		reserved[uuid] = true
+		return uuid
+	end
+	-- Item rewards as claim responses carry them, { type = "item", id = master id, gearId }
+	-- (penance_overview_view.lua:3417-3449,3559-3574; items.lua:1975-2005), and the gear map the save keeps.
+	local function grant_items(masters, reserved)
+		local rewards, minted_gear = {}, {}
+		for _, master in ipairs(masters) do
+			if type(data.master_items_download[master]) ~= "table" then return nil, "unknown reward item" end
+			local uuid = mint(reserved)
+			if not uuid then return nil, "id unavailable" end
+			rewards[#rewards + 1] = { type = "item", id = master, gearId = uuid }
+			minted_gear[uuid] = master
+		end
+		return rewards, minted_gear
+	end
+	-- player_rewards.lua:6-23 GET /data/<account>/account/rewards/commendation?limit=<n>, a HAL page
+	-- (backend_utilities.lua:71-99) of reward bundles the client reads by id and sourceInfo.sourceIdentifier
+	-- (penance_overview_view.lua:3296-3350,3404; achievements_manager.lua:655-677). FullSolo lists the
+	-- penances completed offline whose item rewards are unclaimed and names each bundle by its penance id;
+	-- the online bundle ids and any further bundle fields are unobserved. Later pages are FullSolo's own
+	-- `offset` links.
+	local rewards_prefix = "/data/" .. account .. "/account/rewards/"
+	local function reward_bundles(path)
+		local rest = path:sub(#rewards_prefix + 1)
+		local limit, offset = rest:match("^commendation%?limit=(%d+)$"), 0
+		if not limit then limit, offset = rest:match("^commendation%?limit=(%d+)&offset=(%d+)$") end
+		limit, offset = tonumber(limit), tonumber(offset)
+		if not limit or limit < 1 then return nil end
+		local saved, ids = penance_state(), {}
+		for id in pairs(saved.completed or {}) do
+			local rewards = penance_index[id] and penance_index[id].rewards
+			if rewards and #rewards > 0 and not (saved.claimed and saved.claimed[id]) then ids[#ids + 1] = id end
+		end
+		table.sort(ids)
+		local items = {}
+		for index = offset + 1, math.min(offset + limit, #ids) do
+			items[#items + 1] = { id = ids[index], sourceInfo = { source = "commendation", sourceIdentifier = ids[index] } }
+		end
+		local links = { self = { href = path }, first = { href = rewards_prefix .. "commendation?limit=" .. limit } }
+		if offset + limit < #ids then
+			links.next = { href = rewards_prefix .. "commendation?limit=" .. limit .. "&offset=" .. (offset + limit) }
+		end
+		return { status = 200, body = { _links = links, _embedded = { items = items }, page = { size = limit } } }
+	end
+	-- A penance id as logged: game data names only, never a request's arbitrary text.
+	local function penance_name(id) return penance_index[id] and id or "<unknown>" end
+	-- One bundle's claim: its rewards and minted gear, or nil and the refusal.
+	local function claim_bundle(id, reserved)
+		local saved = penance_state()
+		local penance = penance_index[id]
+		if not penance then return nil, "unknown penance" end
+		if penance.complete then return nil, "completed online" end
+		if not (saved.completed and saved.completed[id]) then return nil, "not complete" end
+		if saved.claimed and saved.claimed[id] then return nil, "already claimed" end
+		if not penance.rewards or #penance.rewards == 0 then return nil, "no item rewards" end
+		return grant_items(penance.rewards, reserved)
+	end
+	-- player_rewards.lua:25-46 PUT /data/<account>/account/rewards/<bundle> answered { rewards }, or PUT
+	-- .../rewards/ with { rewardIds } answered { claimBatch = { [bundle] = { claim = rewards } | { issue } } }
+	-- (penance_overview_view.lua:3352-3389). A batch saves the claimable bundles and names the others' issue;
+	-- with none claimable it is denied.
+	local function claim_rewards(path, body)
+		if not store.enabled then return nil, "save disabled" end
+		local single, reserved, claimed, details = path:sub(#rewards_prefix + 1), {}, {}, {}
+		local response
+		if single ~= "" then
+			local rewards, minted_gear = claim_bundle(single, reserved)
+			if not rewards then return nil, minted_gear, penance_name(single) end
+			claimed[single], response = minted_gear, { rewards = rewards }
+			details[1] = "PENANCE claim saved " .. single .. " items=" .. #rewards
+		else
+			local ids = type(body) == "table" and body.rewardIds
+			if type(ids) ~= "table" or #ids == 0 then return nil, "malformed body" end
+			local batch = {}
+			for _, id in ipairs(ids) do
+				if type(id) ~= "string" or batch[id] then return nil, "malformed body" end
+				local rewards, minted_gear = claim_bundle(id, reserved)
+				if rewards then
+					batch[id], claimed[id] = { claim = rewards }, minted_gear
+					details[#details + 1] = "PENANCE claim saved " .. id .. " items=" .. #rewards
+				else
+					batch[id] = { issue = minted_gear }
+					log("PENANCE claim refused " .. penance_name(id) .. " (" .. minted_gear .. ")")
+				end
+			end
+			if not next(claimed) then return nil, "no claimable bundle" end
+			response = { claimBatch = batch }
+		end
+		return function(draft)
+			draft.penances = draft.penances or {}
+			draft.penances.claimed = draft.penances.claimed or {}
+			for id, minted_gear in pairs(claimed) do draft.penances.claimed[id] = minted_gear end
+		end, { status = 200, body = response }, details
+	end
+	-- The penance track's tier claim (penance_overview_view.lua:1950-1987, backend tier = index - 1;
+	-- tracks.lua:54-65): the tier after the last claimed one, which the served xp reaches. The response's
+	-- item rewards become gear (penance_overview_view.lua:3559-3574; items.lua:2000-2005); online the
+	-- server mints them, so the uuids are FullSolo's.
+	local function claim_penance_tier(tier)
+		if not penance_tiers then return nil, "penance track uncaptured" end
+		local xp, rewarded = penance_progress()
+		if tier ~= rewarded + 1 or tier >= reached_tiers(penance_tiers, xp) then
+			log("PENANCE track tier " .. tier .. " refused (tier not claimable)")
+			return nil, "tier not claimable"
+		end
+		local _, masters = tier_rewards(penance_tiers[tier + 1])
+		local rewards, minted_gear = grant_items(masters, {})
+		if not rewards then
+			log("PENANCE track tier " .. tier .. " refused (" .. minted_gear .. ")")
+			return nil, minted_gear
+		end
+		return function(draft)
+			draft.penances = draft.penances or {}
+			draft.penances.track = draft.penances.track or {}
+			draft.penances.track[tostring(tier)] = minted_gear
+		end, { status = 200, body = { rewards = rewards } }, { "PENANCE track tier " .. tier .. " saved items=" .. #rewards }
+	end
+
 	-- tracks.lua:54-65 POST /data/<account>/tracks/<id>/tiers/<tier>: the client claims tiers in order up to
 	-- the last its xp reaches (mastery_service.lua:527-604; mastery.lua:657-673) and does not read the
 	-- response, which is unobserved; FullSolo answers an empty body. Rewards of claimed tiers need no grant:
-	-- the mastery rewards are unlocks the client derives from claimed tiers. Penance tracks and the
-	-- separate reward-claim POST stay denied.
+	-- the mastery rewards are unlocks the client derives from claimed tiers. The penance track's tiers grant
+	-- items (claim_penance_tier).
 	local tracks_prefix = "/data/" .. account .. "/tracks/"
 	local function claim(path)
 		if not store.enabled then return nil, "save disabled" end
 		local id, tier = path:sub(#tracks_prefix + 1):match("^(" .. UUID .. ")/tiers/(%d+)$")
+		if id == PENANCE_TRACK then return claim_penance_tier(tonumber(tier)) end
 		local track = id and mastery_tracks[id]
-		if not track then return nil, "not a mastery tier" end
+		if not track then return nil, "not a mastery or penance tier" end
 		tier = tonumber(tier)
 		local xp, rewarded = progress(id)
 		if tier ~= rewarded + 1 or tier >= mastery_level(track, xp) then return nil, "tier not claimable" end
@@ -2361,13 +2777,30 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if not mutate then return denied(method, path, response) end
 				return save("REQUEST POST " .. Router.display_path(path) .. " op=" .. op, mutate, response)
 			end
+			-- Penance progress and reward claims (issue #11).
+			if not url and method == "PATCH" and path == "/commendations" then
+				local mutate, response, label, details = commendation_update(options.body)
+				if not mutate then
+					log("PENANCE progress refused (" .. response .. ")")
+					return denied(method, path, response)
+				end
+				return save(label, mutate, response, details)
+			end
+			if not url and method == "PUT" and type(path) == "string" and path:sub(1, #rewards_prefix) == rewards_prefix then
+				local mutate, response, details = claim_rewards(path, options.body)
+				if not mutate then
+					log("PENANCE claim refused " .. (details and details .. " " or "") .. "(" .. response .. ")")
+					return denied(method, path, response)
+				end
+				return save("REQUEST PUT " .. Router.display_path(path), mutate, response, details)
+			end
 			local claim_tier = not url and method == "POST" and type(path) == "string" and path:sub(1, #tracks_prefix) == tracks_prefix
 			local blessing = not url and method == "PUT" and type(path) == "string" and path:sub(1, #traits_prefix) == traits_prefix
 			if claim_tier or blessing then
-				local mutate, response
-				if claim_tier then mutate, response = claim(path) else mutate, response = buy_blessing(path) end
+				local mutate, response, details
+				if claim_tier then mutate, response, details = claim(path) else mutate, response = buy_blessing(path) end
 				if not mutate then return denied(method, path, response) end
-				return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, response)
+				return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, response, details)
 			end
 			local mutate = not url and store.enabled and write(method, path, options.body)
 			if not mutate then return denied(method, path) end
@@ -2400,6 +2833,12 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if not url and type(path) == "string" and path:match("^/data/characters/name/") then
 			local response, problem = check_name(path)
 			if not response then return denied(method, path, problem) end
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved(response)
+		end
+		if not url and type(path) == "string" and path:sub(1, #rewards_prefix) == rewards_prefix then
+			local response = reward_bundles(path)
+			if not response then return denied(method, path) end
 			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 			return Promise.resolved(response)
 		end
@@ -2462,6 +2901,16 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			return auth
 		end,
 		account_id = account,
+		-- Penances the tracking hook (penances.lua) may enable: the ones the capture holds incomplete, the
+		-- mission host computes and the save has not completed. Nil and a reason when progress cannot be saved.
+		penances_trackable = function()
+			if not store.enabled then return nil, "save disabled" end
+			local result, saved = {}, penance_state().completed or {}
+			for id, penance in pairs(penance_index) do
+				if penance.server and not penance.complete and not saved[id] then result[id] = true end
+			end
+			return result
+		end,
 		title_request = function(_, path, options) return request(path, options, false) end,
 		url_request = function(_, path, options) return request(path, options, true) end,
 		-- account.lua:38-42,108-117: selection is a PUT whose response is discarded. Any captured

@@ -4,10 +4,10 @@
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu|hub]
-#                                 [--select-operative N] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
+#                                 [--select-archetype ARCHETYPE[:K]] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
-#                                 [--talents] [--missions N]
+#                                 [--talents] [--claim-penances] [--missions N]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #
@@ -218,13 +218,13 @@ blocked_run() {
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
-			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-operative | --buy-offer | \
+			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-archetype | --buy-offer | \
 				--buy-kind | --create-operative | --missions | --craft | --contract-reroll)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;
-			--invulnerable | --equip-bought | --buy-blessing | --talents | --contracts)
+			--invulnerable | --equip-bought | --buy-blessing | --talents | --claim-penances | --contracts)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
 				shift

@@ -37,6 +37,9 @@ BackendManager.authenticate = function() return rejection("authenticate: dataset
 BackendManager.title_request = unavailable_request
 BackendManager.url_request = unavailable_request
 BackendManager.send_telemetry_events = function() return rejection("telemetry transport") end
+-- No request reaches the live account from here on. darktide-devkit's autopilot refuses its steps
+-- that change the account (purchases, crafting, contracts, new operatives) unless this is set.
+rawset(_G, "FULLSOLO_OFFLINE", true)
 -- backend_manager.lua:57-59,365-367. Lua identity is distinct from native auth state.
 BackendManager.authenticated = function() return state.authenticated end
 BackendManager.account_id = function() return state.account_id end

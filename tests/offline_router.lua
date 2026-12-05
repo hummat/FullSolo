@@ -864,8 +864,16 @@ end
 local account_class = { signin = original_producer } -- account_service.lua:73-202.
 -- backend/account.lua:38-42: the selection client that StateMainMenu continue awaits.
 local account_client = { set_selected_character = original_transport }
--- multiplayer/multiplayer_session_manager.lua:146-154 starts the hub session boot.
-local session_class = { party_immaterium_hot_join_hub_server = original_producer }
+-- multiplayer/multiplayer_session_manager.lua:146-154 starts the hub session boot; :213-233 searches
+-- Immaterium and polls (online originals, which the local hub must not reach after a finished exit).
+local online_searches = 0
+local session_class = { party_immaterium_hot_join_hub_server = original_producer,
+	find_available_session = function() online_searches = online_searches + 1 end,
+	poll_available_session = function() return nil end }
+-- main_menu_view.lua:600,1076,1130-1141: the Play button the adapter presses after a mission.
+local play_presses = 0
+local main_menu_view_class = { _update_play_button_state = function() end }
+package.loaded["scripts/ui/views/main_menu_view/main_menu_view"] = main_menu_view_class
 package.loaded["scripts/foundation/utilities/promise"] = Promise
 package.loaded["scripts/foundation/managers/backend/backend_manager"] = backend_class
 package.loaded["scripts/managers/data_service/services/account_service"] = account_class
@@ -956,6 +964,38 @@ local left_reason
 local session = { _session = {}, leave = function(_, reason) left_reason = reason end }
 check(session_class.party_immaterium_hot_join_hub_server(session) == session._session
 	and left_reason == "exit_to_main_menu" and producer_calls == 0, "mission exit tried the hub")
+-- The main menu after the exit presses Play once, when the button is shown, enabled and on top.
+local play_button = { content = { visible = false, hotspot = { disabled = false,
+	pressed_callback = function() play_presses = play_presses + 1 end } } }
+local menu_view = { _widgets_by_name = { play_button = play_button }, _is_main_menu_on_top = true }
+main_menu_view_class._update_play_button_state(menu_view)
+play_button.content.visible = true
+play_button.content.hotspot.disabled = true
+main_menu_view_class._update_play_button_state(menu_view)
+check(play_presses == 0, "Play pressed before the button was usable")
+play_button.content.hotspot.disabled = false
+main_menu_view_class._update_play_button_state(menu_view)
+main_menu_view_class._update_play_button_state(menu_view)
+check(play_presses == 1, "Play not pressed exactly once after the mission exit")
+-- Play after the exit starts the local hub; the left-session mechanism's own search keeps the original
+-- (mechanism_left_session.lua:58-66,96-111; mechanism_manager.lua:158,239,277,307,412).
+local left_session = { _left_session_done = true }
+local changed_to
+Managers.mechanism = { -- luacheck: ignore 122
+	mechanism_name = function() return changed_to or "left_session" end,
+	current_mechanism = function() return left_session end,
+	change_mechanism = function(_, name) changed_to = name end,
+	trigger_event = function() end,
+	wanted_transition = function() return nil end,
+}
+local hub_session = { boot_singleplayer_session = function() end,
+	poll_available_session = session_class.poll_available_session }
+session_class.find_available_session(hub_session)
+check(changed_to == "hub" and online_searches == 0, "Play after a mission searched online instead of the local hub")
+changed_to, left_session._left_session_done = nil, false
+session_class.find_available_session(hub_session)
+check(changed_to == nil and online_searches == 1, "a searching left session changed mechanism mid-transition")
+Managers.mechanism = nil -- luacheck: ignore 122
 check(original_calls == 0, "early hooks called original transport")
 -- A refused local save (binding mismatch, both slots damaged) stops startup like a damaged dataset.
 save_refused = true

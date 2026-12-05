@@ -9,14 +9,15 @@
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
 #                                 [--talents] [--missions N]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
-#   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
+#   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #
 # capture runs online to the main menu with the probe and keeps its capture.
 # offline blocks the game's network with the root-installed copy of
 # tools/darktide-netblock.sh, asks tools/darktide-launch.sh (the Steam launch
 # prefix) for one blocked launch, and checks that the game landed in the block's
 # slice. play does the same for a session a person plays: the runner's --manual
-# mode loads no autopilot, sets no timeout and waits until the player quits. All
+# mode loads no autopilot, sets no timeout and waits until the player quits; --user-mods adds
+# the player's own load order after FullSolo's mods and SoloPlay. All
 # keep the console log and the new probe capture in evidence/<date>-<label>/.
 # Setup and restoration: docs/validation.md.
 #
@@ -46,7 +47,7 @@ die() {
 }
 
 usage() {
-	sed -n '4,9s/^# \{0,1\}//p' "$0" >&2
+	sed -n '4,12s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 }
 
@@ -197,10 +198,21 @@ finish_offline() {
 	exit "$status"
 }
 
+# The user mods of the player's mod_load_order.txt, in its order, comma-separated, without the
+# mods play loads itself (FullSoloOffline, FullSoloProbe, SoloPlay) and without the autopilot.
+user_load_order() {
+	local order=$GAME/mods/mod_load_order.txt
+	[[ -f $order ]] || die "--user-mods: missing $order"
+	awk '!/^[[:space:]]*(--|$)/ {
+		sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
+		if ($0 !~ /^(FullSoloOffline|FullSoloProbe|SoloPlay|autopilot)$/) print
+	}' "$order" | paste -sd, -
+}
+
 # blocked_run offline|play [OPTIONS]: the blocked launch shared by both modes. Only offline
 # takes autopilot plan options; play runs the runner's --manual mode for a person to play.
 blocked_run() {
-	local mode=$1 label=$1 save=fresh args=() pre on_start
+	local mode=$1 label=$1 save=fresh args=() pre on_start user_mods=0 mods extra
 	shift
 	while (($#)); do
 		case $1 in
@@ -217,12 +229,22 @@ blocked_run() {
 				args+=("$1")
 				shift
 				;;
+			--user-mods)
+				[[ $mode == play ]] || usage
+				user_mods=1
+				shift
+				;;
 			*) usage ;;
 		esac
 	done
 	# shellcheck disable=SC2054 # the commas belong to the --mods value
 	if [[ $mode == play ]]; then
-		args=(--manual --mods FullSoloOffline,FullSoloProbe,SoloPlay)
+		mods=FullSoloOffline,FullSoloProbe,SoloPlay
+		if ((user_mods)); then
+			extra=$(user_load_order)
+			[[ -z $extra ]] || mods+=,$extra
+		fi
+		args=(--manual --mods "$mods")
 	else
 		args=(--mods FullSoloOffline,FullSoloProbe,autopilot,SoloPlay "${args[@]}")
 	fi

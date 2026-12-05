@@ -511,7 +511,7 @@ Observed:
 - At every mission start since 17a the inventory view, opened by the hub checks, had also equipped head gear into the created operative's empty head slot. The adapter denied that equip because the slot was not filled yet.
 - `ee143bf` serves the fetch from the served operative list, gear and progression, and lets an item into any slot it fits.
 - In 20b the autopilot bought a shotgun from the armoury and equipped it in the secondary slot. The adapter served both fetches and saved the head gear equip, and the mission spawned the operative with the shotgun (`mission loadout slot_secondary=content/items/weapons/player/ranged/shotgun_p1_m2`). The power maul equipped in 20a was still in the primary slot after the cold restart. The operative went from level 8 to 10.
-- 20c bought the first offer of the level 10 generated store, a rarity 1 shield and stub pistol of item level 161, equipped it in the secondary slot, and the mission spawned the operative with it. No generated item of rarity 2 or above, with perks or blessings, has been equipped in a mission yet.
+- 20c bought the first offer of the level 10 generated store, a rarity 1 shotpistol and shield (`shotpistol_shield_p1_m1`) of item level 161, equipped it in the secondary slot, and the mission spawned the operative with it. No generated item of rarity 2 or above, with perks or blessings, has been equipped in a mission yet.
 - 20a's block dropped 264 UDP datagrams of 1328 bytes besides its 2 check datagrams, the pattern of run 15a; 20b and 20c dropped only the check datagrams. All three console logs end with `[Log end]`.
 
 Before `ee143bf`, an equip in the hub reached the next mission only after a cold restart.

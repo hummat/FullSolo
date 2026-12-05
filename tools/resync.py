@@ -22,8 +22,8 @@ from extract_local_data import LOCAL, REPOSITORY, extract, local_path
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
 # settings and experience tables. Mastery and penance tracks with the account's track state also come
-# from the newer capture: offline play never changes them. Every other entry describes the account or
-# its operatives.
+# from the newer capture; the adapter serves saved weapon mastery over it without lowering it. Every
+# other entry describes the account or its operatives.
 GAME_DATA = {
     "master_items_metadata", "master_items_download", "master_items",
     "crafting_costs", "crafting_trait_costs", "crafting_mastery_settings",

@@ -470,6 +470,163 @@ local function check_map(map, check)
 	return true
 end
 
+-- Weapon mastery tracks (tracks.lua:98-104 GET /tracks/category/mastery, body.tracks) by id, by data.pattern
+-- and by data.trait_category. A track needs tiers of natural, non-decreasing xpLimit; penance tracks are
+-- not in this list and stay read-only.
+local function index_tracks(data)
+	local tracks, by_pattern, by_category = {}, {}, {}
+	local body = data.mastery_tracks
+	for _, track in ipairs(type(body) == "table" and type(body.tracks) == "table" and body.tracks or {}) do
+		local usable = type(track) == "table" and type(track.id) == "string" and track.id:match("^" .. UUID .. "$")
+			and type(track.data) == "table" and type(track.data.pattern) == "string" and type(track.tiers) == "table"
+			and #track.tiers > 0
+		for index, tier in ipairs(usable and track.tiers or {}) do
+			usable = usable and type(tier) == "table" and natural(tier.xpLimit)
+				and (index == 1 or tier.xpLimit >= track.tiers[index - 1].xpLimit)
+		end
+		if usable then
+			tracks[track.id] = track
+			by_pattern[track.data.pattern] = track
+			if type(track.data.trait_category) == "string" then by_category[track.data.trait_category] = track end
+		end
+	end
+	return tracks, by_pattern, by_category
+end
+
+-- Captured track states (GET /data/<account>/trackstate, body.tracks[]) by track id.
+local function index_track_states(data)
+	local states = {}
+	local body = data.track_states
+	for _, entry in ipairs(type(body) == "table" and type(body.tracks) == "table" and body.tracks or {}) do
+		if type(entry) == "table" and type(entry.id) == "string" and type(entry.state) == "table" then states[entry.id] = entry end
+	end
+	return states
+end
+
+-- A track state's xp and last claimed tier: state.xpTracked and state.rewarded, -1 when none is claimed
+-- (mastery_service.lua:66-67).
+local function track_progress(entry)
+	local state = entry and entry.state or {}
+	return natural(state.xpTracked) and state.xpTracked or 0, type(state.rewarded) == "number" and state.rewarded or -1
+end
+
+-- The mastery level at an xp total: the tiers whose xpLimit it reaches (mastery.lua:300-330). Tiers
+-- 0 .. level - 1 can be claimed (mastery.lua:657-673).
+local function mastery_level(track, xp)
+	local level = 0
+	while track.tiers[level + 1] and track.tiers[level + 1].xpLimit <= xp do level = level + 1 end
+	return level
+end
+
+-- A reward's type, read from its name; hidden rewards, trait_unlock and mark_unlock_2 have none
+-- (mastery_service.lua:13-48).
+local function reward_kind(name, reward)
+	if type(reward) ~= "table" or type(reward.display) == "table" and reward.display.visibility == "hidden"
+		or name == "mark_unlock_2" or name == "trait_unlock" then
+		return nil
+	end
+	for _, kind in ipairs({ "perk_unlock", "mastery_points", "expertise_point", "currency", "mark_unlock", "cosmetic" }) do
+		if name:find(kind, 1, true) then return kind end
+	end
+	return name
+end
+
+-- What the claimed tiers 0 .. rewarded unlock, as the client reads them: the highest perk rank (mastery.lua:
+-- 211-238, at least 1, at most 4), the expertise cap in levels of the last tier granting one (mastery.lua:
+-- 332-362, 10 without), and the mastery points (mastery.lua:131-157).
+local function mastery_unlocks(track, rewarded)
+	local perk_rank, expertise_cap, points = 1, 10, 0
+	for tier = 1, rewarded + 1 do
+		local rewards = track.tiers[tier] and track.tiers[tier].rewards
+		local tier_cap
+		for name, reward in pairs(type(rewards) == "table" and rewards or {}) do
+			local kind, values = reward_kind(name, reward), type(reward) == "table" and reward.data
+			local stats = type(reward) == "table" and reward.stats
+			if kind == "perk_unlock" and type(values) == "table" and type(values.perk_rank) == "number" then
+				perk_rank = math.max(perk_rank, math.min(values.perk_rank, 4))
+			elseif kind == "expertise_point" and type(values) == "table" and natural(values.expertise_cap) then
+				tier_cap = math.max(tier_cap or 0, values.expertise_cap)
+			elseif kind == "mastery_points" and type(stats) == "table" and natural(stats.points) then
+				points = points + stats.points
+			end
+		end
+		expertise_cap = tier_cap or expertise_cap
+	end
+	return perk_rank, expertise_cap, points
+end
+
+-- Bit `index` (0-based) of a natural number; the sticker book packs per-rank flags (crafting.lua:62-90).
+local function flag(mask, index) return math.floor(mask / 2 ^ index) % 2 == 1 end
+
+-- The sticker-book status of a blessing rank: invalid while bit rank+3 is clear, else seen while bit
+-- rank-1 is set, else unseen (crafting.lua:62-90). `bits` are the ranks FullSolo saved as bought.
+local function blessing_status(mask, bits, rank)
+	if not flag(mask, rank + 3) then return "invalid" end
+	return (flag(mask, rank - 1) or bits and flag(bits, rank - 1)) and "seen" or "unseen"
+end
+
+-- The cost the client computes for an item op: each start cost scaled by the item's baseItemLevel
+-- (crafting_mechanicus_settings.lua:17-63; math.lua:62-84,128-134 remap clamps, round is half up). Nil
+-- for a malformed or empty list.
+local function scaled_costs(start, base_item_level, config)
+	local span, scaling = config.baseItemLevelSpan, config.costScalingSpan
+	if type(start) ~= "table" or #start == 0 or type(span) ~= "table" or type(scaling) ~= "table" then return nil end
+	local scale = span.scale or 1
+	local in_min, in_max = span.minInt or span.min or 1 * scale, span.maxInt or span.max or 380 * scale
+	local out_min, out_max = scaling.minInt or scaling.min or 1 * scale, scaling.maxInt or scaling.max or 1 * scale
+	for _, value in ipairs({ scale, in_min, in_max, out_min, out_max }) do
+		if type(value) ~= "number" then return nil end
+	end
+	if in_min == in_max or scale == 0 then return nil end
+	local level = math.min(math.max((base_item_level or 380) * scale, math.min(in_min, in_max)), math.max(in_min, in_max))
+	local share = (level - in_min) / (in_max - in_min)
+	local multiplier = (out_min * (1 - share) + out_max * share) / scale
+	local costs = {}
+	for index, cost in ipairs(start) do
+		if type(cost) ~= "table" or type(cost.type) ~= "string" or not natural(cost.amount) then return nil end
+		costs[index] = { type = cost.type, amount = math.floor(cost.amount * multiplier + 0.5) }
+	end
+	return costs
+end
+
+-- The overrides fields crafting writes (save field gear_crafted); the rest stay as captured or bought.
+local CRAFTED = { "rarity", "baseItemLevel", "itemLevel", "perks", "traits", "base_stats", "expertise_stat_increases" }
+
+-- A dense list of tables each passing `valid`.
+local function valid_list(list, valid)
+	if type(list) ~= "table" then return false end
+	local count = 0
+	for _ in pairs(list) do count = count + 1 end
+	if count ~= #list then return false end
+	for _, entry in ipairs(list) do
+		if type(entry) ~= "table" or not valid(entry) then return false end
+	end
+	return true
+end
+
+local function only_fields(entry, allowed)
+	for field in pairs(entry) do
+		if not allowed[field] then return false end
+	end
+	return true
+end
+
+-- Served inventories by operative: captured or created inventory with saved slot changes.
+local function inventories(data, state, created)
+	local result = {}
+	local function add(id, inventory)
+		result[id] = {}
+		for slot, uuid in pairs(type(inventory) == "table" and inventory or {}) do result[id][slot] = uuid end
+		local saved = state.characters and state.characters[id]
+		for slot, uuid in pairs(type(saved) == "table" and type(saved.inventory) == "table" and saved.inventory or {}) do
+			result[id][slot] = uuid
+		end
+	end
+	for _, character in ipairs(data.characters.characters) do add(character.id, character.inventory) end
+	for id, character in pairs(created) do add(id, character.inventory) end
+	return result
+end
+
 -- Offers FullSolo can sell: personal offers of captured credits_store_<archetype> and
 -- marks_store_<archetype> storefronts (store.lua:36-62,120-146 fetch them with personal=true) whose
 -- description is a pre-rolled item (gearId, master id, overrides) the catalogue knows with slots.
@@ -537,6 +694,7 @@ end
 local state_fields = {
 	selected_character = true, characters = true, progression = true, wallets = true, narrative = true,
 	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
+	gear_crafted = true, gear_removed = true, mastery = true, blessings = true,
 }
 
 -- Operatives created offline (save field `created`, issue #5) by id, and their gear by uuid.
@@ -551,7 +709,9 @@ end
 
 -- Local save deltas may name captured or created operatives, captured, purchased or created gear
 -- and captured wallets. Purchased offer ids and gear no current offer names are history from an
--- earlier store rotation. Problems never carry ids. `data` must already pass Router.validate.
+-- earlier store rotation. Crafting (issue #8) may change weapon and gadget overrides, sacrifice gear no
+-- operative holds, raise captured mastery tracks and mark captured blessing ranks bought. Problems
+-- never carry ids. `data` must already pass Router.validate.
 -- `creation` is creation.lua's object; without it a save holding created operatives is refused.
 function Router.validate_state(data, state, creation)
 	if type(state) ~= "table" then return false, "state wrong-type" end
@@ -593,6 +753,28 @@ function Router.validate_state(data, state, creation)
 		return false, "selected_character unknown-operative"
 	end
 	if state.mission_seq ~= nil and not natural(state.mission_seq) then return false, "mission_seq not-natural" end
+	local catalogue = data.master_items_download
+	local tracks = index_tracks(data)
+	local track_states = index_track_states(data)
+	local equipped = {}
+	for _, inventory in pairs(inventories(data, state, created)) do
+		for _, uuid in pairs(inventory) do equipped[uuid] = true end
+	end
+	local function craftable(uuid)
+		local item = gear[uuid] or added[uuid] or created_gear[uuid]
+		local master = type(item) == "table" and type(item.masterDataInstance) == "table" and catalogue[item.masterDataInstance.id]
+		local kind = type(master) == "table" and master.item_type
+		return kind == "WEAPON_MELEE" or kind == "WEAPON_RANGED" or kind == "GADGET"
+	end
+	local function trait_entry(entry)
+		return only_fields(entry, { id = true, rarity = true, value = true, modified = true }) and type(entry.id) == "string"
+			and type(catalogue[entry.id]) == "table" and natural(entry.rarity) and entry.rarity >= 1 and entry.rarity <= 4
+			and (entry.value == nil or type(entry.value) == "number") and (entry.modified == nil or entry.modified == 1)
+	end
+	local function stat_entry(entry)
+		return only_fields(entry, { name = true, value = true }) and type(entry.name) == "string"
+			and type(entry.value) == "number" and entry.value >= 0 and entry.value <= 1
+	end
 	local checks = {
 		characters = function(id, entry)
 			local character = operative(id)
@@ -696,6 +878,66 @@ function Router.validate_state(data, state, creation)
 				if field ~= "id" and field ~= "overrides" then return false, "unknown-field" end
 			end
 			return true
+		end,
+		-- Crafted overrides fields of known weapon or gadget gear.
+		gear_crafted = function(uuid, crafted)
+			if not craftable(uuid) then return false, "not-craftable" end
+			if type(crafted) ~= "table" then return false, "wrong-type" end
+			for field, value in pairs(crafted) do
+				local ok
+				if field == "rarity" then
+					ok = natural(value) and value >= 1 and value <= 5
+				elseif field == "baseItemLevel" or field == "itemLevel" then
+					ok = natural(value)
+				elseif field == "perks" or field == "traits" then
+					ok = valid_list(value, trait_entry)
+				elseif field == "base_stats" or field == "expertise_stat_increases" then
+					ok = valid_list(value, stat_entry)
+				else
+					return false, "unknown-field"
+				end
+				if not ok then return false, field .. " invalid" end
+			end
+			return true
+		end,
+		-- Sacrificed gear: known weapons no operative holds.
+		gear_removed = function(uuid, value)
+			if value ~= true then return false, "wrong-type" end
+			if not craftable(uuid) then return false, "not-craftable" end
+			if equipped[uuid] then return false, "equipped-gear" end
+			return true
+		end,
+		-- Weapon mastery tracks only: xp up to the last tier's xpLimit (or the captured xp above it), claims up
+		-- to the last tier the served xp reaches. The router serves the higher of captured and saved progress,
+		-- so saved progress below the captured one is a save from before a game-data re-sync, not an error.
+		mastery = function(id, entry)
+			local track = tracks[id]
+			if not track then return false, "unknown-track" end
+			if type(entry) ~= "table" or not only_fields(entry, { xp = true, rewarded = true }) then return false, "wrong-type" end
+			local xp, rewarded = track_progress(track_states[id])
+			if not natural(entry.xp) or entry.xp > math.max(xp, track.tiers[#track.tiers].xpLimit) then
+				return false, "xp out-of-range"
+			end
+			local claimed = entry.rewarded
+			if type(claimed) ~= "number" or claimed ~= math.floor(claimed) or claimed < -1
+				or claimed > rewarded and claimed >= mastery_level(track, math.max(xp, entry.xp)) then
+				return false, "rewarded out-of-range"
+			end
+			return true
+		end,
+		-- Bought blessing ranks as sticker-book seen bits of captured, valid ranks.
+		blessings = function(category, entry)
+			local book = type(data.account_traits[category]) == "table" and data.account_traits[category]
+			if not book or type(book.stickerBook) ~= "table" or not natural(book.numRanks) then return false, "unknown-category" end
+			return check_map(entry, function(name, bits)
+				local mask = book.stickerBook[name]
+				if not natural(mask) then return false, "unknown-blessing" end
+				if not natural(bits) or bits == 0 or bits >= 2 ^ book.numRanks then return false, "bits invalid" end
+				for rank = 1, book.numRanks do
+					if flag(bits, rank - 1) and blessing_status(mask, nil, rank) == "invalid" then return false, "invalid-rank" end
+				end
+				return true
+			end)
 		end,
 	}
 	for name, check in pairs(checks) do
@@ -862,6 +1104,68 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		local id = name:match("^track_(" .. UUID .. ")$") or name:match("^track_state_(" .. UUID .. ")$")
 		if id then tracks[id] = true end
 	end
+	-- Weapon mastery (issue #9): tracks of the mastery list, their captured states and saved progress over
+	-- them. Every listed track's own GETs may be served (mastery_route), so their ids are known ids.
+	local mastery_tracks, track_by_pattern, track_by_category = index_tracks(data)
+	local track_states = index_track_states(data)
+	for id in pairs(mastery_tracks) do tracks[id] = true end
+	-- Served progress: saved xp and claimed tier never lower the captured ones, so a save stays valid after
+	-- a game-data re-sync brings a newer capture with more online progress (tools/resync.py GAME_DATA).
+	local function progress(id)
+		local xp, rewarded = track_progress(track_states[id])
+		local saved = store.state.mastery and store.state.mastery[id]
+		if saved then return math.max(xp, saved.xp), math.max(rewarded, saved.rewarded) end
+		return xp, rewarded
+	end
+	-- A track state entry as served: the served xp and claimed tier over the captured entry, or a new entry
+	-- with the captured entries' fields. Claims are the captured ones plus the tiers FullSolo claimed beyond
+	-- them, each holding all its rewards as claimed, the claims the client reads per tier
+	-- (mastery_service.lua:180-192), so it never claims their rewards separately.
+	local function served_track_state(id, entry)
+		if not (store.state.mastery and store.state.mastery[id]) then return entry end
+		entry = entry or { id = id, characters = {}, claims = {}, state = { rewardedNodes = {} } }
+		if type(entry.state) ~= "table" then entry.state = {} end
+		if type(entry.claims) ~= "table" then entry.claims = {} end
+		local xp, rewarded = progress(id)
+		entry.state.xpTracked, entry.state.rewarded = xp, rewarded
+		local _, captured_rewarded = track_progress(track_states[id])
+		for tier = captured_rewarded + 1, rewarded do
+			local rewards, names = mastery_tracks[id].tiers[tier + 1].rewards, {}
+			for name in pairs(type(rewards) == "table" and rewards or {}) do names[#names + 1] = name end
+			table.sort(names)
+			entry.claims[tostring(tier)] = names
+		end
+		return entry
+	end
+	-- A sticker-book category as served: saved bought ranks set as seen (crafting.lua:62-90).
+	local function sticker_book(category, book)
+		local saved = store.state.blessings and store.state.blessings[category]
+		if not saved or type(book) ~= "table" or type(book.stickerBook) ~= "table" then return book end
+		for name, bits in pairs(saved) do
+			local mask = book.stickerBook[name]
+			for rank = 1, natural(mask) and book.numRanks or 0 do
+				if flag(bits, rank - 1) and not flag(mask, rank - 1) then mask = mask + 2 ^ (rank - 1) end
+			end
+			book.stickerBook[name] = mask
+		end
+		return book
+	end
+	-- Gear as served (issue #8): crafted overrides fields over the captured, bought or created item, nil
+	-- once sacrificed.
+	local function removed(uuid) return store.state.gear_removed ~= nil and store.state.gear_removed[uuid] == true end
+	local function apply_crafted(uuid, item)
+		local crafted = store.state.gear_crafted and store.state.gear_crafted[uuid]
+		if crafted and type(item.masterDataInstance) == "table" then
+			if type(item.masterDataInstance.overrides) ~= "table" then item.masterDataInstance.overrides = {} end
+			for field, value in pairs(crafted) do item.masterDataInstance.overrides[field] = copy(value) end
+		end
+		return item
+	end
+	local function served_gear(uuid)
+		local item = gear_item(uuid)
+		if not item or removed(uuid) then return nil end
+		return apply_crafted(uuid, copy(item))
+	end
 	local first_denial = true
 	local function denied(method, path, reason)
 		local state, caller = caller_state()
@@ -971,20 +1275,53 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			for _, offer in ipairs(type(body.personal) == "table" and body.personal or {}) do
 				if owns(state, offer) then offer.state = "owned" end
 			end
-		elseif name == last_gear_page and (state.gear_added or state.created) then
-			-- Created gear joins purchased gear, as the record's pages served it after creation.
-			local items, uuids = {}, {}
-			for uuid, item in pairs(state.gear_added or {}) do items[uuid] = item end
-			for _, entry in pairs(created_entries()) do
-				for uuid, item in pairs(entry.gear) do items[uuid] = item end
+		elseif name:match("^gear_page_%x+$") then
+			if name == last_gear_page and (state.gear_added or state.created) then
+				-- Created gear joins purchased gear, as the record's pages served it after creation.
+				local items, uuids = {}, {}
+				for uuid, item in pairs(state.gear_added or {}) do items[uuid] = item end
+				for _, entry in pairs(created_entries()) do
+					for uuid, item in pairs(entry.gear) do items[uuid] = item end
+				end
+				for uuid in pairs(items) do uuids[#uuids + 1] = uuid end
+				table.sort(uuids)
+				for _, uuid in ipairs(uuids) do
+					local item = copy(items[uuid])
+					item.uuid = uuid
+					body._embedded.items[#body._embedded.items + 1] = item
+				end
 			end
-			for uuid in pairs(items) do uuids[#uuids + 1] = uuid end
-			table.sort(uuids)
-			for _, uuid in ipairs(uuids) do
-				local item = copy(items[uuid])
-				item.uuid = uuid
-				body._embedded.items[#body._embedded.items + 1] = item
+			-- Sacrificed gear leaves its page; crafted gear carries its crafted overrides (gear.lua:10-34).
+			if state.gear_removed or state.gear_crafted then
+				local kept = {}
+				for _, item in ipairs(body._embedded.items) do
+					if type(item) ~= "table" then
+						kept[#kept + 1] = item
+					elseif not removed(item.uuid) then
+						kept[#kept + 1] = apply_crafted(item.uuid, item)
+					end
+				end
+				body._embedded.items = kept
 			end
+		elseif name == "account_traits" then
+			for category, book in pairs(body) do sticker_book(category, book) end
+		elseif name == "track_states" then
+			-- tracks.lua:18-52 reads body.tracks; saved tracks without a captured state follow the captured ones.
+			if type(body.tracks) ~= "table" then body.tracks = {} end
+			local listed, ids = {}, {}
+			for index, entry in ipairs(body.tracks) do
+				if type(entry) == "table" and type(entry.id) == "string" then
+					listed[entry.id] = true
+					body.tracks[index] = served_track_state(entry.id, entry)
+				end
+			end
+			for id in pairs(state.mastery or {}) do
+				if not listed[id] then ids[#ids + 1] = id end
+			end
+			table.sort(ids)
+			for _, id in ipairs(ids) do body.tracks[#body.tracks + 1] = served_track_state(id, nil) end
+		elseif name:match("^track_state_") and type(body.track) == "table" then
+			body.track = served_track_state(name:match("(" .. UUID .. ")$"), body.track)
 		end
 	end
 	-- The operative's level as served: its progression entry after saved XP, else level 1
@@ -1055,7 +1392,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				or type(entry.slotId) ~= "string" then
 				return nil
 			end
-			local item = gear_item(entry.instanceId)
+			local item = served_gear(entry.instanceId)
 			if not item or type(item.slots) ~= "table" then return nil end
 			-- cjson decodes a JSON null characterId to a userdata, so only a string names an owner.
 			if type(item.characterId) == "string" and item.characterId ~= id then return nil end
@@ -1278,6 +1615,358 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		return personal_purchase(id, body)
 	end
 
+	-- Crafting at Hadron (issue #8). crafting.lua:10-32,128-213 POST /data/<account>/account/crafting {op, ...}
+	-- (backend_utilities.lua:237-291 builds the account link). The client turns body.items[] and
+	-- body.traits[] into item instances, so both must be lists; the item ops read items[i].gear, extraction
+	-- details.amounts[trackId] (crafting_service.lua:150-343). Served: the ops the Hadron views send
+	-- (crafting_mechanicus_settings.lua:495-500 recipes_ui_order and the barter view). rerollPerk, extractTrait
+	-- and fuseTraits have no view sending them and stay denied. The server's rolls are unknown; item results
+	-- follow stores.lua's rules. Each op returns the delta and the response, or nil and a reason without ids.
+	local crafting_path = "/data/" .. account .. "/account/crafting"
+	local catalogue = data.master_items_download
+	local function contains(list, value)
+		for _, entry in ipairs(list or {}) do
+			if entry == value then return true end
+		end
+		return false
+	end
+	-- Gear the selected operative crafts: served, its own, a weapon or gadget the crafting views accept
+	-- (crafting_mechanicus_settings.lua:13-15 refuses no_crafting). A served copy with its uuid, its master
+	-- and whether it is a gadget, or nil and a reason.
+	local function craftable(uuid)
+		if type(uuid) ~= "string" then return nil, "malformed body" end
+		local item = served_gear(uuid)
+		if not item then return nil, "unknown gear" end
+		if item.characterId ~= selection() then return nil, "foreign gear" end
+		local master = type(item.masterDataInstance) == "table" and catalogue[item.masterDataInstance.id]
+		local kind = type(master) == "table" and master.item_type
+		if kind ~= "WEAPON_MELEE" and kind ~= "WEAPON_RANGED" and kind ~= "GADGET" then return nil, "not craftable" end
+		if master.no_crafting then return nil, "not craftable" end
+		if type(item.masterDataInstance.overrides) ~= "table" then item.masterDataInstance.overrides = {} end
+		item.uuid = uuid
+		return item, master, kind == "GADGET"
+	end
+	-- An op's start cost for a key, scaled as the client scales it before it debits its wallet cache by the
+	-- same amounts (store_service.lua:549-564). Nil when not captured.
+	local function item_costs(gadget, operation, key, overrides)
+		local config = data.crafting_costs.costs[gadget and "gadget" or "weapon"]
+		local section_costs = type(config) == "table" and type(config[operation]) == "table" and config[operation].startCost
+		return type(section_costs) == "table" and scaled_costs(section_costs[key], overrides.baseItemLevel, config) or nil
+	end
+	-- The debit of a cost list, or nil and a reason. Each currency comes from the wallet the capture holds it
+	-- in, the operative's else the account's (store_service.lua:366 combines both), as the mission reward
+	-- credits it. Nothing is debited when any balance falls short.
+	local function charge(costs)
+		local id, changes = selection(), {}
+		for _, cost in ipairs(costs) do
+			local owner = captured_wallet(data, id, cost.type) and id or captured_wallet(data, account, cost.type) and account
+			if not owner then return nil, "uncaptured wallet" end
+			local key = owner .. "/" .. cost.type
+			local wallet = captured_wallet(data, owner, cost.type)
+			local saved = changes[key] or store.state.wallets and store.state.wallets[owner] and store.state.wallets[owner][cost.type] or {}
+			local balance = saved.amount or wallet.balance.amount
+			if balance < cost.amount then return nil, "insufficient balance" end
+			local transaction = saved.lastTransactionId or wallet.lastTransactionId
+			changes[key] = { owner = owner, currency = cost.type, amount = balance - cost.amount,
+				lastTransactionId = natural(transaction) and transaction + 1 or nil }
+		end
+		return function(draft)
+			for _, change in pairs(changes) do
+				section(draft, "wallets", change.owner)[change.currency] = {
+					amount = change.amount, lastTransactionId = change.lastTransactionId,
+				}
+			end
+		end
+	end
+	-- An item op's delta and response: the crafted overrides fields saved, the cost debited, the gear served
+	-- back as items[1] (the crafting views show items[1] as the result).
+	local function crafted(item, overrides, costs)
+		local pay, problem = charge(costs)
+		if not pay then return nil, problem end
+		local change = {}
+		for _, field in ipairs(CRAFTED) do change[field] = copy(overrides[field]) end
+		item.masterDataInstance.overrides = overrides
+		return function(draft)
+			pay(draft)
+			draft.gear_crafted = draft.gear_crafted or {}
+			draft.gear_crafted[item.uuid] = change
+		end, { status = 200, body = { items = { item }, traits = {} } }
+	end
+	-- crafting.lua:35-47 upgrade<Weapon|Gadget>Rarity {gearId}: stores.upgraded; cost rarityUpgrade keyed by
+	-- the current rarity (crafting_mechanicus_settings.lua:96-105).
+	local function upgrade(body, gadget_op)
+		local item, master, gadget = craftable(body.gearId)
+		if not item then return nil, master end
+		if gadget ~= gadget_op then return nil, "wrong item type" end
+		local overrides = item.masterDataInstance.overrides
+		local result, problem = stores.upgraded(catalogue, item.masterDataInstance.id, overrides,
+			item.uuid .. "|rarity|" .. tostring(overrides.rarity))
+		if not result then return nil, problem end
+		local costs = item_costs(gadget, "rarityUpgrade", tostring(overrides.rarity), overrides)
+		if not costs then return nil, "uncaptured cost" end
+		return crafted(item, result, costs)
+	end
+	-- crafting.lua:65-86 replaceTrait {traitType, traitIndex (0-based), traitId, traitTier}, the views' checks
+	-- (crafting_mechanicus_settings.lua:319-376,431-470): blessings on weapons only; never an id another slot
+	-- holds nor the held id at a rank not above it; perk ranks up to the mastery's perk unlock (4 without a
+	-- mastery, view_element_perks_item.lua:264-318); blessing ranks the sticker book holds seen. FullSolo
+	-- also requires the id in the item's pool (stores.perk_pool, stores.trait_pool). The new entry carries
+	-- modified = 1 as captured crafted gear does (items.lua:1748-1812 reads it); itemLevel trades the old
+	-- entry's rating for the new one. Cost perkReplace or traitReplace keyed by the new rank.
+	local function replace(body)
+		local item, master, gadget = craftable(body.gearId)
+		if not item then return nil, master end
+		local list, index, id, tier = body.traitType, body.traitIndex, body.traitId, body.traitTier
+		if list ~= "perks" and list ~= "traits" then return nil, "unknown trait type" end
+		if list == "traits" and gadget then return nil, "wrong item type" end
+		local overrides, master_id = item.masterDataInstance.overrides, item.masterDataInstance.id
+		local entries = type(overrides[list]) == "table" and overrides[list]
+		if not entries or not natural(index) or type(entries[index + 1]) ~= "table" then return nil, "unknown slot" end
+		if not natural(tier) or tier < 1 or tier > 4 then return nil, "invalid rank" end
+		local pool = list == "perks" and stores.perk_pool(catalogue, master_id) or stores.trait_pool(catalogue, master_id)
+		if type(id) ~= "string" or not contains(pool, id) then return nil, "not in pool" end
+		for slot, entry in ipairs(entries) do
+			if type(entry) == "table" and entry.id == id and (slot ~= index + 1 or (entry.rarity or 0) >= tier) then
+				return nil, "wasteful"
+			end
+		end
+		if list == "perks" then
+			local track = type(master.parent_pattern) == "string" and track_by_pattern[master.parent_pattern]
+			local cap = track and mastery_unlocks(track, select(2, progress(track.id))) or 4
+			if tier > cap then return nil, "rank locked" end
+		else
+			local category = master.trait_category
+			local book = data.account_traits[category]
+			local mask = type(book) == "table" and type(book.stickerBook) == "table" and book.stickerBook[id]
+			local saved = store.state.blessings and store.state.blessings[category]
+			if not natural(mask) or blessing_status(mask, saved and saved[id], tier) ~= "seen" then
+				return nil, "blessing not seen"
+			end
+		end
+		local costs = item_costs(gadget, list == "perks" and "perkReplace" or "traitReplace", tostring(tier), overrides)
+		if not costs then return nil, "uncaptured cost" end
+		local result = copy(overrides)
+		local held = result[list][index + 1]
+		result[list][index + 1] = { id = id, rarity = tier, modified = 1 }
+		if type(result.itemLevel) == "number" then
+			local gained, lost = stores.rating(gadget, list, tier), stores.rating(gadget, list, held.rarity or 0)
+			if not gained or not lost then return nil, "game settings unavailable" end
+			result.itemLevel = result.itemLevel + gained - lost
+		end
+		return crafted(item, result, costs)
+	end
+	-- crafting.lua:197-204 addExpertise {newLevel}: the absolute level (crafting_mechanicus_settings.lua:
+	-- 293-297), above the current one and up to the mastery's expertise cap (10 levels without a mastery,
+	-- mastery.lua:332-362), raised by stores.expertised. Cost: the weapon addExpertise start cost of each
+	-- added level's tens ("1" below 10), unscaled (crafting_mechanicus_settings.lua:233-277).
+	local function expertise(body)
+		local item, master, gadget = craftable(body.gearId)
+		if not item then return nil, master end
+		if gadget then return nil, "wrong item type" end
+		local overrides, level = item.masterDataInstance.overrides, body.newLevel
+		local current = stores.expertise_level(overrides)
+		if not current then return nil, "no base stats" end
+		if not natural(level) or level <= current then return nil, "invalid expertise level" end
+		local track = type(master.parent_pattern) == "string" and track_by_pattern[master.parent_pattern]
+		local cap = 10
+		if track then cap = select(2, mastery_unlocks(track, select(2, progress(track.id)))) end
+		if level > cap then return nil, "expertise locked" end
+		local config = data.crafting_costs.costs.weapon
+		local start = type(config.addExpertise) == "table" and config.addExpertise.startCost
+		local totals, costs = {}, {}
+		for step = current + 1, level do
+			local list = type(start) == "table" and start[tostring(math.max(math.floor(step / 10) * 10, 1))]
+			if type(list) ~= "table" or #list == 0 then return nil, "uncaptured cost" end
+			for _, cost in ipairs(list) do
+				if type(cost) ~= "table" or type(cost.type) ~= "string" or not natural(cost.amount) then return nil, "uncaptured cost" end
+				if not totals[cost.type] then costs[#costs + 1] = cost.type end
+				totals[cost.type] = (totals[cost.type] or 0) + cost.amount
+			end
+		end
+		for index, currency in ipairs(costs) do costs[index] = { type = currency, amount = totals[currency] } end
+		local result, problem = stores.expertised(overrides, level, item.uuid .. "|expertise|" .. level)
+		if not result then return nil, problem end
+		return crafted(item, result, costs)
+	end
+	-- crafting.lua:206-212 extractMastery {gearIds, trackId}, at most 41 per request (crafting_service.lua:
+	-- 284-343). The barter view offers the operative's unequipped weapons with a mastery pattern, rarity above
+	-- minimumRarity and expertise from minimumExpertiseLevel (barter view :367-392) and previews
+	-- baseReward + ((expertise - minimum) / 10 + 1) x masteryXpPerExpertiseLevel per item, x the pattern
+	-- multiplier for the track's own pattern (:1087-1100, which reads that multiplier under another name and
+	-- falls back to 6; FullSolo takes the captured patternMatchMultiplier). The gear is removed and the xp
+	-- added to the track up to its last tier's xpLimit (no captured track holds more).
+	local function extract(body)
+		local track_id, ids = body.trackId, body.gearIds
+		local track = type(track_id) == "string" and mastery_tracks[track_id]
+		if not track then return nil, "unknown track" end
+		local count = 0
+		for _ in pairs(type(ids) == "table" and ids or {}) do count = count + 1 end
+		if count == 0 or count ~= #ids or count > 41 then return nil, "malformed body" end
+		local settings = data.crafting_mastery_settings.extractMastery
+		local base, per_level, minimum = settings.baseReward, settings.masteryXpPerExpertiseLevel, settings.minimumExpertiseLevel
+		local min_rarity, multiplier = settings.minimumRarity, settings.patternMatchMultiplier
+		if not (natural(base) and natural(per_level) and natural(minimum) and natural(min_rarity) and natural(multiplier)) then
+			return nil, "uncaptured settings"
+		end
+		local inventory = inventories(data, store.state, (index_created(store.state)))[selection()] or {}
+		local seen, total = {}, 0
+		for _, uuid in ipairs(ids) do
+			if seen[uuid] then return nil, "duplicate gear" end
+			seen[uuid] = true
+			local item, master, gadget = craftable(uuid)
+			if not item then return nil, master end
+			if gadget or type(master.parent_pattern) ~= "string" then return nil, "no mastery pattern" end
+			for _, held in pairs(inventory) do
+				if held == uuid then return nil, "equipped gear" end
+			end
+			local overrides = item.masterDataInstance.overrides
+			local level = stores.expertise_level(overrides)
+			if not natural(overrides.rarity) or overrides.rarity < min_rarity + 1 then return nil, "rarity too low" end
+			if not level or level * 10 < minimum then return nil, "expertise too low" end
+			local xp = base + ((level * 10 - minimum) / 10 + 1) * per_level
+			total = total + (master.parent_pattern == track.data.pattern and xp * multiplier or xp)
+		end
+		local xp, rewarded = progress(track_id)
+		local gained = math.min(xp + math.floor(total), math.max(xp, track.tiers[#track.tiers].xpLimit)) - xp
+		return function(draft)
+			draft.gear_removed = draft.gear_removed or {}
+			for _, uuid in ipairs(ids) do
+				draft.gear_removed[uuid] = true
+				if draft.gear_crafted then draft.gear_crafted[uuid] = nil end
+			end
+			draft.mastery = draft.mastery or {}
+			draft.mastery[track_id] = { xp = xp + gained, rewarded = rewarded }
+		end, { status = 200, body = { items = {}, traits = {}, details = { amounts = { [track_id] = gained } } } }
+	end
+	local operations = {
+		upgradeWeaponRarity = function(body) return upgrade(body, false) end,
+		upgradeGadgetRarity = function(body) return upgrade(body, true) end,
+		replaceTrait = replace, addExpertise = expertise, extractMastery = extract,
+	}
+	local unoffered = { rerollPerk = true, extractTrait = true, fuseTraits = true }
+	-- Returns the delta, the response and the op name, or nil and a reason naming a known op only.
+	local function craft(body)
+		if not store.enabled then return nil, "save disabled" end
+		local op = type(body) == "table" and body.op
+		if unoffered[op] then return nil, op .. " not offered by the UI" end
+		if not operations[op] then return nil, "unknown op" end
+		if not stores then return nil, op .. " stores unavailable" end
+		local mutate, response = operations[op](body)
+		if not mutate then return nil, op .. " " .. response end
+		return mutate, response, op
+	end
+
+	-- tracks.lua:54-65 POST /data/<account>/tracks/<id>/tiers/<tier>: the client claims tiers in order up to
+	-- the last its xp reaches (mastery_service.lua:527-604; mastery.lua:657-673) and does not read the
+	-- response, which is unobserved; FullSolo answers an empty body. Rewards of claimed tiers need no grant:
+	-- the mastery rewards are unlocks the client derives from claimed tiers. Penance tracks and the
+	-- separate reward-claim POST stay denied.
+	local tracks_prefix = "/data/" .. account .. "/tracks/"
+	local function claim(path)
+		if not store.enabled then return nil, "save disabled" end
+		local id, tier = path:sub(#tracks_prefix + 1):match("^(" .. UUID .. ")/tiers/(%d+)$")
+		local track = id and mastery_tracks[id]
+		if not track then return nil, "not a mastery tier" end
+		tier = tonumber(tier)
+		local xp, rewarded = progress(id)
+		if tier ~= rewarded + 1 or tier >= mastery_level(track, xp) then return nil, "tier not claimable" end
+		return function(draft)
+			draft.mastery = draft.mastery or {}
+			draft.mastery[id] = { xp = xp, rewarded = tier }
+		end, { status = 200, body = {} }
+	end
+	-- backend/mastery.lua:10-24 PUT /data/<account>/account/traits/<category>/<name, / as %2F>/tiers/<rank>,
+	-- one rank per request, response unread. The mastery view's rules (mastery_view.lua:866-905,1120-1131;
+	-- mastery.lua:131-209,559-650): the next valid rank above the highest seen one; its tierCosts within the
+	-- mastery points of claimed tiers (capped at what every rank of the category costs) less the points
+	-- spent; a rank the spent points unlock by tierThresholds.
+	local traits_prefix = "/data/" .. account .. "/account/traits/"
+	local function buy_blessing(path)
+		if not store.enabled then return nil, "save disabled" end
+		local category, encoded, rank = path:sub(#traits_prefix + 1):match("^([%w_]+)/([^/?]+)/tiers/(%d+)$")
+		local book = category and data.account_traits[category]
+		if type(book) ~= "table" or type(book.stickerBook) ~= "table" or not natural(book.numRanks) then
+			return nil, "unknown category"
+		end
+		local track = track_by_category[category]
+		if not track then return nil, "no mastery track" end
+		local name = encoded:gsub("%%2[Ff]", "/")
+		if not natural(book.stickerBook[name]) or type(catalogue[name]) ~= "table" then return nil, "unknown blessing" end
+		local tier_costs, thresholds = data.crafting_trait_costs.tierCosts, data.crafting_trait_costs.tierThresholds
+		if type(tier_costs) ~= "table" or type(thresholds) ~= "table" then return nil, "uncaptured cost" end
+		local function cost(value) return natural(tier_costs[tostring(value)]) and tier_costs[tostring(value)] or 0 end
+		local saved = store.state.blessings and store.state.blessings[category] or {}
+		local spent, count, ranks, highest = 0, 0, {}, 0
+		for trait, mask in pairs(book.stickerBook) do
+			if natural(mask) and type(catalogue[trait]) == "table" then
+				count = count + 1
+				for value = 1, book.numRanks do
+					local status = blessing_status(mask, saved[trait], value)
+					if status == "seen" then spent = spent + cost(value) end
+					if trait == name and status ~= "invalid" then
+						ranks[#ranks + 1] = value
+						if status == "seen" then highest = #ranks end
+					end
+				end
+			end
+		end
+		rank = tonumber(rank)
+		if #ranks == 0 or highest == #ranks or ranks[highest + 1] ~= rank then return nil, "rank not next" end
+		local every = 0
+		for value = 1, 4 do every = every + cost(value) end
+		local _, _, points = mastery_unlocks(track, select(2, progress(track.id)))
+		if cost(rank) > math.min(points, count * every) - spent then return nil, "not enough mastery points" end
+		local unlocked = 1
+		if spent > 0 then
+			for _ in pairs(thresholds) do unlocked = unlocked + 1 end
+			unlocked = unlocked - 1
+			for value = 1, unlocked do
+				local threshold = thresholds[tostring(value)]
+				if natural(threshold) and spent < threshold then
+					unlocked = value - 1
+					break
+				end
+			end
+		end
+		if rank > unlocked then return nil, "rank locked" end
+		return function(draft)
+			local entry = section(draft, "blessings", category)
+			entry[name] = (entry[name] or 0) + 2 ^ (rank - 1)
+		end, { status = 200, body = {} }
+	end
+	-- crafting.lua:56-60 GET /data/crafting/items/<url-encoded master>/meta, read as perks[rank].perks
+	-- (view_element_perks_item.lua:264-318,419-445). FullSolo serves the item's stores.perk_pool at every
+	-- rank; the server's pools per rank are unobserved.
+	local function crafting_meta(path)
+		local encoded = path:match("^/data/crafting/items/([^/?]+)/meta$")
+		if not encoded then return nil, "unsupported crafting read" end
+		if not stores then return nil, "stores unavailable" end
+		local master_id = encoded:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
+		local pool = stores.perk_pool(catalogue, master_id)
+		if not pool or #pool == 0 then return nil, "no perk pool" end
+		local perks = {}
+		for rank = 1, 4 do perks[rank] = { perks = copy(pool) } end
+		return { status = 200, body = { perks = perks } }
+	end
+	-- Reads without a captured response of their own: GET /tracks/<id> serves the mastery list's track and
+	-- GET /data/<account>/trackstate/<id>?errorOnEmpty=false its state (tracks.lua:18-52; mastery_service.lua:
+	-- 397-417 reads both after a claim); GET /data/<account>/account/traits/<category> serves the sticker
+	-- book's captured category (crafting.lua:62-73, sent without the sticker-book cache).
+	local trackstate_prefix = "/data/" .. account .. "/trackstate/"
+	local function derived_route(path)
+		local id = path:match("^/tracks/(" .. UUID .. ")$")
+		if id and mastery_tracks[id] then return { status = 200, body = copy(mastery_tracks[id]) } end
+		id = path:sub(1, #trackstate_prefix) == trackstate_prefix
+			and path:sub(#trackstate_prefix + 1):match("^(" .. UUID .. ")%?errorOnEmpty=false$")
+		local entry = id and mastery_tracks[id] and served_track_state(id, copy(track_states[id]))
+		if entry then return { status = 200, body = { track = entry } } end
+		local category = path:sub(1, #traits_prefix) == traits_prefix and path:sub(#traits_prefix + 1):match("^([%w_]+)$")
+		local book = category and data.account_traits[category]
+		if type(book) == "table" and type(book.stickerBook) == "table" then
+			return { status = 200, body = sticker_book(category, copy(book)) }
+		end
+	end
+
 	-- characters.lua:87-108 POST /data/<account>/characters {newCharacter}; the client needs
 	-- body.character.id back. The record answered { character, characterId }. Returns the delta
 	-- and the response, or nil and a reason without ids.
@@ -1367,7 +2056,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		local items = {}
 		for _, uuid in pairs(character.inventory) do
-			local item = copy(gear_item(uuid))
+			local item = served_gear(uuid)
 			if item then
 				item.uuid = uuid
 				items[#items + 1] = item
@@ -1406,6 +2095,20 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				log("REQUEST POST " .. Router.display_path(path) .. " resolved (template skipped) state=" .. select(1, caller_state()))
 				return Promise.resolved({ status = 202, body = {} })
 			end
+			-- Crafting, mastery tier claims and blessing purchases (issues #8, #9).
+			if not url and method == "POST" and path == crafting_path then
+				local mutate, response, op = craft(options.body)
+				if not mutate then return denied(method, path, response) end
+				return save("REQUEST POST " .. Router.display_path(path) .. " op=" .. op, mutate, response)
+			end
+			local claim_tier = not url and method == "POST" and type(path) == "string" and path:sub(1, #tracks_prefix) == tracks_prefix
+			local blessing = not url and method == "PUT" and type(path) == "string" and path:sub(1, #traits_prefix) == traits_prefix
+			if claim_tier or blessing then
+				local mutate, response
+				if claim_tier then mutate, response = claim(path) else mutate, response = buy_blessing(path) end
+				if not mutate then return denied(method, path, response) end
+				return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, response)
+			end
 			local mutate = not url and store.enabled and write(method, path, options.body)
 			if not mutate then return denied(method, path) end
 			return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, { status = 200, body = {} })
@@ -1427,6 +2130,12 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			log("REQUEST GET " .. Router.display_path(path) .. " not found (404) state=" .. state)
 			return Promise.rejected({ code = 404, status = 404, description = "FullSoloOffline no progression entry" })
+		end
+		if not url and type(path) == "string" and path:match("^/data/crafting/items/") then
+			local response, problem = crafting_meta(path)
+			if not response then return denied(method, path, problem) end
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved(response)
 		end
 		if not url and type(path) == "string" and path:match("^/data/characters/name/") then
 			local response, problem = check_name(path)
@@ -1466,6 +2175,11 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		local route = key and owner ~= false
 			and (url and "url " or "title ") .. "GET " .. (owner and ("character=" .. owner .. " ") or "") .. key
 		local response = route and routes[route]
+		local derived = not response and not wrong_id and not url and owner == nil and type(path) == "string" and derived_route(path)
+		if derived then
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved(derived)
+		end
 		if wrong_id or not response or (url and path ~= catalogue_url) then
 			return denied(method, path)
 		end
@@ -1527,6 +2241,21 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			local id = selection()
 			local xp = REWARD_XP[level]
 			local amounts = { credits = REWARD_CREDITS[level], plasteel = materials.plasteel, diamantine = materials.diamantine }
+			-- FullSolo's mastery rule, not the server's (its mastery xp per mission is unobserved): the mastery
+			-- track of each weapon the operative holds in slot_primary and slot_secondary gains the operative's
+			-- mission xp, up to the track's last tier. Claimed tiers stay; the client claims them itself.
+			local raised = {}
+			local inventory = inventories(data, store.state, (index_created(store.state)))[id] or {}
+			for _, slot in ipairs({ "slot_primary", "slot_secondary" }) do
+				local item = type(inventory[slot]) == "string" and served_gear(inventory[slot])
+				local master = item and type(item.masterDataInstance) == "table" and catalogue[item.masterDataInstance.id]
+				local track = type(master) == "table" and type(master.parent_pattern) == "string" and track_by_pattern[master.parent_pattern]
+				if track and not raised[track.id] then
+					local track_xp, claimed = progress(track.id)
+					local limit = math.max(track_xp, track.tiers[#track.tiers].xpLimit)
+					raised[track.id] = { xp = math.min(track_xp + xp, limit), rewarded = claimed }
+				end
+			end
 			local granted
 			local ok = store:commit(function(draft)
 				granted = { credits = 0, plasteel = 0, diamantine = 0 }
@@ -1549,6 +2278,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				end
 				local progression = section(draft, "progression", id)
 				progression.currentXp = (progression.currentXp or captured_xp[id] or 0) + xp
+				for track_id, entry in pairs(raised) do
+					draft.mastery = draft.mastery or {}
+					draft.mastery[track_id] = entry
+				end
 			end)
 			if not ok then
 				log("REWARD failed (save write failed)")
@@ -1556,6 +2289,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			log("REWARD won challenge=" .. tostring(challenge) .. " credits=+" .. granted.credits .. " xp=+" .. xp
 				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine)
+			local count = 0
+			for _ in pairs(raised) do count = count + 1 end
+			if count > 0 then log("REWARD mastery tracks=" .. count .. " xp=+" .. xp) end
 			return true
 		end,
 	}

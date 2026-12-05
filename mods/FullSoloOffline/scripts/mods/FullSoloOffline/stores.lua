@@ -52,6 +52,10 @@ local UNLOCKS = "scripts/settings/weapon_unlock/weapon_unlock_settings"
 local TEMPLATES = "scripts/settings/equipment/weapon_templates/weapon_templates"
 local RANKS = "scripts/settings/item/rank_settings"
 local PROGRESSION_UNLOCKS = "scripts/settings/player/player_progression_unlocks"
+local RARITIES = "scripts/settings/item/rarity_settings"
+-- Expertise (items.lua:685-722): level = floor((total - 80) / 6), total the base_stats sum in hundredths
+-- (items.lua:660-683), at most 50 levels.
+local EXPERTISE_BASE, EXPERTISE_STEP, EXPERTISE_MAX = 80, 6, 50
 
 local function copy(value)
 	if type(value) ~= "table" then return value end
@@ -360,6 +364,139 @@ function Stores.new(require, new_id, now_ms)
 		local overrides = weapon_base(generator(seed), names, level)
 		if not overrides then return nil, "stat budget infeasible" end
 		return overrides
+	end
+
+	-- Crafting at Hadron (issue #8). The server's rolls and odds are unknown; these are FullSolo's rules on
+	-- the pools, ranks and generator above.
+	-- Perks a master's crafting draws from and the replace-perk view offers: the credits stores' perk
+	-- pools, weapons by item_type (melee_common or ranged_common), gadgets those fitting their
+	-- trait_restrictions. Nil for anything else.
+	function stores.perk_pool(catalogue, master_id)
+		local master, found = catalogue[master_id], catalogue_index(catalogue)
+		local kind = type(master) == "table" and master.item_type
+		if kind == "WEAPON_MELEE" then return found.melee end
+		if kind == "WEAPON_RANGED" then return found.ranged end
+		if kind == "GADGET" and type(master.trait_restrictions) == "table" then
+			return fitting(catalogue, found.gadget_perks, master.trait_restrictions)
+		end
+	end
+	-- Traits of a master: weapon blessings of traits/<trait_category>/, gadget inate traits fitting the
+	-- gadget's trait_restrictions. Nil for anything else.
+	function stores.trait_pool(catalogue, master_id)
+		local master, found = catalogue[master_id], catalogue_index(catalogue)
+		local kind = type(master) == "table" and master.item_type
+		if kind == "WEAPON_MELEE" or kind == "WEAPON_RANGED" then return found.traits[master.trait_category] end
+		if kind == "GADGET" and type(master.trait_restrictions) == "table" then
+			return fitting(catalogue, found.inate, master.trait_restrictions)
+		end
+	end
+	-- The itemLevel rating of one perk or trait at a rank (rank_settings.lua:17-68). Gadget traits add
+	-- none, as for the credits gadgets above. Nil without the game's rank settings.
+	function stores.rating(gadget, list, rank)
+		local ranks = setting(RANKS)
+		local entry = ranks and ranks[rank]
+		if type(entry) ~= "table" then return nil end
+		if list == "traits" and gadget then return 0 end
+		return entry[list == "traits" and "trait_rating" or "perk_rating"][gadget and "gadget" or "weapon"]
+	end
+
+	-- The overrides after a rarity upgrade, or nil and a reason without ids. The client allows it while
+	-- RaritySettings[rarity + 2] exists (crafting_mechanicus_settings.lua:72-93) and previews the new rarity's
+	-- perk and trait counts (rarity_settings.lua; :127-185). Missing slots are filled like the credits
+	-- stores fill them: perks of rank 3, weapon blessings of rank 1 or 2, a gadget inate trait of rank 3
+	-- valued baseItemLevel / 100; no id twice. itemLevel adds each new entry's rating.
+	function stores.upgraded(catalogue, master_id, overrides, seed)
+		local rarities = setting(RARITIES)
+		if not rarities or not setting(RANKS) then return nil, "game settings unavailable" end
+		local gadget = catalogue[master_id].item_type == "GADGET"
+		local rarity = overrides.rarity
+		if type(rarity) ~= "number" or not rarities[rarity + 2] then return nil, "rarity at maximum" end
+		local counts = rarities[rarity + 1][gadget and "gadget" or "weapon"]
+		local result = copy(overrides)
+		result.rarity, result.perks, result.traits = rarity + 1, result.perks or {}, result.traits or {}
+		local rng = generator(seed)
+		local function add(list, pool, entry)
+			local free = {}
+			for _, id in ipairs(pool or {}) do
+				local used = false
+				for _, held in ipairs(result[list]) do used = used or held.id == id end
+				if not used then free[#free + 1] = id end
+			end
+			if #free == 0 then return false end
+			entry.id = rng.pick(free)
+			result[list][#result[list] + 1] = entry
+			if type(result.itemLevel) == "number" then
+				result.itemLevel = result.itemLevel + stores.rating(gadget, list, entry.rarity)
+			end
+			return true
+		end
+		while #result.perks < counts.num_perks do
+			local rank = gadget and GADGET_PERK_RANK or WEAPON_PERK_RANK
+			if not add("perks", stores.perk_pool(catalogue, master_id), { rarity = rank }) then return nil, "perk pool exhausted" end
+		end
+		while #result.traits < counts.num_traits do
+			local entry = gadget and { rarity = INATE_RANK, value = (result.baseItemLevel or 0) / 100 }
+				or { rarity = rng.pick(TRAIT_RANKS) }
+			if not add("traits", stores.trait_pool(catalogue, master_id), entry) then return nil, "trait pool exhausted" end
+		end
+		return result
+	end
+
+	-- A weapon's expertise level, or nil without base_stats.
+	function stores.expertise_level(overrides)
+		local stats = overrides.base_stats
+		if type(stats) ~= "table" or #stats == 0 then return nil end
+		local sum = 0
+		for _, stat in ipairs(stats) do sum = sum + stat.value end
+		return math.max(0, math.floor((round(sum * 100) - EXPERTISE_BASE) / EXPERTISE_STEP))
+	end
+	-- The overrides at a higher expertise level, or nil and a reason without ids. The total rises to the
+	-- level's start; each added hundredth goes to a random stat below the 0.80 cap (weapon_stats.lua:94-100
+	-- reads 0-1; no captured stat exceeds 0.80). expertise_stat_increases accumulates the additions, as the
+	-- captured gear and the client's preview hold them (items.lua:1820-1880); baseItemLevel and itemLevel
+	-- rise by the added total, as captured gear holds baseItemLevel at the total.
+	function stores.expertised(overrides, level, seed)
+		local current = stores.expertise_level(overrides)
+		if not current then return nil, "no base stats" end
+		if type(level) ~= "number" or level ~= math.floor(level) or level <= current or level > EXPERTISE_MAX then
+			return nil, "invalid expertise level"
+		end
+		local result = copy(overrides)
+		local sum = 0
+		for _, stat in ipairs(result.base_stats) do sum = sum + stat.value end
+		local increase = EXPERTISE_BASE + EXPERTISE_STEP * level - round(sum * 100)
+		local added, open = {}, {}
+		for index, stat in ipairs(result.base_stats) do
+			added[index] = 0
+			if round(stat.value * 100) < STAT_MAX then open[#open + 1] = index end
+		end
+		local rng = generator(seed)
+		for _ = 1, increase do
+			if #open == 0 then return nil, "stat budget infeasible" end
+			local slot = rng.integer(1, #open)
+			local index = open[slot]
+			added[index] = added[index] + 1
+			if round(result.base_stats[index].value * 100) + added[index] >= STAT_MAX then table.remove(open, slot) end
+		end
+		local increases = result.expertise_stat_increases or {}
+		result.expertise_stat_increases = increases
+		for index, stat in ipairs(result.base_stats) do
+			if added[index] > 0 then
+				stat.value = stat.value + added[index] / 100
+				local entry
+				for _, held in ipairs(increases) do
+					if held.name == stat.name then entry = held end
+				end
+				if not entry then
+					entry = { name = stat.name, value = 0 }
+					increases[#increases + 1] = entry
+				end
+				entry.value = entry.value + added[index] / 100
+			end
+		end
+		result.baseItemLevel = (result.baseItemLevel or round(sum * 100)) + increase
+		if type(result.itemLevel) == "number" then result.itemLevel = result.itemLevel + increase end
+		return result
 	end
 
 	return stores

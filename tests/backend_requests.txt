@@ -1,0 +1,211 @@
+# Darktide-Source-Code e46b8926cfa3fa35503e4b80b15aab7a804314e4
+scripts/backend/account Account.get_boon_inventory: account(account) url(boons)
+scripts/backend/account Account.get: account(account) url()
+scripts/backend/account Account.set_data: account(account) url(/data/) path({}) method=PUT body data
+scripts/backend/account Account.get_data: account(account) url(/data/) path({})
+scripts/backend/account Account.get_account_name_by_account_id: url() path(/data/) path({}) path(/account/name) method=GET title({})
+scripts/backend/account Account.rename_account: account(account) url(/name) method=POST body accountName
+scripts/backend/account Account._get_migration_status: title({}) url(/data/) path({}) path(/account/migrations/status) has_pending is_blocking migrate_link latest_completed
+scripts/backend/account Account.check_and_run_migrations: title({}) method=POST migrations latest_completed latest_completed
+scripts/backend/account Account.get_statistics: url() path(/data/) path({}) path(/account/statistics/) path({}) title({})
+scripts/backend/characters Characters.equip_item_slot: account(characters) url({}) path(/inventory/) path({}) method=PUT body instanceId
+scripts/backend/characters Characters.equip_items_in_slots: instanceId slotId masterId slotId account(characters) url({}) path(/inventory/) method=PUT body
+scripts/backend/characters Characters.unequip_slots: account(characters) url({}) path(/inventory/) path({}) method=DELETE
+scripts/backend/characters Characters.equip_master_items_in_slots: masterId slotId account(characters) url({}) path(/inventory/) method=PUT body
+scripts/backend/characters Characters.create: account(characters) url() method=POST body newCharacter
+scripts/backend/characters Characters.transform: account(characters) url({}) path(/operations) path(/transform) method=PUT body
+scripts/backend/characters Characters.fetch_operations: title(/data/characters/operations) method=GET
+scripts/backend/characters Characters.get_character_stats: account(characters) url({}) path(/statistics/) path({})
+scripts/backend/characters Characters.fetch_account_character: account(characters) url({}) query(includeInventoryDetails) query(includeProgressionDetails)
+scripts/backend/characters Characters.fetch: account(characters) url({})
+scripts/backend/characters Characters.delete_character: account(characters) url({}) method=DELETE
+scripts/backend/characters Characters._pop_data_queue: account(characters) url({}) path(/data/{}) method=PUT body data account(characters) url({}) path(/data/{})
+scripts/backend/characters Characters.check_name: url(/data/characters/name/{}/check) query(nameType) query(archetype) title({}) method=GET
+scripts/backend/commendations Commendations.get_commendations: account(account) url(commendations) query(includeAll) query(includeStats)
+scripts/backend/commendations Commendations.delete_commendations: url() path(/data/{}/account/commendations) title({}) method=DELETE
+scripts/backend/commendations Commendations.init_commendation_score: url() path(/data/{}/account/commendations/score) title({}) method=POST
+scripts/backend/commendations Commendations.bulk_update_commendations: url() path(/commendations) title({}) method=PATCH body
+scripts/backend/contracts Contracts.get_current_contract: account(characters) url({}) path(/contracts/current) query(createIfMissing)
+scripts/backend/contracts Contracts.get_current_task: account(characters) url({}) path(/contracts/current/tasks/{})
+scripts/backend/contracts Contracts.complete_contract: account(characters) url({}) path(/contracts/current/complete) method=POST
+scripts/backend/contracts Contracts.reroll_task: account(characters) url({}) path(/contracts/current/tasks/) path({}) query(lastTransactionId) method=DELETE
+scripts/backend/crafting _send_crafting_operation: account(account) url(/crafting) method=POST body
+scripts/backend/crafting Crafting.refresh_crafting_costs: title({}) url(/data/account/crafting/costs) weapon gadget
+scripts/backend/crafting Crafting.get_item_crafting_metadata: title({}) url(/data/crafting/items/) path({}) path(/meta)
+scripts/backend/crafting Crafting.trait_sticker_book: account(account) url(/traits/) path({})
+scripts/backend/crafting Crafting.all_trait_sticker_book: account(account) url(/traits/)
+scripts/backend/crafting Crafting.upgrade_weapon_rarity: _send_crafting_operation() op=upgradeWeaponRarity gearId
+scripts/backend/crafting Crafting.upgrade_gadget_rarity: _send_crafting_operation() op=upgradeGadgetRarity gearId
+scripts/backend/crafting Crafting.extract_trait_from_weapon: _send_crafting_operation() op=extractTrait traitType=traits gearId traitIndex
+scripts/backend/crafting Crafting.extract_perk_from_weapon: _send_crafting_operation() op=extractTrait traitType=perks gearId traitIndex
+scripts/backend/crafting Crafting.replace_trait_in_weapon: _send_crafting_operation() op=replaceTrait traitType=traits gearId traitIndex traitId traitTier
+scripts/backend/crafting Crafting.replace_perk_in_weapon: _send_crafting_operation() op=replaceTrait traitType=perks gearId traitIndex traitId traitTier
+scripts/backend/crafting Crafting.reroll_perk_in_item: _send_crafting_operation() op=rerollPerk gearId perkIndex itemType
+scripts/backend/crafting Crafting.fuse_traits: _send_crafting_operation() op=fuseTraits traitIds characterId
+scripts/backend/crafting Crafting.add_weapon_expertise: _send_crafting_operation() op=addExpertise gearId newLevel
+scripts/backend/crafting Crafting.extract_weapon_mastery: _send_crafting_operation() op=extractMastery gearIds trackId
+scripts/backend/crafting Crafting.refresh_traits_mastery_costs: title({}) url(/data/crafting/costs/traits/purchase)
+scripts/backend/crafting Crafting.refresh_sacrifice_mastery_costs: title({}) url(/data/crafting/settings/mastery)
+scripts/backend/dlc_license DLCLicense.licensed_products_get: url() path(/store/) path({}) path(/licenses) query(platform) query({}) title({}) method=GET error_code=failed_dlc_license_check_backend error
+scripts/backend/dlc_license DLCLicense.licensed_products_update: url() path(/store/) path({}) path(/licenses) error_code=failed_dlc_license_check_engine error error_code=failed_dlc_license_check_engine error title({}) method=POST body headers error_code=failed_dlc_license_check_backend error
+scripts/backend/expedition Expedition.reset: url() path(/data/) path({}) path(/expedition/reset/) path({}) title({}) method=DELETE
+scripts/backend/expedition Expedition.settings_by_template: url() path(/data/expedition/settings/) path({}) query(nodeId) query(version) title({}) method=GET
+scripts/backend/game_settings GameSettings.get: title({}) url({})
+scripts/backend/gameplay_session GameplaySession._poll_for_end_of_round_internal: title({})
+scripts/backend/gameplay_session GameplaySession.fetch: title(/gameplay/sessions/{})
+scripts/backend/gameplay_session GameplaySession.remaining_solo_rewards: title({}) url(/data/) path({}) path(/account/untrusted/state)
+scripts/backend/gameplay_session GameplaySession.fetch_server_details: title(/gameplay/sessions/{}/serverdetails)
+scripts/backend/gameplay_session GameplaySession.create: info serverDetails type=dedicated properties serverId ipAddress title(/gameplay/sessions) method=POST body
+scripts/backend/gameplay_session GameplaySession.update: info participants kickedParticipants backfillWanted matchmakingConfigName kicked_participants_count backfill_wanted title(/gameplay/sessions/{}/update) method=POST body
+scripts/backend/gameplay_session GameplaySession.complete: info participants missionResult matchmakingConfigName title(/gameplay/sessions/{}/complete) method=POST body
+scripts/backend/gameplay_session GameplaySession.get_config: title(/gameplay/config/sessions)
+scripts/backend/gameplay_session _events_batched: title({}) method=POST body updates
+scripts/backend/gameplay_session GameplaySession.events: sessionId from _events_batched() _events_batched()
+scripts/backend/gameplay_session GameplaySession.lock: title(/gameplay/sessions/lock) method=PUT body category lockState participants
+scripts/backend/gear Gear.fetch_by_id: account(account) url(/gear/) path({})
+scripts/backend/gear Gear.fetch_paged: url() path(/v2/data/) path({}) path(/account/gear) query(limit) query(slots) title({})
+scripts/backend/gear Gear.delete_gear: title({}/{}) method=DELETE
+scripts/backend/gear Gear.delete_gear_batch: op=delete gearId title({}) method=POST body operations
+scripts/backend/gear Gear.create: title({}) method=POST body characterId slots masterDataInstance id overrides
+scripts/backend/gear Gear.set_traits: account(account) url(/gear/) path({}) path(/overrides/bound_traits) method=PUT body data
+scripts/backend/gear Gear.attach_item_as_override: method=PUT body account(account) url(/gear/) path({}) path(/overrides/) path({})
+scripts/backend/global_stats GlobalStats.get_category: title({})
+scripts/backend/havoc Havoc.latest: url() path(/data/) path({}) path(/havoc) path(/latest) method=GET title({})
+scripts/backend/havoc Havoc.summary: url() path(/data/) path({}) path(/havoc) path(/summary) method=GET title({}) id rank state blueprint
+scripts/backend/havoc Havoc.fetch_paged_history: url() path(/data/) path({}) path(/havoc/status/) path({}) path(/history) query(limit) title({})
+scripts/backend/havoc Havoc.sync: url() path(/data/) path({}) path(/havoc) path(/synchronize) method=PUT title({}) highest_rank rewards
+scripts/backend/havoc Havoc.status_by_id: url() path(/data/) path({}) path(/havoc/status/) path({}) method=GET title({}) havoc_status rewards havoc_stats
+scripts/backend/havoc Havoc.eligible: url() path(/data/) path({}) path(/havoc) path(/eligible) method=GET title({}) eligible status_code
+scripts/backend/havoc Havoc.refresh_settings: url() path(/data) path(/havoc) path(/settings) method=GET title({}) min_participants normal auric min_gap max_gap rate_multiplier
+scripts/backend/havoc Havoc.personal_mission: url() path(/data/) path({}) path(/account/missions/) path({}) method=GET title({})
+scripts/backend/havoc Havoc.delete_personal_mission: url() path(/data/) path({}) path(/account/missions/) path({}) method=DELETE title({})
+scripts/backend/havoc Havoc.reject_order: url() path(/data/) path({}) path(/havoc/orders/) path({}) method=DELETE title({})
+scripts/backend/hordes Hordes._get_horde_settings: url(/data/horde/settings) title({})
+scripts/backend/hub_session HubSession.fetch_server_details: title(/hub/sessions/{}/serverdetails)
+scripts/backend/hub_session HubSession.update: status jwtSignKeyId connectionInfo fleetId timeAtUtilized deploymentId connectedParticipants sortedSetKey title(/hub/sessions/{}/update) method=POST body
+scripts/backend/hub_session HubSession.get_hub_config: title(/hub/config)
+scripts/backend/immaterium Immaterium.fetch_connection_info: title(/immaterium/connectioninfo) method=GET
+scripts/backend/mailbox _patch_mail: title({}) url({}) method=PATCH body
+scripts/backend/mailbox MailBox.get_mail_paged: account(characters) url({}) path(/mail) query(source) query(includeUnreadGlobal) query(includeTranslation) query(limit) account(account) url(/mail) query(source) query(includeUnreadGlobal) query(includeTranslation) query(limit)
+scripts/backend/mailbox MailBox.mark_mail_read_and_claimed: _patch_mail() claimed read rewardIndex
+scripts/backend/mailbox MailBox.mark_mail_read: _patch_mail() read
+scripts/backend/mailbox MailBox.mark_mail_unread: _patch_mail() read
+scripts/backend/mailbox MailBox.mark_mail_claimed: _patch_mail() claimed rewardIndex
+scripts/backend/master_data MasterData._get_items_from_backend: url_request({}) require_auth response_timeout_seconds url_request({}) require_auth response_timeout_seconds
+scripts/backend/master_data MasterData._get_items_metadata: title(/master-data/meta/items) version url
+scripts/backend/mastery Mastery.purchase_trait: url() path(/data/) path({}) path(/account/) path(traits/) path({}) path(/) path({}) path(/tiers/) path({}) method=PUT title({})
+scripts/backend/mastery Mastery.switch_mark: url() path(/data/) path({}) path(/account) path(/gear/) path({}) method=PATCH body mdi title({})
+scripts/backend/matchmaker Matchmaker.fetch_queue_ticket_hub: title(/matchmaker/queueticket) method=POST body
+scripts/backend/matchmaker Matchmaker.fetch_queue_ticket_mission: title(/matchmaker/queueticket) method=POST body
+scripts/backend/matchmaker Matchmaker.fetch_queue_ticket_mission_hotjoin: title(/matchmaker/queueticket) method=POST body
+scripts/backend/matchmaker Matchmaker.fetch_queue_ticket_single_player: title(/matchmaker/queueticket) method=POST body
+scripts/backend/matchmaker Matchmaker.start: queueTickets title(/matchmaker/start) method=POST body
+scripts/backend/matchmaker Matchmaker.status: title(/matchmaker/sessions/{})
+scripts/backend/matchmaker Matchmaker.cancel: title(/matchmaker/sessions/{}/cancel)
+scripts/backend/mission_board MissionBoard.fetch_mission: title({}/{})
+scripts/backend/mission_board MissionBoard.fetch: title({})
+scripts/backend/mission_board MissionBoard.create_mission: none none=test title({}/create) method=POST body mission
+scripts/backend/mission_board MissionBoard.get_rewards: title({}/rewards) method=GET
+scripts/backend/mission_board MissionBoard.get_campaigns: url() path(/data/campaigns) method=GET title({})
+scripts/backend/mission_board MissionBoard.get_unlocked_missions: url() path(/data/) path({}) path(/characters/) path({}) path(/access) method=GET title({})
+scripts/backend/mission_board MissionBoard.get_difficulty_progress: url() path(/data/) path({}) path(/characters/) path({}) path(/difficulty) method=GET title({})
+scripts/backend/mission_board MissionBoard.is_character_eligible_to_skip_campaign: url() path(/data/) path({}) path(/characters/) path({}) path(/campaigns/player-journey/skip) method=GET title({})
+scripts/backend/mission_board MissionBoard.skip_and_unlock_campaign: url() path(/data/) path({}) path(/characters/) path({}) path(/campaigns/player-journey/skip) method=POST body player_journey_option_popup title({})
+scripts/backend/mission_happenings MissionHappenings.fetch_current: title(/mission-event)
+scripts/backend/mission_happenings MissionHappenings.fetch_all_happenings: title(/mission-events)
+scripts/backend/orders Orders.order_by_id: url() path(/data/) path({}) path(/orders/) path({}) method=GET title({})
+scripts/backend/orders Orders.orders_by_order_type: url() path(/data/) path({}) path(/orders/) path(type/) path({}) method=GET title({})
+scripts/backend/orders Orders.join_personal_mission: url() path(/data/) path({}) path(/account) path(/missions/) path({}) path(/data) method=POST body type=playerJoin accountId title({})
+scripts/backend/orders Orders.activate_order_by_id: url() path(/data/) path({}) path(/orders/) path({}) path(/activate) method=POST body participants title({})
+scripts/backend/orders Orders.check_ongoing_missions: url() path(/data/) path({}) path(/account) path(/missions) method=GET title({})
+scripts/backend/platform/external_payment_platform_base ExternalPaymentPlatformBase.payment_options: url() path(/store/) path({}) path(/payment-options) query(language) title({})
+scripts/backend/platform/external_payment_platform_base ExternalPaymentPlatformBase.reconcile_dlc: url() path(/store/) path({}) path(/dlc/reconcile) query(platform) title({}) method=POST headers body productIds error
+scripts/backend/platform/external_payment_platform_base ExternalPaymentPlatformBase.get_options: error=empty_store offers platform_offers title({}) layout
+scripts/backend/platform/external_payment_platform_playstation ExternalPaymentPlatformPlaystation.reconcile_pending_txns: url() path(/store/) path({}) path(/payments/reconcile) query(platform) title({}) method=POST headers
+scripts/backend/platform/external_payment_platform_playstation ExternalPaymentPlatformPlaystation.reconcile_account_entitlements: url() path(/store/) path({}) path(/entitlements/reconcile) query(platform) title({}) method=POST
+scripts/backend/platform/external_payment_platform_playstation ExternalPaymentPlatformPlaystation.get_entitlement: url() path(/store/) path({}) path(/psn/entitlement) query(platform) query(entitlementId) title({}) method=GET headers error
+scripts/backend/platform/external_payment_platform_playstation ExternalPaymentPlatformPlaystation.init_txn: url() path(/store/) path({}) path(/payments) query(platform) title({}) method=POST body paymentOptionId
+scripts/backend/platform/external_payment_platform_playstation ExternalPaymentPlatformPlaystation.finalize_txn: url() path(/store/) path({}) path(/payments/) path({}) query(platform) title({}) method=POST body placeholder= headers
+scripts/backend/platform/external_payment_platform_playstation ExternalPaymentPlatformPlaystation.fail_txn: url() path(/store/) path({}) path(/payments/) path({}) query(platform) title({}) method=DELETE error
+scripts/backend/platform/external_payment_platform_steam ExternalPaymentPlatformSteam.reconcile_pending_txns: url() path(/store/) path({}) path(/payments/reconcile) query(platform) title({}) method=POST headers
+scripts/backend/platform/external_payment_platform_steam ExternalPaymentPlatformSteam.reconcile_account_entitlements: url() path(/store/) path({}) path(/entitlements/reconcile) query(platform) title({}) method=POST
+scripts/backend/platform/external_payment_platform_steam ExternalPaymentPlatformSteam.init_txn: url() path(/store/) path({}) path(/payments) query(platform) title({}) method=POST body paymentOptionId
+scripts/backend/platform/external_payment_platform_steam ExternalPaymentPlatformSteam.finalize_txn: url() path(/store/) path({}) path(/payments/) path({}) query(platform) title({}) method=POST body placeholder= headers
+scripts/backend/platform/external_payment_platform_steam ExternalPaymentPlatformSteam.fail_txn: url() path(/store/) path({}) path(/payments/) path({}) query(platform) title({}) method=DELETE error
+scripts/backend/platform/external_payment_platform_xbox get_account_status: url() path(/store/) path({}) path(/status) query(platform) title({})
+scripts/backend/platform/external_payment_platform_xbox update_user_id: title({}) url() path(/store/) path({}) path(/xbox/token/accessToken) query(type) title({}) url() path(/store/) path({}) path(/xbox/token/) path({}) method=PUT body token
+scripts/backend/platform/external_payment_platform_xbox ExternalPaymentPlatformXbox.update_account_store_status: get_account_status() update_user_id() update_user_id()
+scripts/backend/platform/external_payment_platform_xbox ExternalPaymentPlatformXbox.reconcile_pending_txns: url() path(/store/) path({}) path(/payments/reconcile) query(platform) title({}) method=POST headers
+scripts/backend/platform/external_payment_platform_xbox ExternalPaymentPlatformXbox.reconcile_account_entitlements: url() path(/store/) path({}) path(/entitlements/reconcile) query(platform) title({}) method=POST
+scripts/backend/platform/external_payment_platform_xbox ExternalPaymentPlatformXbox.init_txn: url() path(/store/) path({}) path(/payments) query(platform) title({}) method=POST body paymentOptionId
+scripts/backend/platform/external_payment_platform_xbox ExternalPaymentPlatformXbox.finalize_txn: url() path(/store/) path({}) path(/payments/) path({}) query(platform) title({}) method=POST body placeholder= headers
+scripts/backend/platform/external_payment_platform_xbox ExternalPaymentPlatformXbox.fail_txn: url() path(/store/) path({}) path(/payments/) path({}) query(platform) title({}) method=DELETE error
+scripts/backend/player_rewards PlayerRewards.get_rewards_by_source_paged: account(account) url(/rewards/) path({}) query(limit)
+scripts/backend/player_rewards PlayerRewards.claim_bundle_reward: url() path(/data/) path({}) path(/account/rewards/) rewardIds path({}) method=PUT body title({})
+scripts/backend/player_survey PlayerSurvey.get_account_surveys: url() path(/data/) path({}) path(/surveys/) title({}) method=GET
+scripts/backend/player_survey PlayerSurvey.get_survey: url() path(/data/) path({}) path(/surveys/) path({}) title({}) method=GET
+scripts/backend/player_survey PlayerSurvey.submit_survey: url() path(/data/) path({}) path(/surveys/) path({}) title({}) method=POST body
+scripts/backend/progression Progression.get_xp_table: title({}) url(/data/experience-table/) path({})
+scripts/backend/progression Progression.get_progression: url({}) path(/) path({}) account(progression)
+scripts/backend/progression Progression.get_entity_type_progression: account(progression) url()
+scripts/backend/progression Progression.get_all_progression: account(progression) url()
+scripts/backend/progression Progression.level_up: url({}) path(/) path({}) path(/level/) path({}) method=PUT body placeHolder=might need something account(progression)
+scripts/backend/region_latency RegionLatency.matchmaker_regions: title(/matchmaker/regions) method=GET fast region reefs pingTarget jitter min max avg median diff_min_max sent lost region reefs latency title(/matchmaker/preferredreef) method=POST body latencyList region_latencies preferred_reef
+scripts/backend/schemas Schemas.fetch: title(/schemas)
+scripts/backend/social Social.fetch_friends: title({})
+scripts/backend/social Social.send_friend_request: account(friends) url({}) path(/invite)
+scripts/backend/social Social.unfriend_player: account(friends) url({})
+scripts/backend/social Social.get_fatshark_id: title({})
+scripts/backend/social Social.get_account_by_fatshark_id: title({})
+scripts/backend/social Social.fetch_recently_played: account(characters) url({}) path(/recentlyplayed)
+scripts/backend/social Social.fetch_blocked_accounts: title({})
+scripts/backend/social Social.add_blocked_account: account(block) url({})
+scripts/backend/social Social.remove_blocked_account: account(block) url({})
+scripts/backend/social Social.suggested_names_by_archetype: url() path(/social/names/) path({}) query(gender) query(planet) title({})
+scripts/backend/social Social.fetch_group_finder_tags: url() path(/social) path(/groupfinder) path(/tags) title({})
+scripts/backend/store Store._get_storefront: url() path(/store/storefront/) path({}) query(accountId) query(characterId) query(personal) title({})
+scripts/backend/tracks Tracks.get_all_tracks_state: url() path(/data/) path({}) path(/trackstate/) title({})
+scripts/backend/tracks Tracks.get_track_state: url() path(/data/) path({}) path(/trackstate) path(/) path({}) query(errorOnEmpty) title({})
+scripts/backend/tracks Tracks.get_track: url() path(/tracks/) path({}) title({})
+scripts/backend/tracks Tracks.claim_track_tier: url() path(/data/) path({}) path(/tracks/) path({}) path(/tiers/) path({}) method=POST title({})
+scripts/backend/tracks Tracks.claim_track_tier_reward: url() path(/data/) path({}) path(/tracks/) path({}) path(/tiers/) path({}) path(/reward/) path({}) method=POST title({})
+scripts/backend/tracks Tracks.modify_track_account_state: url() path(/data/) path({}) path(/tracks/) path({}) method=PATCH body xp title({})
+scripts/backend/tracks Tracks.get_event_tracks: url() path(/tracks) path(/category) path(/event) title({})
+scripts/backend/tracks Tracks.get_masteries_tracks: url() path(/tracks) path(/category) path(/mastery) title({})
+scripts/backend/tracks Tracks.get_expeditions_tracks: url() path(/tracks) path(/category) path(/expedition) title({})
+scripts/backend/tracks Tracks.get_graph_track_layout: url() path(/tracks/) path({}) path(/graph/layout) title({})
+scripts/backend/tracks Tracks.claim_track_node: url() path(/data/) path({}) path(/tracks/) path({}) path(/nodes/) path({}) method=POST title({})
+scripts/backend/tracks Tracks.claim_track_node_reward: url() path(/data/) path({}) path(/tracks/) path({}) path(/nodes/) path({}) path(/reward/) path({}) method=POST title({})
+scripts/backend/tracks Tracks.get_claimable_track_nodes: url() path(/data/) path({}) path(/tracks/) path({}) path(/claimable-nodes) method=GET title({})
+scripts/backend/tracks Tracks.get_track_data_by_type: url() path(/data/) path({}) path(/account/tracks/) path({}) path(/data/) path({}) method=GET title({})
+scripts/backend/tracks Tracks.set_track_data_by_type: url() path(/data/) path({}) path(/account/tracks/) path({}) path(/data/) path({}) method=PUT body title({})
+scripts/backend/tracks Tracks.get_track_statistics_by_type: url() path(/data/) path({}) path(/account/tracks/) path({}) path(/statistics/) path({}) method=GET title({})
+scripts/backend/tracks Tracks.set_track_statistics_by_type: url() path(/data/) path({}) path(/account/tracks/) path({}) path(/statistics/) path({}) method=PUT body title({})
+scripts/backend/tracks Tracks.set_event_track_data: url() path(/data/) path({}) path(/events/) path({}) method=POST body title({})
+scripts/backend/utilities/offer Offer.reject: url() path(/store/storefront/) path({}) path(/offers/) path({}) query(accountId) query(characterId) title({}) method=DELETE
+scripts/backend/utilities/offer Offer.make_purchase: storeName catalogId priceId offerId characterId latestTransactionId ownedSkus url() path(/store/) path({}) path(/wallets/) path({}) path(/purchases) title({}) method=POST body
+scripts/backend/utilities/store_front StoreFront.get_config: title({}) title({})
+scripts/backend/version_check VersionChecker.status: title({}) url({}) query(svnRev) query(gameVersion) query(platform)
+scripts/backend/wallet Wallet.get_currency_configuration: title(/store/currencies) method=GET
+scripts/backend/wallet Wallet.character_wallets: account(characters) url() path({}) path(/wallets)
+scripts/backend/wallet Wallet.account_wallets: account(account) url() path(wallets)
+scripts/backend/wintracks _patch_wintrack: account(characters) url({}) path(/wintracks/) path({}) method=PATCH body
+scripts/backend/wintracks Wintracks.set_wintrack_active_state: _patch_wintrack() active
+scripts/backend/wintracks Wintracks.get_wintracks_state: url() path(/data/) path({}) path(/wintrackstate) title({})
+scripts/backend/wintracks Wintracks.get_wintrack: url() path(/wintracks/) path({}) title({})
+scripts/foundation/managers/backend/backend_manager BackendManager.update: error title({}) text
+scripts/foundation/managers/backend/backend_manager BackendManager.title_request: error title({}) retry_count path options should_cache operation_identifier start_time
+scripts/foundation/managers/backend/backend_manager BackendManager.url_request: error url_request({})
+scripts/foundation/managers/backend/backend_manager BackendManager.sync_time: error title(/data/time)
+scripts/foundation/managers/backend/backend_manager BackendManager.update_backend_settings: title({}) url(/gameplay/config/sessions)
+scripts/foundation/managers/backend/utilities/backend_utilities page_from_link: title({})
+scripts/foundation/managers/backend/utilities/backend_utilities page_from_hal_link: page_from_link()
+scripts/foundation/managers/backend/utilities/backend_utilities BackendUtilities.fetch_embedded_links: title({})
+scripts/foundation/managers/backend/utilities/backend_utilities BackendUtilities.wrap_paged_response: items page_size has_prev prev_page page_from_hal_link() page_from_link() has_next next_page page_from_hal_link() first_page page_from_hal_link()
+scripts/foundation/managers/backend/utilities/backend_utilities BackendUtilities.make_account_title_request: title({})
+scripts/foundation/managers/backend/utilities/backend_utilities _fetch_root: title(/{}) body _links self href=/data characters href={accountSub}/characters templated progression href={accountSub}/progression templated account href={accountSub}/account templated
+scripts/foundation/managers/backend/utilities/backend_utilities BackendUtilities.build_account_path: _fetch_root() accountSub
+scripts/managers/account/psn_block_users_states_manager PsnBlockUsersStatesManager.fetch_block_users_states: title({}) method=POST headers body platformIds
+scripts/managers/chat/chat_manager ChatManager._get_vivox_token: url() path(/social/) path({}) path(/chat) path(/login) method=GET title({}) account_id vivox_token
+scripts/managers/url_loader/url_loader_manager UrlLoaderManager.load_texture: reason time url_request({}) require_auth
+scripts/ui/views/report_player_view/report_player_view ReportPlayerView._send_report: sessionId reporterId reporteeId category message partyMemberIds serverType url() path(/playerreports) method=POST body title({})

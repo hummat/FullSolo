@@ -1309,12 +1309,19 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end, { status = 200, body = { character = copy(entry.character), characterId = id } }
 	end
 	-- characters.lua:402-419 GET /data/characters/name/<url-encoded>/check?archetype=<name>, read as
-	-- body.permitted (character_appearance_view.lua:1838-1851). Companion names (nameType) are denied.
+	-- body.permitted (character_appearance_view.lua:1838-1851). The companion name check sends
+	-- ?nameType=comp alone (profiles_service.lua:234-235); other nameType values are denied.
 	local function check_name(path)
 		local encoded, archetype = path:match("^/data/characters/name/([^/?]+)/check%?archetype=([%w_]+)$")
-		local name = creation and creation.decode_name(encoded)
+		local companion_encoded = not encoded and path:match("^/data/characters/name/([^/?]+)/check%?nameType=comp$")
+		local name = creation and creation.decode_name(encoded or companion_encoded)
 		if not name then return nil, "unsupported name check" end
-		local permitted, problem = creation.name_permitted(name, archetype)
+		local permitted, problem
+		if encoded then
+			permitted, problem = creation.name_permitted(name, archetype)
+		else
+			permitted, problem = creation.companion_name_permitted(name)
+		end
 		if permitted == nil then return nil, problem end
 		return { status = 200, body = { permitted = permitted } }
 	end

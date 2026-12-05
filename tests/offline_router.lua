@@ -714,6 +714,8 @@ template_entry("character_access", "/access", { access = { { type = "campaign", 
 template_entry("character_difficulty", "/difficulty", { difficulty = { current = { challenge = 2 } } })
 template_entry("character_journey_skip", "/campaigns/player-journey/skip", { skippable = true })
 creating_data.characters.characters[2].inventory.slot_insignia = "gear-5"
+-- The template operative is an Arbites, which shows the account owns the adamant DLC.
+creating_data.characters.characters[2].archetype = "adamant"
 local creating_items = creating_data.gear_page_b._embedded.items
 creating_items[#creating_items + 1] = { uuid = "gear-5", slots = { "slot_insignia" }, masterDataInstance = { id = "insignia" } }
 local masters = creating_data.master_items_download
@@ -724,14 +726,18 @@ masters.tattoo = { slots = { "slot_body_tattoo" } }
 masters.melee = { slots = { "slot_primary" }, weapon_template = "melee_template" }
 masters.ranged = { slots = { "slot_secondary" }, weapon_template = "ranged_template" }
 -- The game tables creation reads through require: archetypes.lua:6-24 (breed, name_input.max_length,
--- requires_dlc), weapon_unlock_settings.lua:14-31 ([archetype][level] master ids), weapon template base_stats.
+-- requires_dlc, companion_name_input.max_length), weapon_unlock_settings.lua:14-31 ([archetype][level]
+-- master ids), weapon template base_stats.
 local game_tables = {
 	["scripts/settings/archetype/archetypes"] = {
 		veteran = { breed = "human", name_input = { max_length = 6 } },
 		broker = { breed = "human", name_input = { max_length = 6 }, requires_dlc = "broker" },
+		-- adamant_archetype.lua:25 breed, :39 requires_dlc, :86-88 name_input, :90-92 companion_name_input.
+		adamant = { breed = "human", name_input = { max_length = 18 }, companion_name_input = { max_length = 15 },
+			requires_dlc = "adamant" },
 	},
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = {
-		veteran = { { "melee", "ranged" } }, broker = { { "melee", "ranged" } },
+		veteran = { { "melee", "ranged" } }, broker = { { "melee", "ranged" } }, adamant = { { "melee", "ranged" } },
 	},
 	["scripts/settings/equipment/weapon_templates/weapon_templates"] = {
 		melee_template = { base_stats = { a = {}, b = {}, c = {}, d = {} } }, ranged_template = { base_stats = { x = {} } },
@@ -752,7 +758,16 @@ end
 check(name_check("Ab%20cd", "veteran").value.body.permitted == true, "valid name not permitted")
 check(name_check("Abcdefg", "veteran").value.body.permitted == false, "overlong name permitted")
 rejected(name_check("Abc", "unknown"), "name check for an unknown archetype answered")
-rejected(creating:title_request("/data/characters/name/Abc/check?nameType=comp&archetype=veteran"), "companion name check answered")
+-- The companion name check sends nameType=comp alone (profiles_service.lua:234-235) and is held to the
+-- largest companion name limit, in UTF-8 characters.
+local function companion_check(name)
+	return creating:title_request("/data/characters/name/" .. name .. "/check?nameType=comp")
+end
+check(companion_check(string.rep("%C3%84", 15)).value.body.permitted == true, "valid companion name not permitted")
+check(companion_check(string.rep("a", 16)).value.body.permitted == false, "overlong companion name permitted")
+rejected(creating:title_request("/data/characters/name/Abc/check?nameType=comp&archetype=veteran"),
+	"companion name check with an archetype answered")
+rejected(creating:title_request("/data/characters/name/Abc/check?nameType=other"), "unknown name type answered")
 local function new_character(changes)
 	local request = { id = "client-guid", archetype = "veteran", name = "Ab cd", gender = "male", selected_voice = "voice",
 		character_height = 1, breed = "human", career = {}, abilities = { combat_ability = "x" },
@@ -773,7 +788,11 @@ for message, changes in pairs({
 	["requested weapon"] = { inventory = { slot_primary = { id = "melee" } } },
 	["uncaptured DLC archetype"] = { archetype = "broker" },
 	["overlong name"] = { name = "Abcdefg" },
-	["unknown field"] = { companion = {} },
+	["cryptic voice effects"] = { voice_effects = {} },
+	["companion on a non-companion archetype"] = { companion = { name = "Rex" } },
+	["empty companion name"] = { archetype = "adamant", companion = { name = "" } },
+	["overlong companion name"] = { archetype = "adamant", companion = { name = string.rep("a", 16) } },
+	["extra companion field"] = { archetype = "adamant", companion = { name = "Rex", serial_number = 1 } },
 }) do
 	rejected(create(creating, changes), "creation accepted: " .. message)
 end
@@ -783,7 +802,7 @@ check(made.state == "fulfilled" and made.value.status == 200, "valid creation re
 local created_id = made.value.body.characterId
 local made_character = made.value.body.character
 check(created_id ~= "client-guid" and made_character.id == created_id and made_character.name == "Ab cd"
-	and made_character.vocation == nil, "creation response malformed")
+	and made_character.vocation == nil and made_character.companion == nil, "creation response malformed")
 -- Served afterwards: the list, the gear page with starters and template cosmetics, and the journey GETs.
 local listed = creating:title_request("/fixture/characters").value.body.characters
 check(#listed == 3 and listed[3].id == created_id, "created operative not listed")
@@ -836,15 +855,26 @@ for name, path in pairs(track_paths) do
 end
 reward(creating, 1)
 leveled(creating, created_id, 2, 2000, 1000, 1000, "created operative not leveled")
+-- An Arbites keeps its companion's name; serial_number stays server-only.
+local arbites = create(creating, { archetype = "adamant", companion = { name = "Rex" } })
+check(arbites.state == "fulfilled" and arbites.value.body.character.companion.name == "Rex", "Arbites creation refused")
+local arbites_id = arbites.value.body.characterId
 check(Router.validate_state(creating_data, creating_store.state, creation), "created save refused on reload")
 -- A fresh router over the saved state (a cold restart) still serves it.
 local restarted_store = mock_store(true, creating_data, creation)
 restarted_store.state = Router.copy(creating_store.state)
 local restarted = Router.new(creating_data, creating_manifest, Promise, log, caller_state, restarted_store, creation)
 assert(restarted)
-check(restarted:title_request("/fixture/characters").value.body.characters[3].id == created_id
-	and restarted:title_request("/fixture/account_core").value.body.data[1].value.selected_character == created_id,
-	"created operative lost on restart")
+local function listed_by_id(target, id)
+	for _, entry in ipairs(target:title_request("/fixture/characters").value.body.characters) do
+		if entry.id == id then return entry end
+	end
+end
+check(listed_by_id(restarted, created_id) and restarted:title_request("/fixture/account_core").value.body.data[1].value
+	.selected_character == created_id, "created operative lost on restart")
+local listed_arbites = listed_by_id(restarted, arbites_id)
+check(listed_arbites and listed_arbites.companion.name == "Rex" and listed_arbites.companion.serial_number == nil,
+	"created companion lost on restart")
 -- Tampered saves: foreign gear in a created inventory, a taken id, or no creation rules.
 local tampered = Router.copy(creating_store.state)
 tampered.created[created_id].character.inventory.slot_primary = "gear-1"
@@ -853,6 +883,9 @@ tampered = Router.copy(creating_store.state)
 tampered.created[other_id] = tampered.created[created_id]
 tampered.created[created_id] = nil
 check(not Router.validate_state(creating_data, tampered, creation), "created operative reusing a captured id accepted")
+tampered = Router.copy(creating_store.state)
+tampered.created[arbites_id].character.companion.serial_number = 7
+check(not Router.validate_state(creating_data, tampered, creation), "created companion with extra fields accepted")
 check(not Router.validate_state(creating_data, creating_store.state), "created operatives accepted without creation rules")
 -- characterSlots caps the operatives (main_menu_view.lua:452-456).
 creating_data.account.characterSlots = 3

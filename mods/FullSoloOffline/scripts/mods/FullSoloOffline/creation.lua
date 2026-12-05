@@ -12,20 +12,25 @@ local UUID = string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-"
 -- newCharacter as the record shows it. id is the client's Application.guid() (character_create.lua:1435);
 -- the server answered with its own id, so FullSolo generates one too. career and abilities are not
 -- kept: the server answered other abilities, and the client builds a profile without either
--- (profile_utils.lua:650-707). Fields the record lacks (adamant companion, cryptic voice_effects:
--- character_create.lua:100-113) are refused: what the server stores for them is unknown.
+-- (profile_utils.lua:650-707). companion is the adamant default profile's { name }
+-- (character_create.lua:100-105); the server stored it as { name, serial_number }, but serial_number is
+-- server-only and no client code reads it (profile_utils.lua:102,676,723 read companion.name), so
+-- FullSolo stores the name alone. cryptic voice_effects (character_create.lua:106-112) are refused: the
+-- record lacks them, so what the server stores for them is unknown.
 local REQUEST_FIELDS = {
 	id = "string", archetype = "string", name = "string", gender = "string", selected_voice = "string",
 	character_height = "number", career = "table", abilities = "table", breed = "string", lore = "table",
-	inventory = "table",
+	inventory = "table", companion = "table",
 }
 local REQUIRED = { "archetype", "name", "gender", "selected_voice", "character_height", "breed", "lore", "inventory" }
 -- The character entry as GET /characters serves a new operative, minus server-only fields the client
 -- never reads (prison_number, personal, statistics, memberships, body_build, abilities, _links).
 local CHARACTER_FIELDS = {
 	id = "string", archetype = "string", name = "string", gender = "string", selected_voice = "string",
-	character_height = "number", breed = "string", lore = "table", inventory = "table",
+	character_height = "number", breed = "string", lore = "table", inventory = "table", companion = "table",
 }
+-- Only an operative of a companion archetype has one.
+local OPTIONAL_FIELDS = { companion = true }
 -- Starter weapons hold these slots; the server fills them, the client never sends them.
 local WEAPON_SLOTS = { "slot_primary", "slot_secondary" }
 -- Starter overrides as the record shows them for both broker starters.
@@ -68,6 +73,14 @@ local function valid_lore(lore)
 		if type(key) ~= "string" or not string_map(section) then return false end
 	end
 	return true
+end
+
+-- companion = { name } and nothing else.
+local function valid_companion(companion)
+	for field in pairs(companion) do
+		if field ~= "name" then return false end
+	end
+	return type(companion.name) == "string"
 end
 
 local function copy(value)
@@ -142,10 +155,11 @@ function Creation.check(id, entry, catalogue)
 		if type(value) ~= CHARACTER_FIELDS[field] then return false, "character wrong-type" end
 	end
 	for field in pairs(CHARACTER_FIELDS) do
-		if character[field] == nil then return false, "character missing-field" end
+		if character[field] == nil and not OPTIONAL_FIELDS[field] then return false, "character missing-field" end
 	end
 	if character.id ~= id then return false, "character id-mismatch" end
 	if not valid_lore(character.lore) then return false, "character wrong-lore" end
+	if character.companion and not valid_companion(character.companion) then return false, "character wrong-companion" end
 	for uuid, item in pairs(gear) do
 		if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") then return false, "gear wrong-id" end
 		local ok, problem = check_item(id, character, item, catalogue)
@@ -170,7 +184,9 @@ function Creation.new(require, new_id)
 
 	-- Settings of one archetype, or nil and a reason. archetypes.lua:6-21 keys archetypes by name;
 	-- each has breed and name_input.max_length (broker_archetype.lua:25,100-103) and requires_dlc
-	-- (broker_archetype.lua:41); weapon_unlock_settings.lua:14-25 maps [archetype][level] to master ids.
+	-- (broker_archetype.lua:41); companion_name_input.max_length only where the archetype has a companion
+	-- (adamant_archetype.lua:90-92; broker_archetype.lua:29 sets it nil). weapon_unlock_settings.lua:14-25
+	-- maps [archetype][level] to master ids.
 	function creation.archetype(name)
 		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
 		if not ok or type(archetypes) ~= "table" then return nil, "archetypes unavailable" end
@@ -179,10 +195,16 @@ function Creation.new(require, new_id)
 		local input = archetype.name_input
 		local max_length = type(input) == "table" and input.max_length
 		if type(archetype.breed) ~= "string" or type(max_length) ~= "number" then return nil, "archetype settings malformed" end
+		local companion_input = archetype.companion_name_input
+		local max_companion_length = type(companion_input) == "table" and companion_input.max_length or nil
+		if companion_input ~= nil and type(max_companion_length) ~= "number" then return nil, "archetype settings malformed" end
 		local unlocks_ok, unlocks = pcall(require, "scripts/settings/weapon_unlock/weapon_unlock_settings")
 		local level_one = unlocks_ok and type(unlocks) == "table" and type(unlocks[name]) == "table" and unlocks[name][1]
 		if type(level_one) ~= "table" then return nil, "no level-1 weapons" end
-		return { breed = archetype.breed, max_name_length = max_length, requires_dlc = archetype.requires_dlc, level_one = level_one }
+		return {
+			breed = archetype.breed, max_name_length = max_length, max_companion_name_length = max_companion_length,
+			requires_dlc = archetype.requires_dlc, level_one = level_one,
+		}
 	end
 
 	-- Base stat names of a weapon template (dual_shivs_p1_m1.lua:1194-1460 weapon_template.base_stats;
@@ -210,6 +232,25 @@ function Creation.new(require, new_id)
 		return length > 0 and length <= rules.max_name_length
 	end
 
+	-- The companion name check (profiles_service.lua:234-235 sends nameType=comp and no archetype), by
+	-- length alone like name_permitted. Without an archetype in the query, FullSolo's rule is the largest
+	-- companion_name_input.max_length among archetypes that have one; adamant is the only one at e46b8926c.
+	-- Returns permitted, or nil and a reason.
+	function creation.companion_name_permitted(name)
+		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
+		if not ok or type(archetypes) ~= "table" then return nil, "archetypes unavailable" end
+		local max_length
+		for _, archetype in pairs(archetypes) do
+			local input = type(archetype) == "table" and archetype.companion_name_input
+			if type(input) == "table" and type(input.max_length) == "number" then
+				max_length = math.max(max_length or input.max_length, input.max_length)
+			end
+		end
+		if not max_length then return nil, "no companion archetype" end
+		local length = name_length(name)
+		return length > 0 and length <= max_length
+	end
+
 	-- Builds { character, gear } from newCharacter, or returns nil and a reason without ids.
 	-- context: catalogue (master_items_download), template (slot -> master id of the creation
 	-- template's inventory), owned(master_id), owned_archetype(name), taken(uuid).
@@ -230,6 +271,13 @@ function Creation.new(require, new_id)
 		end
 		if request.breed ~= rules.breed then return nil, "breed mismatch" end
 		if not creation.name_permitted(request.name, request.archetype) then return nil, "name not permitted" end
+		local companion = request.companion
+		if companion ~= nil then
+			if not rules.max_companion_name_length then return nil, "unsupported field" end
+			if not valid_companion(companion) then return nil, "malformed field" end
+			local length = name_length(companion.name)
+			if length == 0 or length > rules.max_companion_name_length then return nil, "companion name not permitted" end
+		end
 		local height = request.character_height
 		if height ~= height or height <= 0 or height == math.huge then return nil, "malformed field" end
 		if not valid_lore(request.lore) then return nil, "malformed field" end
@@ -239,7 +287,7 @@ function Creation.new(require, new_id)
 		local character = {
 			id = id, archetype = request.archetype, name = request.name, gender = request.gender,
 			selected_voice = request.selected_voice, character_height = height, breed = request.breed,
-			lore = copy(request.lore), inventory = {},
+			lore = copy(request.lore), inventory = {}, companion = companion and { name = companion.name },
 		}
 		local gear, used = {}, { [id] = true }
 		local function add(slot, master_id, overrides)

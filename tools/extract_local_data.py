@@ -46,6 +46,9 @@ HTTP_ENTRIES = {
     "/data/<id>/characters/<id>/wallets": "character_wallets",
     "/data/<id>/account/wallets": "account_wallets",
     "/store/currencies": "currencies",
+    # progression.lua:12-16; the probe reads both level curves in capture mode.
+    "/data/experience-table/character": "experience_table_character",
+    "/data/experience-table/account": "experience_table_account",
 }
 PROMISE_ENTRIES = {
     "BackendManager.authenticate": "authentication",

@@ -355,6 +355,12 @@ local function fetch_operatives(profiles)
 	-- (fetch_player_journey_data, mission_board.lua:336-386), issued directly so the MissionBoard
 	-- caches stay untouched.
 	request({ "/data/campaigns" }, member(mission_board, "get_campaigns"), mission_board)
+	-- progression.lua:12-16, GET /data/experience-table/<type>: the level curves that online session
+	-- reports read after every mission (progression_manager.lua:90-91). The served character curve
+	-- differs from the client's player_experience_settings.lua.
+	local progression = interfaces.progression
+	request({ "/data/experience-table/character" }, member(progression, "get_xp_table"), progression, "character")
+	request({ "/data/experience-table/account" }, member(progression, "get_xp_table"), progression, "account")
 
 	for _, profile in ipairs(profiles) do
 		local character_id = type(profile) == "table" and profile.character_id

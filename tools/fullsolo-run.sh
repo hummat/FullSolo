@@ -4,7 +4,7 @@
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
 #                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu|hub]
-#                                 [--select-operative N] [--buy-offer credits] [--create-operative ARCHETYPE]
+#                                 [--select-operative N] [--buy-offer credits|armoury] [--create-operative ARCHETYPE]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
 #

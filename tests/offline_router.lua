@@ -915,7 +915,8 @@ Mods = { lua = { debug = debug, io = { open = function(path)
 	local filename = path:match("([^/]+)$")
 	return { read = function() return filename end, close = function() end }
 end } }, file = { dofile = function(path)
-	return path:match("/save$") and Save or path:match("/creation$") and Creation or Router
+	return path:match("/save$") and Save or path:match("/creation$") and Creation
+		or path:match("/stores$") and dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/stores.lua") or Router
 end } }
 -- Global cjson.decode: backend_manager.lua:244. Decoder mock maps synthetic filenames.
 cjson = { decode = function(filename)

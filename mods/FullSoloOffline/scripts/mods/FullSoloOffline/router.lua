@@ -467,7 +467,8 @@ end
 -- Offers FullSolo can sell: personal offers of captured credits_store_<archetype> and
 -- marks_store_<archetype> storefronts (store.lua:36-62,120-146 fetch them with personal=true) whose
 -- description is a pre-rolled item (gearId, master id, overrides) the catalogue knows with slots.
--- random-item, bespoke and cosmetics offers are rolled or granted by the server and stay unsold.
+-- random-item and cosmetics offers are rolled or granted by the server and stay out of this index;
+-- the armoury's random-item offers are sold through armoury_purchase in Router.new.
 -- Offer ids and gear ids occurring more than once are dropped. Returns offers by offerId
 -- ({offer, storefront, operative}) and offer ids by gearId.
 local function index_offers(data)
@@ -711,7 +712,8 @@ end
 
 -- store: the save.lua contract (enabled, state, commit). A disabled store denies every write except
 -- the in-memory selection. creation: creation.lua's object, or nil to deny operative creation.
-function Router.new(data, manifest, Promise, log, caller_state, store, creation)
+-- stores: stores.lua's object, or nil to deny created operatives' stores and armoury purchases.
+function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores)
 	local valid, errors, _, captured = Router.validate(data, manifest)
 	if not valid then
 		for _, issue in ipairs(errors) do log("DATA refused " .. issue) end
@@ -968,6 +970,57 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation)
 			end
 		end
 	end
+	-- The operative's level as served: its progression entry after saved XP, else level 1
+	-- (profile_utils.lua:80-82 reads a missing entry as level 1).
+	local function operative_level(id)
+		local body = copy(data.progression)
+		overlay("progression", body)
+		for _, entry in ipairs(body.progressionInfo) do
+			if type(entry) == "table" and entry.id == id and entry.type == "character" and natural(entry.currentLevel) then
+				return math.max(entry.currentLevel, 1)
+			end
+		end
+		return 1
+	end
+	-- A created operative's stores (stores.lua): its generated credits store, and the armoury of the
+	-- first captured operative of its archetype re-priced for its level. Nil and a reason without ids.
+	local function generated_store(id)
+		if not stores then return nil, "stores unavailable" end
+		return stores.credits_store(data.master_items_download, created(id), operative_level(id))
+	end
+	local function created_armoury(id)
+		if not stores then return nil, "stores unavailable" end
+		local archetype = created(id).archetype
+		for _, character in ipairs(data.characters.characters) do
+			local source = character.archetype == archetype
+				and data["storefront_credits_store_bespoke_weapons_" .. archetype .. "." .. character.id]
+			if type(source) == "table" and type(source.public) == "table" then
+				return stores.armoury(source, operative_level(id))
+			end
+		end
+		return nil, "uncaptured store"
+	end
+	-- store.lua:185-206 GET /store/storefront/<name>?accountId&characterId[&personal=true]: the credits
+	-- store with personal=true (store.lua:60-62), the armoury without (store.lua:32-34). Marks and
+	-- cosmetics stores of created operatives stay denied.
+	local function created_storefront(id, name, path)
+		local archetype = created(id).archetype
+		local personal = name == "credits_store_" .. archetype
+		if not personal and name ~= "credits_store_bespoke_weapons_" .. archetype then return nil, "created operative" end
+		local self_href = "/store/storefront/" .. name .. "?accountId=" .. account .. "&characterId=" .. id
+			.. (personal and "&personal=true" or "")
+		if Router.normalize(path, false) ~= Router.normalize(self_href, false) then return nil, "created operative" end
+		local body, problem
+		if personal then body, problem = generated_store(id) else body, problem = created_armoury(id) end
+		if not body then return nil, problem end
+		body._links = { self = { href = self_href }, config = { href = "/store/storefront/" .. name .. "/config" } }
+		-- vendor_view_base.lua:749,774: a bought offer shows as state "owned".
+		for _, offer in ipairs(type(body.personal) == "table" and body.personal or {}) do
+			if owns(store.state, offer) then offer.state = "owned" end
+		end
+		if personal then log("STORE credits generated level=" .. operative_level(id) .. " offers=" .. #body.personal) end
+		return body
+	end
 
 	-- Write side (local-save-design §3). Each handler checks the request and returns the delta to
 	-- commit, or nil to deny it.
@@ -1055,69 +1108,6 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation)
 		if rest == "/data/narrative|events" then return narrative(id, "events", body) end
 		if rest == "/data/narrative|stories" then return narrative(id, "stories", body) end
 	end
-	-- offer.lua:54-94, store_service.lua:288-307: POST /store/<account>/wallets/<owner>/purchases
-	-- {storeName, catalogId, priceId | offerId, characterId, latestTransactionId, ownedSkus}. Credits
-	-- and marks are combined_wallets entries (store_service.lua:366-381), account wallets first, so the
-	-- owner is the account. Only index_offers offers are sold; the item is the captured description.
-	-- Returns the delta and the response, or nil and a reason without ids.
-	local purchase_path = "/store/" .. account .. "/wallets/" .. account .. "/purchases"
-	local function purchase(body)
-		if not store.enabled then return nil, "save disabled" end
-		if type(body) ~= "table" then return nil, "malformed body" end
-		local id, offer_id, name = body.characterId, body.offerId, body.storeName
-		if type(id) ~= "string" or not operatives[id] then return nil, "unknown operative" end
-		if body.priceId ~= nil or type(offer_id) ~= "string" then return nil, "not a personal offer" end
-		if type(name) ~= "string" or not (name:match("^credits_store_%a+$") or name:match("^marks_store_%a+$")) then
-			return nil, "store not sold locally"
-		end
-		local storefront = data["storefront_" .. name .. "." .. id]
-		if type(storefront) ~= "table" or storefront.name ~= name then return nil, "uncaptured store" end
-		if type(storefront.catalog) ~= "table" or storefront.catalog.id ~= body.catalogId then
-			return nil, "catalog mismatch"
-		end
-		local entry = offers[offer_id]
-		if not entry or entry.storefront ~= storefront then
-			for _, offer in ipairs(type(storefront.personal) == "table" and storefront.personal or {}) do
-				if type(offer) == "table" and offer.offerId == offer_id then return nil, "offer not sold locally" end
-			end
-			return nil, "unknown offer"
-		end
-		if not last_gear_page then return nil, "no last gear page" end
-		local state = store.state
-		local description, price = entry.offer.description, entry.offer.price.amount
-		if owns(state, entry.offer) then return nil, "already purchased" end
-		local gear_id = description.gearId
-		if gear[gear_id] or (state.gear_added and state.gear_added[gear_id]) then return nil, "gear exists" end
-		local wallet = captured_wallet(data, account, price.type)
-		if not wallet then return nil, "uncaptured wallet" end
-		local saved = state.wallets and state.wallets[account] and state.wallets[account][price.type] or {}
-		local balance = saved.amount or wallet.balance.amount
-		local transaction = saved.lastTransactionId or wallet.lastTransactionId
-		-- offer.lua:73,82-83: the client sends its cached lastTransactionId and then debits that wallet.
-		if not natural(transaction) or body.latestTransactionId ~= transaction then return nil, "stale transaction" end
-		if balance < price.amount then return nil, "insufficient balance" end
-		local item = {
-			characterId = id,
-			slots = copy(data.master_items_download[description.id].slots),
-			masterDataInstance = { id = description.id, overrides = copy(description.overrides) },
-		}
-		-- store_service.lua:253-276 turns each items[] entry into gear; vendor_view_base.lua:749,811-813
-		-- reads offer.state and items[].uuid.
-		local owned = copy(entry.offer)
-		owned.state = "owned"
-		local bought = copy(item)
-		bought.gearId, bought.uuid = gear_id, gear_id
-		return function(draft)
-			section(draft, "wallets", account)[price.type] = {
-				amount = balance - price.amount, lastTransactionId = transaction + 1,
-			}
-			draft.purchased_offers = draft.purchased_offers or {}
-			draft.purchased_offers[offer_id] = true
-			draft.gear_added = draft.gear_added or {}
-			draft.gear_added[gear_id] = copy(item)
-		end, { status = 200, body = { amount = copy(price), offer = owned, items = { bought } } }
-	end
-
 	-- An id or uuid already naming the account, an operative, gear or a sellable offer's gear.
 	local function taken(id)
 		if id == account or operative(id) or gear_item(id) or offer_gear[id] then return true end
@@ -1126,6 +1116,152 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation)
 		end
 		return false
 	end
+	-- offer.lua:54-94, store_service.lua:288-307: POST /store/<account>/wallets/<owner>/purchases
+	-- {storeName, catalogId, priceId | offerId, characterId, latestTransactionId, ownedSkus}. Credits
+	-- and marks are combined_wallets entries (store_service.lua:366-381), account wallets first, so the
+	-- owner is the account. Sold: index_offers offers of captured operatives and the generated credits
+	-- store of created ones (the item is the offer's description), and armoury weapons (built here).
+	-- Each returns the delta and the response, or nil and a reason without ids.
+	local purchase_path = "/store/" .. account .. "/wallets/" .. account .. "/purchases"
+	-- The account wallet's debit, or nil and a reason. offer.lua:73,82-83: the client sends its cached
+	-- lastTransactionId and then debits that wallet.
+	local function debit(body, price)
+		local wallet = captured_wallet(data, account, price.type)
+		if not wallet then return nil, "uncaptured wallet" end
+		local state = store.state
+		local saved = state.wallets and state.wallets[account] and state.wallets[account][price.type] or {}
+		local balance = saved.amount or wallet.balance.amount
+		local transaction = saved.lastTransactionId or wallet.lastTransactionId
+		if not natural(transaction) or body.latestTransactionId ~= transaction then return nil, "stale transaction" end
+		if balance < price.amount then return nil, "insufficient balance" end
+		return function(draft)
+			section(draft, "wallets", account)[price.type] = {
+				amount = balance - price.amount, lastTransactionId = transaction + 1,
+			}
+		end
+	end
+	local function personal_purchase(id, body)
+		local offer_id, name = body.offerId, body.storeName
+		if body.priceId ~= nil or type(offer_id) ~= "string" then return nil, "not a personal offer" end
+		if type(name) ~= "string" or not (name:match("^credits_store_%a+$") or name:match("^marks_store_%a+$")) then
+			return nil, "store not sold locally"
+		end
+		local offer
+		if created(id) then
+			if name ~= "credits_store_" .. created(id).archetype then return nil, "store not sold locally" end
+			local storefront, problem = generated_store(id)
+			if not storefront then return nil, problem end
+			if storefront.catalog.id ~= body.catalogId then return nil, "catalog mismatch" end
+			for _, entry in ipairs(storefront.personal) do
+				if entry.offerId == offer_id then offer = entry end
+			end
+			if not offer then return nil, "unknown offer" end
+		else
+			local storefront = data["storefront_" .. name .. "." .. id]
+			if type(storefront) ~= "table" or storefront.name ~= name then return nil, "uncaptured store" end
+			if type(storefront.catalog) ~= "table" or storefront.catalog.id ~= body.catalogId then
+				return nil, "catalog mismatch"
+			end
+			local entry = offers[offer_id]
+			if not entry or entry.storefront ~= storefront then
+				for _, other in ipairs(type(storefront.personal) == "table" and storefront.personal or {}) do
+					if type(other) == "table" and other.offerId == offer_id then return nil, "offer not sold locally" end
+				end
+				return nil, "unknown offer"
+			end
+			offer = entry.offer
+		end
+		if not last_gear_page then return nil, "no last gear page" end
+		local state = store.state
+		local description, price = offer.description, offer.price.amount
+		if owns(state, offer) then return nil, "already purchased" end
+		local gear_id = description.gearId
+		if gear[gear_id] or (state.gear_added and state.gear_added[gear_id]) or created(id) and taken(gear_id) then
+			return nil, "gear exists"
+		end
+		local charge, problem = debit(body, price)
+		if not charge then return nil, problem end
+		local item = {
+			characterId = id,
+			slots = copy(data.master_items_download[description.id].slots),
+			masterDataInstance = { id = description.id, overrides = copy(description.overrides) },
+		}
+		-- store_service.lua:253-276 turns each items[] entry into gear; vendor_view_base.lua:749,811-813
+		-- reads offer.state and items[].uuid.
+		local owned = copy(offer)
+		owned.state = "owned"
+		local bought = copy(item)
+		bought.gearId, bought.uuid = gear_id, gear_id
+		return function(draft)
+			charge(draft)
+			draft.purchased_offers = draft.purchased_offers or {}
+			draft.purchased_offers[offer_id] = true
+			draft.gear_added = draft.gear_added or {}
+			draft.gear_added[gear_id] = copy(item)
+		end, { status = 200, body = { amount = copy(price), offer = owned, items = { bought } } }
+	end
+	-- Brunt's armoury: a public offer bought by priceId (offer.lua:54-94) yields a weapon of
+	-- lootChoices[1] (credits_goods_vendor_view.lua:201-205,346-357) built by stores.built_weapon with a
+	-- fresh gear id. What the server returns is not captured; the offer stays active, so it sells again.
+	local function armoury_purchase(id, body)
+		local name, price_id = body.storeName, body.priceId
+		if not stores then return nil, "store not sold locally" end
+		if body.offerId ~= nil or type(price_id) ~= "string" then return nil, "not a public offer" end
+		local storefront, problem
+		if created(id) then
+			storefront, problem = created_armoury(id)
+		else
+			storefront = data["storefront_" .. name .. "." .. id]
+		end
+		if type(storefront) ~= "table" or storefront.name ~= name or type(storefront.public) ~= "table" then
+			return nil, problem or "uncaptured store"
+		end
+		if type(storefront.catalog) ~= "table" or storefront.catalog.id ~= body.catalogId then return nil, "catalog mismatch" end
+		local offer
+		for _, entry in ipairs(storefront.public) do
+			if type(entry) == "table" and type(entry.price) == "table" and entry.price.id == price_id then offer = entry end
+		end
+		if not offer then return nil, "unknown offer" end
+		local description, price = offer.description, offer.price.amount
+		local master_id = type(description) == "table" and type(description.lootChoices) == "table" and description.lootChoices[1]
+		local master = type(master_id) == "string" and data.master_items_download[master_id]
+		if offer.state ~= "active" or type(offer.sku) ~= "table" or offer.sku.category ~= "item_instance"
+			or type(master) ~= "table" or type(master.slots) ~= "table" or type(price) ~= "table"
+			or type(price.type) ~= "string" or not natural(price.amount) then
+			return nil, "offer not sold locally"
+		end
+		-- The view shows only unlock-list weapons and disables buying below the unlock level
+		-- (credits_goods_vendor_view.lua:214-243,428).
+		local unlock_level = stores.unlock_level(operative(id).archetype, master_id)
+		if not unlock_level then return nil, "weapon not in unlock list" end
+		local level = operative_level(id)
+		if level < unlock_level then return nil, "level too low" end
+		if not last_gear_page then return nil, "no last gear page" end
+		local charge, refusal = debit(body, price)
+		if not charge then return nil, refusal end
+		local uuid = stores.new_id()
+		if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") or taken(uuid) then return nil, "id unavailable" end
+		local overrides, issue = stores.built_weapon(data.master_items_download, master_id, level, uuid)
+		if not overrides then return nil, issue end
+		local item = { characterId = id, slots = copy(master.slots), masterDataInstance = { id = master_id, overrides = overrides } }
+		local bought = copy(item)
+		bought.gearId, bought.uuid = uuid, uuid
+		return function(draft)
+			charge(draft)
+			draft.gear_added = draft.gear_added or {}
+			draft.gear_added[uuid] = copy(item)
+		end, { status = 200, body = { amount = copy(price), offer = copy(offer), items = { bought } } }
+	end
+	local function purchase(body)
+		if not store.enabled then return nil, "save disabled" end
+		if type(body) ~= "table" then return nil, "malformed body" end
+		local id = body.characterId
+		local character = type(id) == "string" and operative(id)
+		if not character then return nil, "unknown operative" end
+		if body.storeName == "credits_store_bespoke_weapons_" .. character.archetype then return armoury_purchase(id, body) end
+		return personal_purchase(id, body)
+	end
+
 	-- characters.lua:87-108 POST /data/<account>/characters {newCharacter}; the client needs
 	-- body.character.id back. The record answered { character, characterId }. Returns the delta
 	-- and the response, or nil and a reason without ids.
@@ -1245,8 +1381,16 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation)
 		local owner
 		if not url then owner = Router.character_id(path) end
 		if owner and created(owner) then
-			local response = not path:find("?", 1, true) and created_route(owner, path)
-			if not response then return denied(method, path, "created operative") end
+			local store_name = path:match("^/store/storefront/([%w_]+)%?")
+			local response, problem
+			if store_name then
+				local body
+				body, problem = created_storefront(owner, store_name, path)
+				response = body and { status = 200, body = body }
+			else
+				response = not path:find("?", 1, true) and created_route(owner, path)
+			end
+			if not response then return denied(method, path, problem or "created operative") end
 			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 			return Promise.resolved(response)
 		end

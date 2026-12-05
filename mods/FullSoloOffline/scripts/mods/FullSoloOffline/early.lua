@@ -146,6 +146,13 @@ if type(Creation) ~= "table" then error("FullSoloOffline creation unavailable; s
 -- character_create.lua:1435 ids new operatives with Application.guid; the game's require reads the
 -- archetype, weapon unlock and weapon template settings only while an operative is created.
 local creation = Creation.new(require, function() return Application.guid() end)
+local Stores = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/stores")
+if type(Stores) ~= "table" then error("FullSoloOffline stores unavailable; startup refused") end
+-- Store rotations follow the client's own clock: store_front.lua:114-118 and vendor_view_base.lua:633-643
+-- compare currentRotationEnd with get_server_time, which is os.time() * 1000 without a time sync
+-- (backend_manager.lua:554-562; sync_time is disabled above). Settings are read while a store is served.
+local stores = Stores.new(require, function() return Application.guid() end,
+	function() return Managers.backend:get_server_time() end)
 local function read_json(filename)
 	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
 	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
@@ -177,7 +184,7 @@ if Router.validate(data, manifest) then
 	end
 end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
-local router = Router.new(data, manifest, Promise, log, caller_state, store, creation)
+local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
 	return

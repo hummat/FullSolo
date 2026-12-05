@@ -220,13 +220,37 @@ log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local rewa
 -- (party_immaterium_hub_session_boot.lua:150-156, run 7a) and the client state has no other exit.
 -- Leave as the system menu's Exit to main menu does (system_view_content_list.lua:402-411). The
 -- state only tests the result, so returning the mission's session stops further calls.
+-- The main menu then continues to the Mourningstar, as online, by pressing its Play button once it is
+-- shown and enabled (e46b8926c main_menu_view.lua:1076,1115-1117,1130-1141), the callback a click runs.
+-- The wrapper goes in at the first exit, when the view's class is loaded, around whatever function is
+-- there then, so other mods' hooks on it stay in place.
 local SessionManager = require("scripts/managers/multiplayer/multiplayer_session_manager")
+local return_to_hub = false
+local play_wrapper_installed = false
+local function press_play_after_exit()
+	if play_wrapper_installed then return end
+	play_wrapper_installed = true
+	local MainMenuView = require("scripts/ui/views/main_menu_view/main_menu_view")
+	local update_play_button_state = MainMenuView._update_play_button_state
+	MainMenuView._update_play_button_state = function(self)
+		update_play_button_state(self)
+		local button = self._widgets_by_name.play_button
+		if return_to_hub and button and button.content.visible and not button.content.hotspot.disabled
+			and self._is_main_menu_on_top then
+			return_to_hub = false
+			log("HUB pressing Play to return to the Mourningstar")
+			button.content.hotspot.pressed_callback()
+		end
+	end
+end
 SessionManager.party_immaterium_hot_join_hub_server = function(self)
 	log("EXIT no hub offline; leaving to the main menu state=" .. select(1, caller_state()))
+	press_play_after_exit()
+	return_to_hub = true
 	self:leave("exit_to_main_menu")
 	return self._session
 end
-log("HOOK MultiplayerSessionManager.party_immaterium_hot_join_hub_server installed (exit to main menu)")
+log("HOOK MultiplayerSessionManager.party_immaterium_hot_join_hub_server installed (exit to main menu, then Play)")
 -- StateMainMenu.update continues through find_available_session and, once a session boots, through
 -- poll_available_session (state_main_menu.lua:565-580). Online that searches Immaterium for a hub
 -- (multiplayer_session_manager.lua:213-233) and poll returns nothing (:225-227). Start the Mourningstar
@@ -237,16 +261,19 @@ log("HOOK MultiplayerSessionManager.party_immaterium_hot_join_hub_server install
 -- StateMainMenu.update hook before this stock code runs (SoloPlay.lua:281-326).
 -- MechanismLeftSession also searches after leaving a mission (mechanism_left_session.lua:96-111). A
 -- mechanism change from inside its wanted_transition would delete it mid-call (mechanism_manager.lua:
--- 142-156,282), so it keeps the original path, which leaves to the main menu (hook above).
+-- 142-156,282), so it keeps the original path, which leaves to the main menu (hook above). Once it has
+-- returned its last transition it stays current but is done (e46b8926c mechanism_left_session.lua:
+-- 58-66; mechanism_manager.lua:412-414), and the main menu's Play may start the hub.
 local find_available_session = SessionManager.find_available_session
 local poll_available_session = SessionManager.poll_available_session
 local local_hub_pending = false
 SessionManager.find_available_session = function(self)
 	local mechanism = Managers.mechanism
-	if mechanism:mechanism_name() == "left_session" then
+	if mechanism:mechanism_name() == "left_session" and not mechanism:current_mechanism()._left_session_done then
 		return find_available_session(self)
 	end
 	log("HUB starting the Mourningstar locally state=" .. select(1, caller_state()))
+	return_to_hub = false
 	local_hub_pending = true
 	self:boot_singleplayer_session()
 	mechanism:change_mechanism("hub", {})

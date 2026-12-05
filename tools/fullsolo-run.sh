@@ -7,7 +7,7 @@
 #                                 [--select-operative N] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
-#                                 [--missions N]
+#                                 [--talents] [--missions N]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR]
 #
@@ -212,7 +212,7 @@ blocked_run() {
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;
-			--invulnerable | --equip-bought | --buy-blessing | --contracts)
+			--invulnerable | --equip-bought | --buy-blessing | --talents | --contracts)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
 				shift

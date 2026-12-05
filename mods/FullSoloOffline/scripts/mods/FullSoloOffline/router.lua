@@ -1392,8 +1392,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			table.sort(ids)
 			for _, id in ipairs(ids) do body.tracks[#body.tracks + 1] = served_track_state(id, nil) end
-		elseif name:match("^track_state_") and type(body.track) == "table" then
-			body.track = served_track_state(name:match("(" .. UUID .. ")$"), body.track)
+		elseif name:match("^track_state_") and type(body) == "table" then
+			-- A never-played track's capture is a 204 with an empty body; saved progress fills it.
+			body.track = served_track_state(name:match("(" .. UUID .. ")$"), type(body.track) == "table" and body.track or nil)
 		end
 	end
 	-- The operative's level as served: its progression entry after saved XP, else level 1

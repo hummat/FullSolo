@@ -345,6 +345,15 @@ check(derived and derived.track.state.xpTracked == 160 and derived.track.state.r
 check((request("/tracks/" .. lasgun_track) or {}).id == lasgun_track, "derived track")
 local lasgun_tiers = "/data/" .. account_id .. "/tracks/" .. lasgun_track .. "/tiers/"
 check(request(lasgun_tiers .. "0", { method = "POST" }) ~= nil, "lasgun tier claimed")
+-- The real capture of a never-played track's state is a 204 with an empty body; saved progress is served
+-- over it, as the end-of-round claims read it (mastery_service.lua:397-417).
+local lasgun_state = "/data/" .. account_id .. "/trackstate/" .. lasgun_track .. "?errorOnEmpty=false"
+entry("track_state_" .. lasgun_track, lasgun_state, {})
+manifest.files["track_state_" .. lasgun_track .. ".json"].envelope.status = 204
+router = open()
+local over_empty = request(lasgun_state)
+check(over_empty and over_empty.track and over_empty.track.state.xpTracked == 160 and over_empty.track.state.rewarded == 0,
+	"saved track state not served over an empty capture")
 
 -- Perk metadata (view_element_perks_item.lua:264-318): the item's pool at every rank.
 local meta = request("/data/crafting/items/" .. axe:gsub("/", "%%2F") .. "/meta")

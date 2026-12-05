@@ -2,7 +2,7 @@
 
 ## Current state
 
-FullSolo contains the observation mod `mods/FullSoloProbe` and the offline adapter `mods/FullSoloOffline`. On a Linux desktop under a network block, automated runs cold-boot to the main menu with any captured operative, start the Mourningstar through the main menu's Play button with its facilities unlocked, play SoloPlay's `cm_archives` from the main menu or the hub to a forced ending, credit FullSolo's own mission reward with the collected materials and buy pre-rolled vendor offers. Operatives level up along the server's level curve, and the game's creator makes new operatives offline with the prologue skipped. A local save keeps the selection, purchases, rewards, levels and created operatives across cold restarts, and a re-synced dataset keeps loading an older save (runs 8 to 13 in the [runtime record](#runtime-record)). These runs meet the acceptance criteria of milestones 3 and 4. Milestone 2 has not passed: no offline mission has ended through its own level flow, and a player's offline session decides that criterion. After a mission the game returns to the main menu, not the hub. A created operative has no stores or contracts yet ([#7](https://github.com/hummat/FullSolo/issues/7), [#9](https://github.com/hummat/FullSolo/issues/9)).
+FullSolo contains the observation mod `mods/FullSoloProbe` and the offline adapter `mods/FullSoloOffline`. On a Linux desktop under a network block, automated runs cold-boot to the main menu with any captured operative, start the Mourningstar through the main menu's Play button with its facilities unlocked, play SoloPlay's `cm_archives` from the main menu or the hub to a forced ending, return to the hub, credit FullSolo's own mission reward with the collected materials and buy pre-rolled vendor offers. Operatives level up along the server's level curve, and the game's creator makes new operatives offline with the prologue skipped. A local save keeps the selection, purchases, rewards, levels and created operatives across cold restarts, and a re-synced dataset keeps loading an older save (runs 8 to 14 in the [runtime record](#runtime-record)). These runs meet the acceptance criteria of milestones 3 and 4. Milestone 2 has not passed: no offline mission has ended through its own level flow, and a player's offline session decides that criterion. A created operative has no stores or contracts yet ([#7](https://github.com/hummat/FullSolo/issues/7), [#9](https://github.com/hummat/FullSolo/issues/9)).
 
 ## 1. Map the cold-boot dependencies
 
@@ -450,3 +450,13 @@ Observed:
 - No run sent a write that the adapter denied. The block dropped only its 2 check datagrams in each run, and every console log ends with `[Log end]`.
 
 These runs cover the blocked runs drafted for [#5](https://github.com/hummat/FullSolo/issues/5) and [#6](https://github.com/hummat/FullSolo/issues/6) and the game-data re-sync of [#4](https://github.com/hummat/FullSolo/issues/4). Missions still ended by forced completion; the full re-sync mode and the manual creator have not run in game.
+
+**2026-12-05, blocked automated run 14a (Linux).** Same desktop, FullSolo at `1457e2e`, darktide-devkit at `1e9a769`, dataset `local/data/4852984ad9cb`, `build/FullSoloOffline.zip` SHA-256 `7d7a2747…`. It seeded its save from run 12b and ran `--stop-at hub_mission --mission-end complete --after-end hub` with the created operative. Evidence: `evidence/2026-12-05-tower-run14a/`.
+
+Observed:
+
+- The operative went from the main menu to the hub and won the mission started there (`REWARD won challenge=5`, `SAVE wrote generation=12`).
+- The adapter logged `EXIT no hub offline` 8 s after the mission ended and `HUB pressing Play to return to the Mourningstar` 1.6 s later, at the main menu, then `HUB starting the Mourningstar locally`. The hub was reached 5 s after the press, and it showed the operative at level 8 with the new credits balance.
+- The adapter served 49 GETs and denied 43; the run sent no write request. The block dropped only its 2 check datagrams, and the console log ends with `[Log end]`.
+
+Run 14a covers the return to the hub after a mission, which online is a hub hot-join. The main menu shows briefly in between.

@@ -24,3 +24,8 @@ globals = { "CLASSES" }
 files["tests/offline_router.lua"] = {
 	globals = { "Backend", "CLASSES", "Mods", "cjson", "print" },
 }
+
+-- The client contract test sets the engine globals the decompiled modules read.
+files["tests/offline_clients.lua"] = {
+	globals = { "Application", "BUILD", "DevParameters", "Log", "Managers" },
+}

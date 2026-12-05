@@ -16,7 +16,7 @@ check:
 	luajit tests/offline_crafting.lua
 	luajit tests/offline_rewards.lua
 	luajit tests/offline_penances.lua
-	python3 -m unittest tests/test_extract_local_data.py tests/test_records.py tests/test_resync.py
+	python3 -m unittest tests/test_extract_local_data.py tests/test_records.py tests/test_resync.py tests/test_fullsolo.py
 
 # Runs the Linux network block in a private user+network namespace (starts and stops a test user slice), then the launch-prefix and root-installer tests in a user namespace.
 check-netblock:

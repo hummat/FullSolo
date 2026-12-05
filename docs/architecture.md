@@ -134,7 +134,7 @@ DML's copy of `main.lua` also differs from 1.13.2: it runs `boot_state_startup_t
 
 ## Substitution layers
 
-The boundaries below come from static reading at `ba6c148f`. `mods/FullSoloOffline` implements them. Under a network block it cold-boots to the main menu (run 6), plays SoloPlay missions to a win or a loss with any captured operative, credits local rewards, sells personal vendor offers and starts the Mourningstar locally (runs 7a to 9 in the [runtime record](validation.md#runtime-record)). No mission has ended offline through its own level flow yet: the automated runs end it through a forced completion.
+The boundaries below come from static reading at `ba6c148f`. `mods/FullSoloOffline` implements them. Under a network block it cold-boots to the main menu (run 6), plays SoloPlay missions to a win or a loss with any captured operative, credits local rewards, sells personal vendor offers and starts the Mourningstar locally (runs 7a to 9 in the [runtime record](validation.md#runtime-record)). A player's blocked session ended a mission through its own level flow; the automated runs end missions through a forced completion.
 
 Backend data reaches game code through more than one Lua layer, and an adapter has to cover each boundary the title-to-mission path crosses:
 
@@ -158,7 +158,6 @@ No public Darktide backend emulator or offline-boot mod was found as of 2026-10-
 
 - Which captured responses does a local mission boot need, and in what form? Run 4 captured the first five responses per backend path through mission end, the item catalogue, the local profile and SoloPlay's local session report ([runtime record](validation.md#runtime-record)). Run 3 showed that a SoloPlay mission end makes no backend request before matchmaking back to the hub.
 - What identity/profile state do native systems require before player creation and mission loading?
-- Can a mission end through its own level flow offline? The SoloPlay missions of runs 7a to 9b ran under the block, but none ended that way: they were lost, forced to a win or stopped by hand.
 
 The client APIs describe service contracts, not the original server algorithms for rewards, item generation or store rotations. Any future local economy needs independently specified rules.
 

@@ -49,6 +49,12 @@ HTTP_ENTRIES = {
     # progression.lua:12-16; the probe reads both level curves in capture mode.
     "/data/experience-table/character": "experience_table_character",
     "/data/experience-table/account": "experience_table_account",
+    # Weapon mastery and the penance track (tracks.lua:18-52,98-104, mastery_service.lua:320-431,
+    # achievements_manager.lua:679-687); the probe reads them in capture mode.
+    "/tracks/category/mastery": "mastery_tracks",
+    "/data/<id>/trackstate": "track_states",
+    "/tracks/<id>": "track",
+    "/data/<id>/trackstate/<id>": "track_state",
 }
 PROMISE_ENTRIES = {
     "BackendManager.authenticate": "authentication",
@@ -87,8 +93,16 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
         return PROMISE_ENTRIES[label], label, value
     if kind != "http" or record.get("method", "GET").upper() != "GET":
         return None
-    if not isinstance(value, dict) or "body" not in value:
+    if not isinstance(value, dict):
         return None
+    if "body" not in value:
+        # tracks.lua:23-29: a track the account has no state in answers GET
+        # /data/<account>/trackstate/<id>?errorOnEmpty=false with 204 and no body, which the game
+        # reads as no state. An empty body reads the same; other bodiless responses are skipped.
+        if value.get("status") != 204 or UUID.sub("<id>", urlsplit(record.get("path", "")).path) \
+                != "/data/<id>/trackstate/<id>":
+            return None
+        value = dict(value, body={})
     status = value.get("status")
     if status is not None and not 200 <= int(status) < 300:
         return None
@@ -109,6 +123,11 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
     storefront = STOREFRONT.fullmatch(url.path)
     if storefront:
         entry = "storefront_" + storefront.group(1)
+    # GET /tracks/<id> and /data/<account>/trackstate/<id> (tracks.lua:18-52) end in a track id,
+    # not an operative's: one file per track, <entry>_<track uuid>.json. An underscore, because the
+    # adapter reads "<entry>.<uuid>" as a per-operative entry.
+    if entry in ("track", "track_state"):
+        entry += "_" + url.path.rsplit("/", 1)[1].lower()
     if entry:
         character = character_id(url)
         if character:

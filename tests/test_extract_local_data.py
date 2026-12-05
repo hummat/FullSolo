@@ -167,6 +167,38 @@ class ExtractorBoundary(unittest.TestCase):
                 self.assertEqual(files[name]["request_path"], CHARACTERS_PATH + character + suffix)
                 self.assertEqual(json.loads((folder / name).read_text()), {"tag": character + suffix})
 
+    def test_keys_tracks_by_track_id_not_operative(self):
+        # tracks.lua:18-52,98-104 build these GETs; mastery_service.lua:320-431 and
+        # achievements_manager.lua:679-687 send them.
+        account = "/data/00000000-0000-0000-0000-000000000000"
+        track = "3333CCCC-3333-3333-3333-333333333333"
+        paths = {
+            "mastery_tracks.json": "/tracks/category/mastery",
+            "track_states.json": account + "/trackstate",
+            f"track_{track.lower()}.json": "/tracks/" + track,
+            f"track_state_{track.lower()}.json": f"{account}/trackstate/{track}?errorOnEmpty=false",
+        }
+        empty = "4444dddd-4444-4444-4444-444444444444"
+        bodiless = [json.dumps({
+            "seq": seq, "kind": "http", "label": "BackendManager.title_request", "path": path, "method": "GET",
+            "data": {"ok": True, "value": {"status": 204}},
+        }) for seq, path in ((10, f"{account}/trackstate/{empty}?errorOnEmpty=false"), (11, "/tracks/" + empty))]
+        folder, files = self.extract_records(
+            *(http_record(seq, path, {"tag": name}) for seq, (name, path) in enumerate(paths.items(), 1)),
+            http_record(9, f"{account}/tracks/{track}/tiers/1", {}, method="POST"),
+            *bodiless,
+        )
+        # A track without state answers 204 and no body (tracks.lua:23-29); only that request keeps an
+        # empty body.
+        paths[f"track_state_{empty}.json"] = f"{account}/trackstate/{empty}?errorOnEmpty=false"
+        self.assertEqual(set(files), set(paths))
+        self.assertEqual(files[f"track_state_{empty}.json"]["envelope"]["status"], 204)
+        self.assertEqual(json.loads((folder / f"track_state_{empty}.json").read_text()), {})
+        del paths[f"track_state_{empty}.json"]
+        for name, path in paths.items():
+            self.assertEqual(files[name]["request_path"], path)
+            self.assertEqual(json.loads((folder / name).read_text()), {"tag": name})
+
 
 if __name__ == "__main__":
     unittest.main()

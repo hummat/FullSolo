@@ -21,12 +21,14 @@ from extract_local_data import LOCAL, REPOSITORY, extract, local_path
 
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
-# settings and experience tables. Every other entry describes the account or its operatives.
+# settings and experience tables. Mastery and penance tracks with the account's track state also come
+# from the newer capture: offline play never changes them. Every other entry describes the account or
+# its operatives.
 GAME_DATA = {
     "master_items_metadata", "master_items_download", "master_items",
     "crafting_costs", "crafting_trait_costs", "crafting_mastery_settings",
     "game_settings", "session_settings", "version_status", "currencies", "campaigns", "havoc_settings",
-    "experience_table_character", "experience_table_account",
+    "experience_table_character", "experience_table_account", "mastery_tracks", "track_states",
 }
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 
@@ -37,7 +39,7 @@ def entry_name(filename: str) -> str:
 
 def is_game_data(filename: str) -> bool:
     name = entry_name(filename)
-    return name in GAME_DATA or name.startswith("storefront_")
+    return name in GAME_DATA or name.startswith(("storefront_", "track_"))
 
 
 def read_json(path: Path) -> Any:

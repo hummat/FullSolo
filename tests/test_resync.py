@@ -16,6 +16,7 @@ import resync  # noqa: E402
 ACCOUNT = "00000000-0000-0000-0000-000000000000"
 FIRST = "11111111-1111-1111-1111-111111111111"
 CREATED_ONLINE = "22222222-2222-2222-2222-222222222222"
+TRACK = "33333333-3333-3333-3333-333333333333"
 
 
 def http(seq: int, path: str, body: object, label: str = "BackendManager.title_request") -> str:
@@ -69,6 +70,11 @@ class ResyncGameData(unittest.TestCase):
     def test_replaces_game_data_keeps_progress_and_binding(self):
         new_lines = capture_lines("new", operatives=(FIRST, CREATED_ONLINE))
         new_lines.append(http(20, "/store/currencies", {"tag": "new"}))
+        # Mastery and penance tracks, which the base capture lacks, come from the new capture.
+        new_lines += [http(21, "/tracks/category/mastery", {"tag": "new"}),
+                      http(22, f"/data/{ACCOUNT}/trackstate", {"tag": "new"}),
+                      http(23, f"/tracks/{TRACK}", {"tag": "new"}),
+                      http(24, f"/data/{ACCOUNT}/trackstate/{TRACK}?errorOnEmpty=false", {"tag": "new"})]
         capture = self.write_capture("new.jsonl", new_lines)
         merged = resync.merge_game_data(self.base, capture, self.out)
         base_manifest, manifest = self.read(self.base, "manifest.json"), self.read(merged, "manifest.json")
@@ -77,7 +83,8 @@ class ResyncGameData(unittest.TestCase):
         self.assertEqual(manifest["capture_sha256"], base_manifest["capture_sha256"])
         self.assertEqual(manifest["game_data_capture_sha256"], new_hash)
         storefront = f"storefront_marks_store_veteran.{FIRST}.json"
-        for name in ("game_settings.json", "master_items_download.json", storefront, "currencies.json"):
+        tracks = ("mastery_tracks.json", "track_states.json", f"track_{TRACK}.json", f"track_state_{TRACK}.json")
+        for name in ("game_settings.json", "master_items_download.json", storefront, "currencies.json", *tracks):
             self.assertEqual(self.read(merged, name), {"tag": "new"}, name)
         for name in ("characters.json", "progression.json", f"character_narrative.{FIRST}.json"):
             self.assertEqual(self.read(merged, name), self.read(self.base, name), name)

@@ -357,14 +357,20 @@ function Router.load(read_json)
 	-- Optional entries: present in the manifest -> loaded and served by their captured request;
 	-- absent -> their GETs stay denied. campaigns is GET /data/campaigns (mission_board.lua:225-234);
 	-- experience_table_<type> is GET /data/experience-table/<type> (progression.lua:12-16).
+	-- Weapon mastery and penance tracks (tracks.lua:18-52,98-104): mastery_tracks is
+	-- GET /tracks/category/mastery, track_states GET /data/<account>/trackstate, and per track
+	-- track_<id> GET /tracks/<id> and track_state_<id> GET /data/<account>/trackstate/<id>?errorOnEmpty=false.
 	local optional = {
 		["account_wallets.json"] = true, ["campaigns.json"] = true,
 		["experience_table_character.json"] = true, ["experience_table_account.json"] = true,
+		["mastery_tracks.json"] = true, ["track_states.json"] = true,
 	}
 	if type(manifest) == "table" and type(manifest.files) == "table" then
 		for filename in pairs(manifest.files) do
 			local name = filename:match("^(gear_page_%x+)%.json$")
 				or filename:match("^([%w_%-]+%." .. UUID .. ")%.json$")
+				or filename:match("^(track_" .. UUID .. ")%.json$")
+				or filename:match("^(track_state_" .. UUID .. ")%.json$")
 				or optional[filename] and filename:match("^(.-)%.json$")
 			if name then data[name] = read_json(filename) end
 		end
@@ -844,6 +850,13 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			routes[route] = { status = source.envelope.status, response_time = source.envelope.response_time, body = body }
 			route_names[route] = name
 		end
+	end
+	-- Track ids the dataset holds (Router.load track_<id>, track_state_<id>). Their requests name
+	-- no operative and are the same for every one, created operatives included.
+	local tracks = {}
+	for name in pairs(data) do
+		local id = name:match("^track_(" .. UUID .. ")$") or name:match("^track_state_(" .. UUID .. ")$")
+		if id then tracks[id] = true end
 	end
 	local first_denial = true
 	local function denied(method, path, reason)
@@ -1398,7 +1411,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		local wrong_id = false
 		if not url and type(path) == "string" then
 			for id in path:match("^[^?]*"):gmatch(UUID) do
-				if id ~= account and not captured[id] then wrong_id = true end
+				if id ~= account and not captured[id] and not tracks[id] then wrong_id = true end
 			end
 		end
 		-- A request naming an operative only reaches that operative's entry, never an unkeyed route.

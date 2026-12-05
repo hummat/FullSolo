@@ -569,6 +569,24 @@ for name, suffix in pairs(journey_suffixes) do
 end
 journey_data.campaigns = { campaigns = { "synthetic" } }
 journey_manifest.files["campaigns.json"] = { kind = "http", request_path = "/data/campaigns", envelope = { status = 200 } }
+-- Weapon mastery and penance tracks (tracks.lua:18-52,98-104): account-level GETs whose paths name
+-- track ids, which are neither the account nor an operative.
+local track_id = "3333cccc-3333-3333-3333-333333333333"
+local uncaptured_track = "4444dddd-4444-4444-4444-444444444444"
+local trackstate_path = "/data/" .. account_id .. "/trackstate"
+local track_paths = {
+	mastery_tracks = "/tracks/category/mastery",
+	track_states = trackstate_path,
+	["track_" .. track_id] = "/tracks/" .. track_id,
+	["track_state_" .. track_id] = trackstate_path .. "/" .. track_id .. "?errorOnEmpty=false",
+}
+local function add_tracks(source, source_manifest)
+	for name, path in pairs(track_paths) do
+		source[name] = { tag = name }
+		source_manifest.files[name .. ".json"] = { kind = "http", request_path = path, envelope = { status = 200 } }
+	end
+end
+add_tracks(journey_data, journey_manifest)
 local function reader(source, source_manifest)
 	return function(filename)
 		if filename == "manifest.json" then return source_manifest end
@@ -587,6 +605,17 @@ for name, suffix in pairs(journey_suffixes) do
 end
 local campaigns = journey:title_request("/data/campaigns")
 check(campaigns.state == "fulfilled" and campaigns.value.body.campaigns[1] == "synthetic", "captured campaigns not served")
+for name, path in pairs(track_paths) do
+	check(loaded[name] and loaded[name].tag == name, "track entry not loaded: " .. name)
+	local response = journey:title_request(path)
+	check(response.state == "fulfilled" and response.value.body.tag == name, "track entry not served: " .. name)
+	rejected(backend:title_request(path), "track entry served without capture: " .. name)
+end
+rejected(journey:title_request("/tracks/" .. uncaptured_track), "uncaptured track served")
+rejected(journey:title_request(trackstate_path .. "/" .. uncaptured_track .. "?errorOnEmpty=false"),
+	"uncaptured track state served")
+rejected(journey:title_request("/data/" .. account_id .. "/tracks/" .. track_id .. "/tiers/1", { method = "POST" }),
+	"track tier claim accepted")
 -- Saved narrative events show in the narrative|events GET (mission_board.lua:266-277 reads them).
 local journey_store = mock_store(true)
 local journey_saving = Router.new(loaded, loaded_manifest, Promise, log, caller_state, journey_store)
@@ -713,6 +742,7 @@ local creation = Creation.new(function(path) return assert(game_tables[path], pa
 	issued[#issued + 1] = string.format("00000000-0000-0000-0000-%012x", 0x100 + #issued)
 	return issued[#issued]
 end)
+add_tracks(creating_data, creating_manifest)
 local creating_store = mock_store(true, creating_data, creation)
 local creating = Router.new(creating_data, creating_manifest, Promise, log, caller_state, creating_store, creation)
 assert(creating)
@@ -798,6 +828,12 @@ check(creating:title_request("/fixture/characters").value.body.characters[3].voc
 	"created talents not served")
 check(creating:title_request(created_path .. "/data/narrative|events").value.body.data[1].value.level_unlock == true,
 	"created narrative event not served")
+-- Mastery and penance state are account-level: the created operative's session gets the captured bodies.
+for name, path in pairs(track_paths) do
+	local response = creating:title_request(path)
+	check(response.state == "fulfilled" and response.value.body.tag == name,
+		"track entry not served to a created operative: " .. name)
+end
 reward(creating, 1)
 leveled(creating, created_id, 2, 2000, 1000, 1000, "created operative not leveled")
 check(Router.validate_state(creating_data, creating_store.state, creation), "created save refused on reload")

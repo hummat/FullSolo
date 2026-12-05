@@ -253,6 +253,9 @@ end)
 -- variant, store_service.lua:241-243), marks_vendor_view.lua:27, marks_goods_vendor_view.lua:52.
 -- The premium store (commissary) is left out.
 local STORE_KINDS = { "credit", "credit_goods", "credit_cosmetics", "credit_weapon_cosmetics", "mark" }
+-- achievements_manager.lua:679, also inventory_cosmetics_view.lua:47, inventory_weapon_cosmetics_view.lua:25
+-- and penance_overview_view.lua:51.
+local PENANCE_TRACK_ID = "dec942ce-b6ba-439c-95e2-022c5d71394d"
 local operatives_fetched = false
 
 -- FullSoloOffline publishes no global; its descriptor runs its early.lua (FullSoloOffline.mod:3).
@@ -310,7 +313,9 @@ local function fetch_operatives(profiles)
 	end
 
 	-- parts: plain substrings of the URL the call builds, for the record's initiator field.
-	local function request(parts, fn, ...)
+	-- after(value), if given, runs on success before the request settles, so the requests it
+	-- issues keep the fetch pending.
+	local function request_then(parts, after, fn, ...)
 		expected[#expected + 1] = parts
 
 		local ok, promise = pcall(fn, ...)
@@ -323,11 +328,23 @@ local function fetch_operatives(profiles)
 
 		counts.issued = counts.issued + 1
 		pending = pending + 1
-		promise:next(function()
+		promise:next(function(value)
+			if after then
+				local after_ok, err = pcall(after, value)
+
+				if not after_ok then
+					log("FETCH error after %s: %s", parts[1], tostring(err))
+				end
+			end
+
 			settle("ok")
 		end, function()
 			settle("failed")
 		end)
+	end
+
+	local function request(parts, fn, ...)
+		request_then(parts, nil, fn, ...)
 	end
 
 	local characters, wallet, store = interfaces.characters, interfaces.wallet, interfaces.store
@@ -361,6 +378,32 @@ local function fetch_operatives(profiles)
 	local progression = interfaces.progression
 	request({ "/data/experience-table/character" }, member(progression, "get_xp_table"), progression, "character")
 	request({ "/data/experience-table/account" }, member(progression, "get_xp_table"), progression, "account")
+	-- Weapon mastery and the penance track, account-wide (tracks.lua:18-52,98-104). The mastery views
+	-- read GET /tracks/category/mastery, then either the account's GET /data/<account>/trackstate
+	-- (mastery_service.lua:320-395) or one track's GET /tracks/<id> and
+	-- GET /data/<account>/trackstate/<id>?errorOnEmpty=false (mastery_service.lua:397-431). The
+	-- achievements manager and the penance and cosmetics views read that pair for the penance track
+	-- (achievements_manager.lua:679-687, penance_track_service.lua:11-25, penance_overview_view.lua:
+	-- 146,203). Claims and trait purchases are writes and stay out.
+	local tracks = interfaces.tracks
+
+	local function read_track(track_id)
+		request({ "/tracks/" .. track_id }, member(tracks, "get_track"), tracks, track_id)
+		request({ "/trackstate/" .. track_id }, member(tracks, "get_track_state"), tracks, track_id)
+	end
+
+	read_track(PENANCE_TRACK_ID)
+	-- get_masteries_tracks resolves body.tracks (tracks.lua:101-103); mastery_service.lua:323-330
+	-- reads each entry's id.
+	request_then({ "/tracks/category/mastery" }, function(masteries)
+		for i = 1, #masteries do
+			read_track(masteries[i].id)
+		end
+
+		-- Last: "/trackstate" is a substring of the per-track URLs, and the matcher consumes the
+		-- earliest matching expectation.
+		request({ "/trackstate" }, member(tracks, "get_track_state"), tracks)
+	end, member(tracks, "get_masteries_tracks"), tracks)
 
 	for _, profile in ipairs(profiles) do
 		local character_id = type(profile) == "table" and profile.character_id

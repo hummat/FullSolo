@@ -206,7 +206,7 @@ Reuse the [blocked-boot procedure](#blocked-boot-observation-run), including its
 
 ## 3. Persist separate local state
 
-After milestone 2 passes, implement the smallest local save needed to preserve a character and its loadout. Specify local progression rules before awarding rewards.
+Implement the smallest local save needed to preserve a character and its loadout. Specify local progression rules before awarding rewards.
 
 Acceptance: save local state, quit, relaunch under the same offline conditions and observe the expected state. Verify that loading and saving cannot write to official endpoints or official account storage. Document save location and recovery behavior before testing destructive changes.
 
@@ -236,17 +236,17 @@ Acceptance criteria:
 2. Buy an offer of the operative's personal credits store at the hub vendor with local currency. The purchase is written to the local save, and no write request leaves the machine.
 3. After a cold restart, the bought item and the new balance are still there.
 
-Random-item offers (bespoke weapons and the random items of the marks store), cosmetics, contracts and crafting stay denied and out of scope.
+This milestone leaves out random-item offers (bespoke weapons and the random items of the marks store), cosmetics, contracts and crafting. [Later work](#later-work) lists their issues.
 
 ## Later work
 
-GitHub issues track the remaining steps, in this order:
+GitHub issues track the remaining steps; none waits for another unless its code depends on it.
 
-1. Finish the current scope: one played session that decides milestone 2 ([#2](https://github.com/hummat/FullSolo/issues/2)). The blocked runs of [#1](https://github.com/hummat/FullSolo/issues/1) passed in run 10.
+1. One played offline session decides milestone 2 ([#2](https://github.com/hummat/FullSolo/issues/2)). The blocked runs of [#1](https://github.com/hummat/FullSolo/issues/1) passed in run 10.
 2. Collect data from the online game: a passive FullSoloProbe mode records economy responses during normal online play ([#3](https://github.com/hummat/FullSolo/issues/3)), and a re-sync refreshes the offline game data after online sessions, keeping offline progress by default or replacing it on request ([#4](https://github.com/hummat/FullSolo/issues/4), game-data mode run in 13a). Recording should start early, since useful distributions need many sessions.
 3. Full progression offline, on rules fitted to that data: creating operatives ([#5](https://github.com/hummat/FullSolo/issues/5), run 12), levels from the game's XP table ([#6](https://github.com/hummat/FullSolo/issues/6), run 11), and generated credits stores and armoury weapons ([#7](https://github.com/hummat/FullSolo/issues/7), run 15) have run blocked; items as mission rewards (#7), crafting at Hadron ([#8](https://github.com/hummat/FullSolo/issues/8)), and weapon mastery and contracts ([#9](https://github.com/hummat/FullSolo/issues/9)) remain.
 
-The shutdown hang after missions is [#10](https://github.com/hummat/FullSolo/issues/10). Logs place it in the engine's native teardown after Lua has finished, and the same hang occurred once in an online session without FullSolo; the runner now captures the game's threads and kills it. Each issue carries draft acceptance criteria; the user sets the final ones before work starts. A Steam-offline cold boot, cosmetic purchases, additional mission modes and co-op with friends without Fatshark matchmaking have no issue yet and need their own criteria too. Do not implement any of these APIs as fake-success placeholders.
+The shutdown hang after missions is [#10](https://github.com/hummat/FullSolo/issues/10). Logs place it in the engine's native teardown after Lua has finished, and the same hang occurred once in an online session without FullSolo; the runner now captures the game's threads and kills it. Each issue carries draft acceptance criteria. Work can start from a draft, and the user sets the final criteria. A Steam-offline cold boot, cosmetic purchases, additional mission modes and co-op with friends without Fatshark matchmaking have no issue yet and need their own criteria too. Do not implement any of these APIs as fake-success placeholders.
 
 ## Evidence for each runtime experiment
 

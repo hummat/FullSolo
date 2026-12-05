@@ -4,7 +4,7 @@
 
 FullSolo investigates fully offline Darktide for game preservation. Read `README.md`, `docs/architecture.md` and `docs/validation.md` before work. If a root `HANDOFF.md` exists, read it and preserve other sessions' entries.
 
-The current goal, set by the user, is one offline session in which a player picks any captured operative, keeps mission rewards and purchases in a local save, and uses the Mourningstar and its vendors (milestones 2 to 4 in `docs/validation.md`). Automated blocked runs meet the acceptance criteria of milestones 3 and 4. Milestone 2 waits on a mission that ends through its own level flow, which the autopilot cannot produce; the user's play session decides it. Do not claim more without new evidence. Crafting, contracts, random-item and cosmetic purchases and an editor stay out of scope until they have acceptance criteria.
+The goal, set by the user, is to create, fully level and upgrade an operative offline, as in Vermintide 2, with the Mourningstar and its vendors served from a local save. Milestones 2 to 4 in `docs/validation.md` cover the first offline session, and the GitHub issues track the rest. Automated blocked runs meet the acceptance criteria of milestones 3 and 4; milestone 2 needs a mission that ends through its own level flow, which the autopilot cannot produce, so the user's play session decides it. No milestone or issue waits for another unless its code depends on it. Do not claim more without new evidence.
 
 Keep FullSolo separate from BetterBots. Changes to sibling repositories need their own task scope; their documentation is research context, not FullSolo's implementation contract.
 
@@ -30,7 +30,7 @@ Keep FullSolo separate from BetterBots. Changes to sibling repositories need the
 
 ## Implementation and verification
 
-Prefer a bounded experiment over a speculative framework. State observable acceptance criteria before behavior changes, implement only the current milestone, and reuse existing engine paths where their contracts fit.
+Prefer a bounded experiment over a speculative framework. State observable acceptance criteria before behavior changes, implement only what the task or issue asks for, and reuse existing engine paths where their contracts fit.
 
 The probe and adapter mods are Lua: `make check` parses them with LuaJIT, runs luacheck from the sibling BetterBots checkout, runs shellcheck on the Linux network block and run tools, and runs the redaction, router and extractor boundary tests in `tests/`. `make check-netblock` exercises the network block in a private namespace, then tests the launch prefix and root installer (`tests/test_run_tools.sh`) in a user namespace; run it after changing `tools/darktide-netblock.sh` or the run tools and before each blocked Linux run. `make package` builds `build/FullSoloProbe.zip`. No language, dependencies or test runner have been chosen for an offline runtime; add them when the first runtime experiment requires them. Keep probes runnable and record the exact command and observed result; do not add placeholder methods, fake-success responses or permanent tests that only check wiring.
 

@@ -491,3 +491,14 @@ Observed:
 - Each purchase wrote the save and raised the gear count by one. Every run dropped only the 2 check datagrams, and every console log ends with `[Log end]` as its last line.
 
 These runs level a created operative from 1 to 30 offline, but every mission win was forced after 20 s in the mission and collected no materials.
+
+**2026-12-05, blocked automated runs 19a to 19c (Linux).** Same desktop and dataset as runs 17 and 18, darktide-devkit at `aa9f1a7`. 19a ran FullSolo `c2a279c` (zip `67b788ad…`) with `--create-operative ogryn --stop-at hub --buy-offer armoury` on 18c's save. 19b and 19c ran FullSolo `cf3fd2f` (zip `d02a9649…`), which accepts the Arbites' companion name: 19b with `--create-operative adamant --stop-at hub --buy-offer credits` on 19a's save, 19c with `--stop-at hub_mission --mission-end complete --after-end hub --duration 20` on 19b's. Evidence: `evidence/2026-12-05-tower-run19a/` to `tower-run19c/`.
+
+Observed:
+
+- 19a created an Ogryn and entered the hub with it. The armoury offered 26 weapons at level 1, and the autopilot bought `ogryn_thumper_p1_m1` for 2240 credits. Opening the inventory fetched the new operative's progression, which the adapter answered with the 404 the client reads as no progression yet.
+- 19b created an Arbites, and the save holds its companion with a name alone. The hub served its level 1 generated store (`STORE credits generated level=1 offers=25`), and the autopilot bought the first offer for 1785 credits.
+- 19c loaded the Arbites after a cold boot, played the mission from the hub to a forced win and returned to the hub. The operative went from level 1 to 5. The console log does not show whether the companion spawned in the mission.
+- All three runs dropped only the 2 check datagrams, and their console logs end with `[Log end]`.
+
+With runs 12 to 19, operatives of the veteran, ogryn and Arbites archetypes have been created offline; zealot, psyker and Hive Scum creation has not run.

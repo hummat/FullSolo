@@ -1,5 +1,29 @@
 # Milestones and validation
 
+## Darktide 1.14.1 appearance and Grudge Marks smoke test
+
+Run `make check LUACHECK=luacheck DARKTIDE_SOURCE=../Darktide-Source-Code` against the
+reviewed decompiled source (`53cc427fa92779b64077ca05d04fcd2b0ff092f5`).
+The client contract test verifies the body-build round trip after reopening the
+save and the explicit local-settings response for known Grudge Marks templates;
+it does not launch the game.
+
+On an existing FullSolo install, quit the game, back up `mods/FullSoloSave`, and
+run `python tools/fullsolo.py build` then `python tools/fullsolo.py offline` from
+the patched checkout. Retain the existing capture and save; do not use
+`--new-save`. Launch with the normal FullSolo isolation and Steam online.
+
+- In the Mourningstar, use the Barber on an operative that shows more than one
+  **Body Build** option. Change and confirm it, quit the game completely, and
+  relaunch offline. Confirm that the same operative still shows the new build.
+- If the local mission setup can start a Grudge Marks-enabled Maelstrom or Havoc
+  mission, start one and check the FullSoloOffline log for a served
+  `/data/grudge-marks/settings/` request and no Grudge Marks settings-fetch
+  error. A regular SoloPlay mission that does not request these settings is only
+  a launch check, not coverage of this route.
+
+No in-game run of these two paths has been recorded here.
+
 ## Current state
 
 FullSolo contains the observation mod `mods/FullSoloProbe` and the offline adapter `mods/FullSoloOffline`. On a Linux desktop under a network block, automated runs cold-boot to the main menu with any captured operative, start the Mourningstar through the main menu's Play button with its facilities unlocked, play SoloPlay's `cm_archives` from the main menu or the hub to a forced ending, return to the hub, credit FullSolo's own mission reward with the collected materials and buy pre-rolled vendor offers and armoury weapons. Operatives level up along the server's level curve, the game's creator makes new operatives of all six archetypes offline with the prologue skipped, and created operatives buy from generated credits stores; one created operative reached level 30 through 27 forced wins. A local save keeps the selection, purchases, rewards, levels and created operatives across cold restarts, and a re-synced dataset keeps loading an older save (runs 8 to 18 in the [runtime record](#runtime-record)). These runs meet the acceptance criteria of milestones 3 and 4. A player's blocked session (play1) ended `cm_archives` through its own level flow and passes milestone 2. Runs 21 and 22 add weapons won in missions, Melk's contracts with rerolls and the win task, a purchase from a created operative's marks store, Hadron's rarity upgrades and perk replacement on weapons and curios, expertise and blessing replacement on weapons, sacrifices into weapon mastery, mastery tier claims at the end of a mission, blessing purchases with mastery points and talents spent through the talent builder's rules; crafted and bought weapons and curios, the talents and the Arbites' companion reach the next mission. Contract completion has not run in the game yet ([#9](https://github.com/hummat/FullSolo/issues/9)). Runs 23a to 23c track penances in a SoloPlay mission, keep them across cold restarts and claim a penance reward that stays claimed; a penance-track tier claim has not run yet ([#11](https://github.com/hummat/FullSolo/issues/11)).

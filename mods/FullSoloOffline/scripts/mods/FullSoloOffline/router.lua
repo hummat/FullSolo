@@ -609,6 +609,11 @@ local function valid_list(list, valid)
 	return true
 end
 
+-- Darktide 1.14.1 archetype settings expose standard builds and muscular for dauntless.
+local function valid_body_build(character, value)
+	return value == "standard" or (value == "muscular" and character.archetype == "dauntless")
+end
+
 local function only_fields(entry, allowed)
 	for field in pairs(entry) do
 		if not allowed[field] then return false end
@@ -1037,6 +1042,9 @@ function Router.validate_state(data, state, creation)
 						if not fits then return false, "wrong-slot" end
 						return true
 					end)
+				elseif field == "body_build" then
+					if not valid_body_build(character, value) then return false, "invalid-body-build" end
+					return true
 				elseif field == "vocation" then
 					return check_map(value, function(name, packed)
 						if name ~= "talents" and name ~= "expertise" then return false, "unknown-field" end
@@ -1549,6 +1557,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				local saved = state.characters and state.characters[character.id]
 				if saved then
 					for slot, gear_id in pairs(saved.inventory or {}) do character.inventory[slot] = gear_id end
+					if saved.body_build then character.body_build = saved.body_build end
 					if saved.vocation then
 						character.vocation = character.vocation or {}
 						for field, packed in pairs(saved.vocation) do character.vocation[field] = packed end
@@ -1826,6 +1835,14 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		local id, rest = path:sub(#character_prefix + 1):match("^(" .. UUID .. ")(/.*)$")
 		if not id or not operative(id) then return nil end
+		-- characters.lua:192-199 writes the appearance key that profile_utils reads on next load.
+		if rest == "/bodybuild" then
+			if not only_fields(body, { body_build = true }) or not valid_body_build(operative(id), body.body_build) then
+				return nil
+			end
+			local body_build = body.body_build
+			return function(draft) section(draft, "characters", id).body_build = body_build end
+		end
 		if rest == "/inventory/" then return equip(id, body) end
 		if rest == "/data/vocation" then return talents(id, body) end
 		if rest == "/data/narrative|events" then return narrative(id, "events", body) end
@@ -2623,6 +2640,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	-- book's captured category (crafting.lua:62-73, sent without the sticker-book cache).
 	local trackstate_prefix = "/data/" .. account .. "/trackstate/"
 	local function derived_route(path)
+		-- grudge_marks.lua:6-16 returns the response body. PacingManager's poll
+		-- (pacing_manager.lua:1338-1357) honors use_local and keeps the bundled rules
+		-- and templates; no live service configuration is reproduced here.
+		local prefix = "/data/grudge-marks/settings/"
+		if path:sub(1, #prefix) == prefix then
+			local key = path:sub(#prefix + 1)
+			key = key:match("^([%w_]+)%?version=[%w._%%-]+$") or key
+			if key == "maelstrom_4" or key == "maelstrom_5" or key == "havoc_16" or key == "havoc_30" or key == "havoc_40" then
+				return { status = 200, body = { use_local = true } }
+			end
+		end
 		local id = path:match("^/tracks/(" .. UUID .. ")$")
 		if id and mastery_tracks[id] then return { status = 200, body = copy(mastery_tracks[id]) } end
 		id = path:sub(1, #trackstate_prefix) == trackstate_prefix

@@ -1,4 +1,4 @@
-# Darktide-Source-Code e46b8926cfa3fa35503e4b80b15aab7a804314e4
+# Darktide-Source-Code 53cc427fa92779b64077ca05d04fcd2b0ff092f5
 scripts/backend/account Account.get_boon_inventory: account(account) url(boons)
 scripts/backend/account Account.get: account(account) url()
 scripts/backend/account Account.set_data: account(account) url(/data/) path({}) method=PUT body data
@@ -19,6 +19,7 @@ scripts/backend/characters Characters.get_character_stats: account(characters) u
 scripts/backend/characters Characters.fetch_account_character: account(characters) url({}) query(includeInventoryDetails) query(includeProgressionDetails)
 scripts/backend/characters Characters.fetch: account(characters) url({})
 scripts/backend/characters Characters.delete_character: account(characters) url({}) method=DELETE
+scripts/backend/characters Characters.set_character_body_build: account(characters) url({}) path(/bodybuild) method=PUT body body_build
 scripts/backend/characters Characters._pop_data_queue: account(characters) url({}) path(/data/{}) method=PUT body data account(characters) url({}) path(/data/{})
 scripts/backend/characters Characters.check_name: url(/data/characters/name/{}/check) query(nameType) query(archetype) title({}) method=GET
 scripts/backend/commendations Commendations.get_commendations: account(account) url(commendations) query(includeAll) query(includeStats)
@@ -70,6 +71,7 @@ scripts/backend/gear Gear.create: title({}) method=POST body characterId slots m
 scripts/backend/gear Gear.set_traits: account(account) url(/gear/) path({}) path(/overrides/bound_traits) method=PUT body data
 scripts/backend/gear Gear.attach_item_as_override: method=PUT body account(account) url(/gear/) path({}) path(/overrides/) path({})
 scripts/backend/global_stats GlobalStats.get_category: title({})
+scripts/backend/grudge_marks GrudgeMarks.settings_by_template: url() path(/data/grudge-marks/settings/) path({}) query(version) title({}) method=GET
 scripts/backend/havoc Havoc.latest: url() path(/data/) path({}) path(/havoc) path(/latest) method=GET title({})
 scripts/backend/havoc Havoc.summary: url() path(/data/) path({}) path(/havoc) path(/summary) method=GET title({}) id rank state blueprint
 scripts/backend/havoc Havoc.fetch_paged_history: url() path(/data/) path({}) path(/havoc/status/) path({}) path(/history) query(limit) title({})

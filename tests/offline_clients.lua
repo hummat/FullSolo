@@ -60,7 +60,7 @@ local MasterItems = require("scripts/backend/master_items")
 local CraftingSettings = require("scripts/settings/item/crafting_settings")
 local clients = {}
 for name, path in pairs({ account = "account", characters = "characters", commendations = "commendations", contracts = "contracts",
-	crafting = "crafting", gear = "gear", mastery = "mastery", player_rewards = "player_rewards", store = "store",
+	crafting = "crafting", gear = "gear", grudge_marks = "grudge_marks", mastery = "mastery", player_rewards = "player_rewards", store = "store",
 	tracks = "tracks", wallet = "wallet" }) do
 	clients[name] = require("scripts/backend/" .. path)
 end
@@ -96,7 +96,7 @@ data.account_migrations = { status = {} }
 entry("characters", "/data/" .. account_id .. "/characters", { characters = {
 	{ id = veteran_id, archetype = "veteran", inventory = { slot_primary = axe_gear, slot_attachment_1 = gadget_gear },
 		name = "a", gender = "male", selected_voice = "v", character_height = 1, lore = {} },
-	{ id = template_id, archetype = "zealot", inventory = { slot_insignia = insignia_gear }, name = "b", gender = "male",
+	{ id = template_id, archetype = "dauntless", body_build = "standard", inventory = { slot_insignia = insignia_gear }, name = "b", gender = "male",
 		selected_voice = "v", character_height = 1, lore = {} },
 } })
 local curve = {}
@@ -389,6 +389,7 @@ local commendations = clients.commendations:new()
 local contracts = clients.contracts:new()
 local crafting = clients.crafting:new()
 local gear_client = clients.gear:new()
+local grudge_marks = clients.grudge_marks:new()
 local mastery = clients.mastery:new()
 local player_rewards = clients.player_rewards:new()
 local store_client = clients.store:new()
@@ -404,6 +405,35 @@ end
 local function profile(character_id)
 	return resolved(characters:fetch_account_character(account_id, character_id, true, true), "account character") or {}
 end
+
+-- GrudgeMarks.settings_by_template returns the body. PacingManager honors use_local
+-- and keeps the bundled config/templates for a supported Havoc or Maelstrom key.
+for _, request in ipairs({ { "maelstrom_5" }, { "havoc_40", "1.14.1" } }) do
+	local result = resolved(grudge_marks:settings_by_template(unpack(request)), "grudge marks settings")
+	check(result and result.use_local == true and not result.config and not result.templates,
+		"grudge marks settings do not select local configuration")
+end
+local grudge_path = "/data/grudge-marks/settings/maelstrom_5"
+check(rejected(backend:url_request("https://remote.example" .. grudge_path)), "remote grudge settings accepted")
+check(rejected(backend:title_request(grudge_path .. "?other=1")), "unexpected grudge settings query accepted")
+check(rejected(backend:title_request("/data/grudge-marks/settings/unknown")), "unknown grudge settings key accepted")
+
+-- Appearance: profile_utils builds the loaded profile from the backend character's body_build.
+check(resolved(characters:set_character_body_build(template_id, "muscular"), "body build") ~= nil,
+	"body build write refused")
+check((profile(template_id).character or {}).body_build == "muscular", "body build not served in fresh profile")
+check((profile(veteran_id).character or {}).body_build == nil, "body build affected another operative")
+local before_body_build_rejections = store.generation
+check(rejected(characters:set_character_body_build(id(99), "standard")), "unknown operative body build accepted")
+check(rejected(characters:set_character_body_build(template_id, "not-a-body-build")), "invalid body build accepted")
+check(rejected(characters:set_character_body_build(veteran_id, "muscular")), "unsupported archetype body build accepted")
+check(rejected(backend:title_request("/data/" .. id(98) .. "/characters/" .. template_id .. "/bodybuild", {
+	method = "PUT", body = { body_build = "standard" },
+})), "body build request for another account accepted")
+check(rejected(backend:title_request(character_path .. veteran_id .. "/bodybuild", {
+	method = "PUT", body = { body_build = "standard", unexpected = true },
+})), "body build write with unexpected field accepted")
+check(store.generation == before_body_build_rejections, "rejected requests changed the save")
 
 -- Crafting (crafting.lua:10-32,128-213). crafting_service.lua:54-61,120-127,142-149,271-275 read results.items[i].gear
 -- and crafting_mechanicus views the item instance; :319-320 reads details.amounts[track_id].
@@ -583,6 +613,7 @@ check(narrative.stories and narrative.stories.story_a == 2, "narrative lost on r
 fetched = profile(veteran_id)
 check(fetched.character and fetched.character.inventory.slot_secondary == small_gear
 	and fetched.character.vocation.talents == "talent_a,talent_b", "inventory or talents lost on reload")
+check((profile(template_id).character or {}).body_build == "muscular", "body build lost on reload")
 check(Router.validate_state(data, store.state, creation), "saved state refused")
 
 if failures > 0 then

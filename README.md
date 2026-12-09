@@ -98,6 +98,8 @@ Use a legally obtained game installation. FullSolo does not unlock premium conte
 
 GitHub Actions runs `make check` on each push and pull request against the source revision in `tests/backend_requests.txt`. Once a day it runs `make engine-check` against the newest [decompiled source](https://github.com/Aussiemon/Darktide-Source-Code). When that fails, it opens an `engine-drift` issue that mentions the repository owner, or comments on the open one, once per new source version, and the issue closes itself when the check passes again. A patch reaches this check only after the decompiled repository has published it, and GitHub disables the daily run after 60 days without repository activity; re-enable it on the Actions tab.
 
+The Nexus Mods upload is manual. Upload the Windows zip from the GitHub release as the main file and add the version as `X.Y.Z` without the `v`, with one short change per changelog row. The summary (at most 350 characters) describes the mod as a whole and stays the same between releases; the file description (at most 255 characters) says how to install this version. The page description is [`docs/nexus-description.bbcode`](docs/nexus-description.bbcode); update it when a release changes what works or the known limits, and commit it before pasting.
+
 The sibling checkout layout is `~/git/FullSolo` next to `~/git/Darktide-Source-Code`. The mod-tooling references live next to them: `~/git/Darktide-Mod-Loader`, `~/git/Darktide-Mod-Framework`, `~/git/darktide-mods` (SoloPlay) and `~/git/dtkit-patch`; `~/git/BetterBots` only supplies the default luacheck. The [decompiled Lua repository](https://github.com/Aussiemon/Darktide-Source-Code) is the mechanics reference; record its commit for each investigation.
 
 ## Policy and distribution

@@ -81,7 +81,7 @@ Progress earned locally stays local. Moving it to the official account would mea
 
 FullSolo is independent of [BetterBots](https://github.com/hummat/BetterBots), an optional bot-behavior mod rather than an offline backend.
 
-Use a legally obtained game installation. FullSolo does not unlock premium content or entitlements, and it ships no game files or Fatshark data.
+Use a legally obtained game installation. FullSolo does not unlock premium content or entitlements, and it ships no game files or account data. Its store prices and mission rewards follow FullSolo's own rules, fitted to the prices and rewards seen in captures.
 
 ## Development
 

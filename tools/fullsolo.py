@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Install FullSolo into Darktide and switch between online and offline play.
 
-  capture   install FullSoloProbe for one online start that records your account data
-  build     turn the newest capture into offline data and install FullSoloOffline with it
-  offline   load FullSoloOffline and SoloPlay from the next start; creates the local save once
-  online    stop loading FullSoloOffline and FullSoloProbe; the local save stays
+  online    play online from the next start; after a game update, or before the first offline start,
+            that start also records your account data with FullSoloProbe
+  offline   play offline from the next start: builds the offline data from a new recording, installs
+            FullSoloOffline, loads it and SoloPlay, and creates the local save once
+  build     build the offline data from a chosen capture (--capture) or start a new save (--new-save)
 
 The game folder comes from --game, the DARKTIDE_DIR environment variable or the Steam libraries.
 """
@@ -35,10 +36,30 @@ MARKER = "FULLSOLO_SAVE"
 MARKER_CONTENT = "fullsolo-local-save"
 SLOTS = ("slot-a.json", "slot-b.json")
 LIBRARY_PATH = re.compile(r'"path"\s+"((?:[^"\\]|\\.)*)"')
+APP_MANIFEST = "appmanifest_1361210.acf"
+BUILD_ID = re.compile(r'"buildid"\s+"(\d+)"')
+# FullSoloProbe runs in capture mode while this file exists (early.lua is_record_mode); it holds the Steam
+# build id the recording is for.
+CAPTURE_MARKER = "FULLSOLO_CAPTURE"
+# The Steam build id the installed offline data was recorded on, next to data/ so install_mod keeps it.
+INSTALLED_BUILD = "STEAM_BUILDID"
+# Router.required (FullSoloOffline router.lua:10-16): the adapter refuses to start without these entries.
+REQUIRED = (
+    "authentication", "selected_character", "account", "account_core", "account_legal", "account_migrations",
+    "characters", "progression", "master_items_metadata", "master_items_download", "game_settings",
+    "session_settings", "version_status", "crafting_costs", "crafting_trait_costs", "crafting_mastery_settings",
+    "havoc_settings", "account_traits", "stats", "commendations",
+)
+RECORD_AGAIN = ("run online (Play online), start Darktide, wait a few seconds once the operative selection has "
+                "loaded and quit through the game menu, then run offline (Play offline) again")
 
 
 class SetupError(Exception):
     """A state of the game folder this tool refuses to change."""
+
+
+class CaptureError(Exception):
+    """A capture that yields no offline data the adapter accepts."""
 
 
 def steam_roots() -> list[Path]:
@@ -78,7 +99,8 @@ def mods_dir(game: Path | None) -> Path:
     if game is None:
         game = find_game(steam_roots())
         if game is None:
-            raise SetupError("Darktide not found in the Steam libraries: pass --game with its folder")
+            raise SetupError("Darktide not found in the Steam libraries: pass --game with its folder or set "
+                              "DARKTIDE_DIR")
     mods = game / "mods"
     if not (mods / "dmf").is_dir() or not (mods / LOAD_ORDER).is_file():
         raise SetupError(f"{mods} has no dmf folder or {LOAD_ORDER}: install Darktide Mod Loader and "
@@ -150,22 +172,47 @@ def check_save(mods: Path, manifest: dict | None) -> bool:
     return bool(bindings)
 
 
-def newest_capture(mods: Path) -> Path:
-    captures = sorted((mods / "FullSoloProbe").glob("capture-*.jsonl"), key=lambda path: path.stat().st_mtime)
-    if not captures:
-        raise SetupError("no capture in mods/FullSoloProbe: run capture first, then start Darktide online")
-    return captures[-1]
+def steam_build(mods: Path) -> str | None:
+    """The game's Steam build id from its app manifest in steamapps/, or None if unreadable."""
+    try:
+        text = (mods.parent.parent.parent / APP_MANIFEST).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = BUILD_ID.search(text)
+    return match.group(1) if match else None
 
 
-def capture(mods: Path) -> None:
-    install_mod(mods, "FullSoloProbe")
-    set_load_order(mods, ["FullSoloProbe"])
-    print("Next: start Darktide from Steam while online, wait for the operative selection, quit through "
-          "the game menu, then run: build")
+def newest_capture(mods: Path, since: float = 0) -> Path | None:
+    """The newest capture in mods/FullSoloProbe written at or after `since`."""
+    captures = [path for path in (mods / "FullSoloProbe").glob("capture-*.jsonl") if path.stat().st_mtime >= since]
+    return max(captures, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def prepare(source: Path, digest: str, manifest: dict | None, progress: bool, data: Path) -> Path:
+    """The dataset to install from `source`: merged into the installed data when the save holds progress."""
+    try:
+        if manifest and progress:
+            # Game data from the new capture; account, operatives and the save binding stay.
+            merged = LOCAL / "data" / f"{manifest['capture_sha256'][:12]}+{digest[:12]}"
+            dataset = merged if (merged / "manifest.json").is_file() else merge_game_data(data, source, LOCAL / "data")
+        else:
+            extract(source, LOCAL / "data")
+            dataset = LOCAL / "data" / digest[:12]
+    except json.JSONDecodeError:
+        raise CaptureError("it ends in a cut-off record") from None
+    except (ValueError, OSError, KeyError) as error:
+        raise CaptureError(str(error)) from error
+    missing = [name for name in REQUIRED if not (dataset / f"{name}.json").is_file()]
+    if missing:
+        shutil.rmtree(dataset)
+        raise CaptureError("it lacks " + ", ".join(missing))
+    return dataset
 
 
 def build(mods: Path, source: Path | None, new_save: bool) -> None:
     source = source or newest_capture(mods)
+    if source is None:
+        raise SetupError(f"no capture in {mods / 'FullSoloProbe'}: " + RECORD_AGAIN)
     with source.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
     manifest = installed_manifest(mods)
@@ -179,13 +226,8 @@ def build(mods: Path, source: Path | None, new_save: bool) -> None:
     if manifest and digest in (manifest["capture_sha256"], manifest.get("game_data_capture_sha256")):
         dataset = None
         print(f"Offline data is already built from {source.name}")
-    elif manifest and progress:
-        # Game data from the new capture; account, operatives and the save binding stay.
-        merged = LOCAL / "data" / f"{manifest['capture_sha256'][:12]}+{digest[:12]}"
-        dataset = merged if (merged / "manifest.json").is_file() else merge_game_data(data, source, LOCAL / "data")
     else:
-        extract(source, LOCAL / "data")
-        dataset = LOCAL / "data" / digest[:12]
+        dataset = prepare(source, digest, manifest, progress, data)
     install_mod(mods, "FullSoloOffline")
     if dataset is not None:
         staged = data.with_name("data.new")
@@ -197,15 +239,69 @@ def build(mods: Path, source: Path | None, new_save: bool) -> None:
         if data.exists():
             shutil.rmtree(data)
         staged.rename(data)
-    print("Installed FullSoloOffline. Next: run offline")
+        print(f"Installed offline data from {source.name}")
+
+
+def needs_capture(mods: Path, build_id: str | None) -> bool:
+    """No offline data, no record of its Steam build, a known build id that differs from the record, or a
+    recording that offline could not use yet (its marker stays)."""
+    recorded = mods / "FullSoloOffline" / INSTALLED_BUILD
+    if installed_manifest(mods) is None or not recorded.is_file() \
+            or (mods / "FullSoloProbe" / CAPTURE_MARKER).is_file():
+        return True
+    return build_id is not None and build_id != recorded.read_text(encoding="utf-8").strip()
+
+
+def online(mods: Path) -> None:
+    build_id = steam_build(mods)
+    marker = mods / "FullSoloProbe" / CAPTURE_MARKER
+    if needs_capture(mods, build_id):
+        install_mod(mods, "FullSoloProbe")
+        marker.write_text(build_id or "", encoding="utf-8")
+        set_load_order(mods, ["FullSoloProbe"])
+        print("The next start records your account data for offline play. Start Darktide from Steam while online, "
+              "wait a few seconds once the operative selection has loaded, then quit through the game menu.")
+        print("Next: run offline (Play offline)")
+        return
+    marker.unlink(missing_ok=True)
+    set_load_order(mods, [])
+    print(f"Darktide starts online again; the local save stays in {mods / SAVE}")
+
+
+def data_source(manifest: dict) -> str:
+    """The capture the installed game data comes from."""
+    return manifest.get("game_data_source_capture") or manifest["source_capture"]
 
 
 def offline(mods: Path) -> None:
-    manifest = installed_manifest(mods)
-    if manifest is None:
-        raise SetupError("FullSoloOffline has no offline data: run capture and build first")
     if not (mods / "SoloPlay").is_dir():
         raise SetupError(f"{mods / 'SoloPlay'} is missing: install SoloPlay first")
+    manifest = installed_manifest(mods)
+    marker = mods / "FullSoloProbe" / CAPTURE_MARKER
+    if marker.is_file():
+        # Only a capture written after online placed the marker belongs to the requested recording.
+        source = newest_capture(mods, marker.stat().st_mtime)
+        try:
+            if source is None:
+                raise CaptureError("no capture was recorded after online (Play online)")
+            build(mods, source, False)
+        except CaptureError as error:
+            name = source.name if source else "The recording"
+            if manifest is None:
+                raise SetupError(f"{name} is unusable ({error}): " + RECORD_AGAIN) from error
+            print(f"Warning: {name} is unusable ({error}). Keeping the offline data from {data_source(manifest)}. "
+                  "The next online (Play online) records again.")
+            install_mod(mods, "FullSoloOffline")
+        else:
+            (mods / "FullSoloOffline" / INSTALLED_BUILD).write_text(marker.read_text(encoding="utf-8"),
+                                                                     encoding="utf-8")
+            marker.unlink()
+            manifest = installed_manifest(mods)
+    elif manifest is None:
+        raise SetupError("FullSoloOffline has no offline data: " + RECORD_AGAIN.replace(" again", ""))
+    else:
+        install_mod(mods, "FullSoloOffline")
+        print(f"Offline data is already built from {data_source(manifest)}")
     check_save(mods, manifest)
     save = mods / SAVE
     if not save.exists():
@@ -213,12 +309,8 @@ def offline(mods: Path) -> None:
         (save / MARKER).write_text(MARKER_CONTENT, encoding="utf-8")
         print(f"Created the local save in {save}")
     set_load_order(mods, ["FullSoloOffline", "SoloPlay"])
-    print("Next: start Darktide from Steam; Steam itself must be online. Run online before playing online again.")
-
-
-def online(mods: Path) -> None:
-    set_load_order(mods, [])
-    print(f"Darktide starts online again; the local save stays in {mods / SAVE}")
+    print("Next: start Darktide from Steam; Steam itself must be online. Run online (Play online) before playing "
+          "online again.")
 
 
 def main() -> int:
@@ -226,25 +318,23 @@ def main() -> int:
     common.add_argument("--game", type=Path, help="Darktide folder, if not found in the Steam libraries")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("capture", parents=[common], help="install the probe for one online start")
+    commands.add_parser("online", parents=[common], help="play online from the next start")
+    commands.add_parser("offline", parents=[common], help="play offline from the next start")
     building = commands.add_parser("build", parents=[common], help="build and install the offline data")
     building.add_argument("--capture", type=Path, help="capture file (default: the newest in mods/FullSoloProbe)")
     building.add_argument("--new-save", action="store_true",
                           help="start a new save; the old one moves to a dated folder")
-    commands.add_parser("offline", parents=[common], help="play offline from the next start")
-    commands.add_parser("online", parents=[common], help="play online from the next start")
     args = parser.parse_args()
     try:
         mods = mods_dir(args.game)
-        if args.command == "capture":
-            capture(mods)
-        elif args.command == "build":
+        if args.command == "build":
             build(mods, args.capture, args.new_save)
+            print("Next: run offline (Play offline)")
         elif args.command == "offline":
             offline(mods)
         else:
             online(mods)
-    except (SetupError, OSError, ValueError, KeyError) as error:
+    except (SetupError, CaptureError, OSError, ValueError, KeyError) as error:
         print(f"fullsolo: {error}", file=sys.stderr)
         return 1
     return 0

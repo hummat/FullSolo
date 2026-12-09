@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -16,9 +17,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import extract_local_data as extractor  # noqa: E402
 import fullsolo  # noqa: E402
-from test_resync import capture_lines  # noqa: E402
+from test_resync import ACCOUNT, capture_lines, http  # noqa: E402
 
 HEADER = ["-- ####", "-- Enter user mod names below, separated by line.", "-- ####"]
+# Responses for the adapter's other required entries (fullsolo.REQUIRED), which capture_lines leaves out.
+REQUIRED_PATHS = [
+    f"/data/{ACCOUNT}/account", f"/data/{ACCOUNT}/account/data/core", f"/data/{ACCOUNT}/account/data/legal",
+    f"/data/{ACCOUNT}/account/migrations/status", "/master-data/meta/items", "/gameplay/config/sessions",
+    "/game-version/status?gameVersion=1", "/data/account/crafting/costs", "/data/crafting/costs/traits/purchase",
+    "/data/crafting/settings/mastery", "/data/havoc/settings", f"/data/{ACCOUNT}/account/traits/",
+    f"/data/{ACCOUNT}/account/commendations?includeStats=true",
+    f"/data/{ACCOUNT}/account/commendations?includeAll=true",
+]
 
 
 def mod_lines(path: Path) -> list[str]:
@@ -31,29 +41,53 @@ def read(path: Path) -> dict:
 
 class GameFolder(unittest.TestCase):
     def setUp(self):
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         extractor.LOCAL.mkdir(exist_ok=True)
         local = Path(tempfile.mkdtemp(dir=extractor.LOCAL))
         self.addCleanup(shutil.rmtree, local)
         self.enterContext(mock.patch.object(fullsolo, "LOCAL", local))
-        self.mods = self.root / "mods"
+        steamapps = self.root / "steamapps"
+        self.mods = steamapps / "common" / fullsolo.GAME_FOLDER / "mods"
         (self.mods / "dmf").mkdir(parents=True)
         (self.mods / "SoloPlay").mkdir()
+        self.app_manifest = steamapps / fullsolo.APP_MANIFEST
+        self.set_build("100")
         self.order = self.mods / fullsolo.LOAD_ORDER
-        lines = HEADER + ["FullSoloProbe", "BetterBots", "SoloPlay", "", "NumericUI"]
+        lines = HEADER + ["FullSoloOffline", "BetterBots", "SoloPlay", "", "NumericUI"]
         self.order.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
         self.data = self.mods / "FullSoloOffline" / "data"
+        self.installed_build = self.mods / "FullSoloOffline" / fullsolo.INSTALLED_BUILD
+        self.marker = self.mods / "FullSoloProbe" / fullsolo.CAPTURE_MARKER
         self.save = self.mods / fullsolo.SAVE
+        self.start = time.time()
         self.captures = 0
 
-    def write_capture(self, tag: str) -> tuple[Path, str]:
-        """A capture where the installed probe writes it, newer than the ones before."""
+    def set_build(self, build_id: str) -> None:
+        self.app_manifest.write_text(f'"AppState"\n{{\n\t"appid"\t\t"1361210"\n\t"buildid"\t\t"{build_id}"\n}}\n',
+                                     encoding="utf-8")
+
+    def online(self) -> None:
+        """online, with a marker older than the captures written after it and newer than those before."""
+        fullsolo.online(self.mods)
+        if self.marker.is_file():
+            stamp = self.start + self.captures + 0.5
+            os.utime(self.marker, (stamp, stamp))
+
+    def write_capture(self, tag: str, required: bool = True, cut: bool = False) -> tuple[Path, str]:
+        """A capture where the probe writes it, newer than the ones before; `cut` ends it mid-record."""
         self.captures += 1
+        lines = capture_lines(tag)
+        if required:
+            lines.append(json.dumps({"seq": 50, "kind": "promise", "label": "Account.get_selected_character",
+                                     "data": {"ok": True, "value": {"tag": tag}}}))
+            lines += [http(seq, path, {"tag": tag}) for seq, path in enumerate(REQUIRED_PATHS, 51)]
+        text = "\n".join(lines) + "\n"
         path = self.mods / "FullSoloProbe" / f"capture-{self.captures:03d}.jsonl"
-        path.write_text("\n".join(capture_lines(tag)) + "\n", encoding="utf-8")
-        os.utime(path, (self.captures, self.captures))
+        path.write_text(text[:-20] if cut else text, encoding="utf-8")
+        stamp = self.start + self.captures
+        os.utime(path, (stamp, stamp))
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
     def test_load_order_keeps_comments_line_endings_and_player_mods(self):
@@ -66,20 +100,49 @@ class GameFolder(unittest.TestCase):
         self.assertEqual(mod_lines(self.order), ["SoloPlay", "BetterBots", "NumericUI"],
                          "online must drop only FullSolo's mods")
 
+    def test_online_records_only_when_the_offline_data_needs_it(self):
+        self.online()
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), "100", "no offline data: no recording")
+        self.assertEqual(mod_lines(self.order), ["FullSoloProbe", "BetterBots", "SoloPlay", "NumericUI"],
+                         "the probe must load first and FullSoloOffline not at all")
+        self.write_capture("old")
+        fullsolo.offline(self.mods)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.installed_build.read_text(encoding="utf-8"), "100")
+
+        self.online()
+        self.assertFalse(self.marker.exists(), "the same game build recorded again")
+        self.assertEqual(mod_lines(self.order), ["SoloPlay", "BetterBots", "NumericUI"])
+        self.app_manifest.unlink()
+        self.online()
+        self.assertFalse(self.marker.exists(), "an unreadable build id counts as a game update")
+        self.set_build("101")
+        self.online()
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), "101", "a game update recorded nothing")
+        self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+        self.marker.unlink()
+        self.installed_build.write_text("101", encoding="utf-8")
+        self.online()
+        self.assertFalse(self.marker.exists())
+        self.installed_build.unlink()
+        self.online()
+        self.assertTrue(self.marker.is_file(), "data without a build record (an earlier release) recorded nothing")
+
     def test_rebuild_from_a_new_capture_keeps_progress_and_captures(self):
-        fullsolo.capture(self.mods)
+        self.online()
         first, base = self.write_capture("old")
-        fullsolo.capture(self.mods)
-        self.assertTrue(first.is_file(), "reinstalling the probe deleted a capture")
-        fullsolo.build(self.mods, None, False)
+        fullsolo.offline(self.mods)
         self.assertTrue((self.mods / "FullSoloOffline" / "FullSoloOffline.mod").is_file())
         self.assertEqual(read(self.data / "manifest.json")["capture_sha256"], base)
-        fullsolo.offline(self.mods)
         self.assertEqual((self.save / fullsolo.MARKER).read_text(encoding="utf-8"), fullsolo.MARKER_CONTENT)
+        self.assertEqual(mod_lines(self.order), ["FullSoloOffline", "SoloPlay", "BetterBots", "NumericUI"])
         (self.save / "slot-a.json").write_text(json.dumps({"capture_sha256": base, "generation": 1}), encoding="utf-8")
 
+        self.set_build("101")
+        self.online()
+        self.assertTrue(first.is_file(), "reinstalling the probe deleted a capture")
         self.write_capture("new")
-        fullsolo.build(self.mods, None, False)
+        fullsolo.offline(self.mods)
         manifest = read(self.data / "manifest.json")
         self.assertEqual(manifest["capture_sha256"], base, "the rebuild broke the save's binding")
         self.assertEqual(read(self.data / "game_settings.json")["tag"], "new", "game data stayed old")
@@ -87,10 +150,55 @@ class GameFolder(unittest.TestCase):
         fullsolo.build(self.mods, None, False)
         self.assertEqual(read(self.data / "manifest.json"), manifest, "the same capture merged again")
         fullsolo.offline(self.mods)
+        self.assertEqual(read(self.data / "manifest.json"), manifest)
         self.assertTrue((self.save / "slot-a.json").is_file(), "offline touched the existing save")
 
+    def test_offline_keeps_the_installed_data_when_the_recording_is_unusable(self):
+        self.online()
+        _, base = self.write_capture("old")
+        fullsolo.offline(self.mods)
+        manifest = read(self.data / "manifest.json")
+        for capture in ({"cut": True}, {"required": False}):
+            with self.subTest(**capture):
+                self.set_build(str(101 + self.captures))
+                self.online()
+                path, _ = self.write_capture("new", **capture)
+                self.out.seek(0)
+                self.out.truncate()
+                fullsolo.offline(self.mods)
+                self.assertIn(f"Warning: {path.name} is unusable", self.out.getvalue())
+                self.assertEqual(read(self.data / "manifest.json"), manifest, "the installed data changed")
+                self.assertTrue(self.marker.is_file(), "the next online start would not record again")
+                self.assertEqual(self.installed_build.read_text(encoding="utf-8"), "100")
+                self.assertEqual(mod_lines(self.order)[:2], ["FullSoloOffline", "SoloPlay"])
+                self.set_build("100")
+                self.online()
+                self.assertTrue(self.marker.is_file(), "online dropped the pending recording")
+
+        # A capture written before online asked for the recording is not that recording.
+        self.marker.unlink()
+        self.write_capture("stale")
+        self.set_build("200")
+        self.online()
+        self.out.seek(0)
+        self.out.truncate()
+        fullsolo.offline(self.mods)
+        self.assertIn("no capture was recorded", self.out.getvalue())
+        self.assertEqual(read(self.data / "manifest.json")["capture_sha256"], base)
+
+    def test_offline_without_data_needs_a_usable_recording(self):
+        with self.assertRaisesRegex(fullsolo.SetupError, "Play online"):
+            fullsolo.offline(self.mods)
+        self.online()
+        self.write_capture("old", required=False)
+        with self.assertRaisesRegex(fullsolo.SetupError, "lacks selected_character"):
+            fullsolo.offline(self.mods)
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.save.exists())
+        self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+
     def test_refuses_saves_the_adapter_would_refuse(self):
-        fullsolo.capture(self.mods)
+        self.online()
         self.write_capture("old")
         fullsolo.build(self.mods, None, False)
         self.save.mkdir()

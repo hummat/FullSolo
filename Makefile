@@ -4,7 +4,7 @@ OFFLINE_DATA ?= local/data/f16a67477a19
 LUACHECK ?= ../BetterBots/bin/luacheck
 DARKTIDE_SOURCE ?= ../Darktide-Source-Code
 
-.PHONY: check engine-check check-netblock package package-offline
+.PHONY: check engine-check check-netblock package package-offline package-windows
 
 # Parse-only check with the game's Lua dialect, luacheck (default: the sibling BetterBots wrapper), shellcheck, the redaction, router, stores, save, crafting, rewards, penances, extractor, records and re-sync tests, then engine-check.
 check:
@@ -49,3 +49,8 @@ package-offline:
 			-type f \( -name '*.lua' -o -name '*.mod' \) -exec cp --parents '{}' "$$stage/" \;); \
 		cp "$(OFFLINE_DATA)"/*.json "$$stage/FullSoloOffline/data/"; \
 		(cd "$$stage" && zip -9 -q -r "$(abspath build/FullSoloOffline.zip)" FullSoloOffline)
+
+# FullSolo at HEAD with python.org's embeddable Python and the two launchers (tools/package_windows.py --help);
+# PACKAGE_WINDOWS_ARGS=--worktree packages uncommitted edits of tracked files.
+package-windows:
+	python3 tools/package_windows.py $(PACKAGE_WINDOWS_ARGS)

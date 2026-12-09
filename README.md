@@ -24,38 +24,46 @@ Still missing: Steam has to be online ([#13](https://github.com/hummat/FullSolo/
 - Darktide on Steam, on Windows or on Linux with Proton.
 - [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8), with mods switched on.
 - [SoloPlay](https://www.nexusmods.com/warhammer40kdarktide/mods/176).
-- Python 3.11 or newer. On Windows, install it from [python.org](https://www.python.org/downloads/).
+- On Linux, Python 3.11 or newer. The Windows download brings its own Python.
 
 ## Install
 
 Download the latest release from the [releases page](https://github.com/hummat/FullSolo/releases) and unpack it somewhere permanent, such as your Documents folder. FullSolo keeps your offline data in its `local/` folder, so don't delete it after installing.
 
-Open a terminal in the unpacked folder (on Windows, right-click the folder and choose "Open in Terminal"). The commands below use `python`; on Windows, `py` works as well. The tool finds Darktide in your Steam libraries. If it can't, add `--game "<Darktide folder>"` to each command.
+On Windows, take `FullSolo-<version>-windows.zip`. It contains Python from python.org and two launchers, `Play online.bat` and `Play offline.bat`, so there is nothing else to install. Double-click a launcher to run it; its window stays open until you press a key, so you can read what it did.
+
+On Linux, open a terminal in the unpacked folder. The launchers' Linux equivalents are `python3 tools/fullsolo.py online` and `python3 tools/fullsolo.py offline`.
+
+Both find Darktide in your Steam libraries. If they can't, the window says so: add `--game "<Darktide folder>"` to the command, or on Windows run the launcher from a terminal in the FullSolo folder with that option, such as `& ".\Play online.bat" --game "D:\Games\Warhammer 40,000 DARKTIDE"`.
 
 ## First offline start
 
-1. Run `python tools/fullsolo.py capture`. It installs the FullSoloProbe mod. Start Darktide from Steam as usual, online, and wait a few seconds once the operative selection has loaded, so the probe can read your weapon mastery and penances. Then quit through the game's menu. The probe writes your account data to a capture file in `mods/FullSoloProbe`.
-2. Run `python tools/fullsolo.py build`. It turns the newest capture into offline data and installs the FullSoloOffline mod with it.
-3. Run `python tools/fullsolo.py offline`. It lists FullSoloOffline first in `mods/mod_load_order.txt`, adds SoloPlay and creates your local save in `mods/FullSoloSave`.
+1. Run `Play online.bat` (Linux: `online`). Since no offline data is installed yet, it installs the FullSoloProbe mod and lists it first in `mods/mod_load_order.txt`.
+2. Start Darktide from Steam as usual, online, and wait a few seconds once the operative selection has loaded, so the probe can read your weapon mastery and penances. Then quit through the game's menu. The probe writes your account data to a capture file in `mods/FullSoloProbe`.
+3. Run `Play offline.bat` (Linux: `offline`). It turns that capture into offline data, installs the FullSoloOffline mod with it, lists FullSoloOffline and SoloPlay first in the load order and creates your local save in `mods/FullSoloSave`.
 4. Start Darktide from Steam. Steam itself has to be online; FullSolo answers the game's requests to Fatshark's servers.
+
+If the game closed before the operative selection had loaded, the capture is incomplete and `offline` says so. Run `online` again and repeat step 2.
 
 Your other mods stay in the load order. The played session ran with 29 other mods, BetterBots among them, and none of them logged an error. Any other mod is untested offline.
 
 ## Back to online play
 
-`python tools/fullsolo.py online` removes FullSolo's mods from the load order, and the next start is a normal online start. Your local save stays, and `offline` picks it up again. Online and offline progress stay apart: offline rewards never reach your Fatshark account, and online progress you make later does not reach the save.
+`Play online.bat` (Linux: `online`) removes FullSolo's mods from the load order, and the next start is a normal online start without the probe. Your local save stays, and `offline` picks it up again. Online and offline progress stay apart: offline rewards never reach your Fatshark account, and online progress you make later does not reach the save.
 
-## After a game update or more online play
+## After a game update
 
-Run `capture`, start the game online once more, then run `build`. Until then an offline start after a game update ends at a sign-in error, because FullSolo answers the game's version check only for the version it captured. If you have a local save, `build` takes the game data (the item catalogue, store offers, crafting costs, settings and level curves) from the new capture and keeps your offline operatives and progress. `build --new-save` starts over from the new capture with your current online operatives instead, and moves the old save to a dated folder next to it. FullSolo has no rule yet for an item that a game update removes or renames, so offline gear holding such an item is untested after that update ([#4](https://github.com/hummat/FullSolo/issues/4)).
+An offline start after a game update ends at a sign-in error, because FullSolo answers the game's version check only for the version it captured. So after an update, run `online` once before you play offline. It reads the game's Steam build, and when that differs from the build your offline data came from, it loads the probe again. Start the game online as in step 2, quit through the menu, then run `offline`. If you have a local save, `offline` takes the game data (the item catalogue, store offers, crafting costs, settings and level curves) from the new capture and keeps your offline operatives and progress. FullSolo has no rule yet for an item that a game update removes or renames, so offline gear holding such an item is untested after that update ([#4](https://github.com/hummat/FullSolo/issues/4)).
 
-For a new FullSolo release, unpack it and run `build` from the new folder. It reinstalls the mods and keeps the installed data and your save.
+To start over with your current online operatives instead, run `python3 tools/fullsolo.py build --new-save` after the capture (on Windows, `.\python\python.exe tools\fullsolo.py build --new-save` in a terminal in the FullSolo folder), then `offline`. It moves the old save to a dated folder next to it.
+
+For a new FullSolo release, unpack it and run `offline` from the new folder. It reinstalls the mods and keeps the installed data and your save. Offline data from FullSolo 0.1.0-alpha does not record its game build, so the first `online` after that upgrade loads the probe once more.
 
 ## Your data
 
 The capture file, FullSolo's `local/` folder and `mods/FullSoloOffline/data` hold your account data, operatives and items. The probe removes login tokens before writing anything, but keep these files to yourself and don't share a FullSoloOffline folder built from them.
 
-To back up the save, copy `mods/FullSoloSave` while the game is closed. To uninstall, run `online`, then delete `mods/FullSoloOffline`, `mods/FullSoloProbe` and, if you no longer want the save, `mods/FullSoloSave`.
+To back up the save, copy `mods/FullSoloSave` while the game is closed. To uninstall, remove the FullSoloOffline and FullSoloProbe lines from `mods/mod_load_order.txt`, then delete `mods/FullSoloOffline`, `mods/FullSoloProbe` and, if you no longer want the save, `mods/FullSoloSave`.
 
 ## Blocking the game's network
 
@@ -83,6 +91,8 @@ Use a legally obtained game installation. FullSolo does not unlock premium conte
 - [Agent instructions](AGENTS.md): scope, source discipline and safety requirements.
 
 `make check` parses and lints the mods, checks the shell tools, runs the Lua and Python tests and ends with `make engine-check`. It expects the BetterBots checkout next to FullSolo for luacheck (`make check LUACHECK=luacheck` uses the one on your PATH) and the decompiled source in `../Darktide-Source-Code` (`DARKTIDE_SOURCE` overrides it). The automated blocked runs (`tools/fullsolo-run.sh`) need Linux, the root-installed network block and [darktide-devkit](https://github.com/hummat/darktide-devkit) next to FullSolo.
+
+`make package-windows` builds `build/FullSolo-<version>-windows.zip` from the committed files at `HEAD`, with the Windows embeddable Python from python.org (its SHA-256 is pinned in `tools/package_windows.py` and checked on every build) and the two launchers. `PACKAGE_WINDOWS_ARGS=--worktree` packages uncommitted edits of tracked files for a test build. So far the launchers have run under Wine, not on Windows.
 
 `make engine-check` tests FullSolo against that source. `tools/engine_check.py` checks that the game members the mods replace or hook and the game modules the mods and tests load still exist, and that the backend requests the game's client code builds still match `tests/backend_requests.txt`, the inventory the router was last checked against. `tests/offline_clients.lua` sends requests through the game's own backend clients to the router and checks what the clients read back. After you have checked the router against a changed request, `python3 tools/engine_check.py --update` records the new inventory and source revision.
 

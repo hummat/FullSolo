@@ -23,7 +23,7 @@ Automated runs with the game's network blocked and one played session have shown
 
 One mission has been played by hand offline so far; the others ran under an autopilot. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. A mission from the board also pays its circumstance and side-mission bonuses. These amounts and the Havoc ranks follow FullSolo's own rules, since Fatshark's aren't public.
 
-Still missing: Havoc pays no weekly rewards, the Commissary sells nothing, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics ([#9](https://github.com/hummat/FullSolo/issues/9)). On Linux the game sometimes hangs when it quits, also without FullSolo ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process.
+Still missing: Havoc pays no weekly rewards, Solo Play's expeditions run offline but pay nothing yet, the Commissary sells nothing, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics ([#9](https://github.com/hummat/FullSolo/issues/9)). On Linux the game sometimes hangs when it quits, also without FullSolo ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process.
 
 ## Requirements
 

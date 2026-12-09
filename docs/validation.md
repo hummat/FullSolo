@@ -1,12 +1,13 @@
 # Milestones and validation
 
-## Darktide 1.14.1 appearance and Grudge Marks smoke test
+## Darktide 1.14.1 appearance, creation and Grudge Marks smoke test
 
 Run `make check LUACHECK=luacheck DARKTIDE_SOURCE=../Darktide-Source-Code` against the
 reviewed decompiled source (`53cc427fa92779b64077ca05d04fcd2b0ff092f5`).
 The client contract test verifies the body-build round trip after reopening the
-save and the explicit local-settings response for known Grudge Marks templates;
-it does not launch the game.
+save, a creation request carrying the 1.14.1 creator's body build and runtime
+talents, and the explicit local-settings response for known Grudge Marks
+templates; it does not launch the game.
 
 On an existing FullSolo install, quit the game, back up `mods/FullSoloSave`, and
 run `python tools/fullsolo.py build` then `python tools/fullsolo.py offline` from
@@ -16,13 +17,16 @@ the patched checkout. Retain the existing capture and save; do not use
 - In the Mourningstar, use the Barber on an operative that shows more than one
   **Body Build** option. Change and confirm it, quit the game completely, and
   relaunch offline. Confirm that the same operative still shows the new build.
+- From the main menu, create an operative with the game's creator, skip the
+  prologue, and confirm that the game enters the hub with the new operative and
+  the body build picked in the creator.
 - If the local mission setup can start a Grudge Marks-enabled Maelstrom or Havoc
   mission, start one and check the FullSoloOffline log for a served
   `/data/grudge-marks/settings/` request and no Grudge Marks settings-fetch
   error. A regular SoloPlay mission that does not request these settings is only
   a launch check, not coverage of this route.
 
-No in-game run of these two paths has been recorded here.
+No in-game run of these paths has been recorded here.
 
 ## Current state
 
@@ -247,7 +251,7 @@ Acceptance: save local state, quit, relaunch under the same offline conditions a
 
 **Levels.** Operative levels follow the level curve the server serves at `/data/experience-table/character` (`progression.lua:12-16`), which captures hold from capture 10 on. Its 30 cumulative thresholds differ from the client's `player_experience_settings.lua`. Before using the curve the adapter checks it against every captured operative's level and experience and logs `DATA leveling curve levels=30`; a curve that does not match logs `DATA leveling disabled` and levels stay as captured. After each reward the adapter derives level, experience in the level and experience still needed from the saved total, so the client never sees a pending level-up and never sends the level-up PUT. Talent points equal the level, which is FullSolo's rule: the client shows the number the server sends, and level 30 operatives hold 30. The server's level-up rewards come with its level-up response and are not granted.
 
-**Created operatives.** The adapter answers the character creator's `POST /data/<account>/characters` from the save when the dataset holds a creation template: a captured operative without a progression entry whose journey data the capture holds, such as the level 1 operative of capture 10. A created operative gets the template's journey data, which has the player journey skipped, empty narrative and wallets, and gear for every cosmetic slot the request names. Its starter weapons are the archetype's first level 1 melee and ranged unlocks with item level 85 and rarity 1, as online; their base stats share 1.4 evenly, which is FullSolo's rule. The name check accepts any name within the archetype's length limit, without the server's name filter. Only the skip-prologue path is supported: playing the prologue starts the onboarding mission, which has not run offline. A DLC archetype needs a captured operative of that archetype. The Arbites' companion name is accepted by length like operative names, while cryptic voice effects stay refused. Melk's marks store and contracts serve created operatives as described below.
+**Created operatives.** The adapter answers the character creator's `POST /data/<account>/characters` from the save when the dataset holds a creation template: a captured operative without a progression entry whose journey data the capture holds, such as the level 1 operative of capture 10. A created operative gets the template's journey data, which has the player journey skipped, empty narrative and wallets, and gear for every cosmetic slot the request names. Its starter weapons are the archetype's first level 1 melee and ranged unlocks with item level 85 and rarity 1, as online; their base stats share 1.4 evenly, which is FullSolo's rule. The name check accepts any name within the archetype's length limit, without the server's name filter. Only the skip-prologue path is supported: playing the prologue starts the onboarding mission, which has not run offline. A DLC archetype needs a captured operative of that archetype. The Arbites' companion name is accepted by length like operative names, while cryptic voice effects stay refused. Since Darktide 1.14.1 the request also carries a body build and the creator's empty runtime talents: FullSolo refuses a body build the archetype does not offer, keeps any other, and drops the runtime talents. Melk's marks store and contracts serve created operatives as described below.
 
 **Generated stores.** These rules are FullSolo's own, fitted to the stores of capture 10 and the first record; the server's generator is unknown. A created operative's personal credits store holds 25 generated offers that change on the full hour of the wall clock, as online, and stay the same within the hour. The weapons come from the archetype's unlock list up to one level above the operative's. Their stat budget grows linearly from item level 115 at level 1 to 380 at level 30, of which a credits weapon gets 75 to 83 percent, split over its five base stats. Rarity is 1 at level 1; towards level 30 the mix moves linearly to the captured level-30 mix of rarities 1, 2 and 3. Rarity 2 adds a perk and rarity 3 a blessing and a perk, drawn from the catalogue entries that fit the weapon. From level 8, when the first curio slot opens, two of the offers are curios. Prices follow a fit to the captured prices by item level, rarity and weapon family. The adapter logs `STORE credits generated level=N offers=N`. Generated gear ids are version 4 UUIDs, like every captured gear id, because the client's inventory drops gear with another id form (`math.lua:723-731`, `inventory_background_view.lua:3632`) and leaves its slot empty (issue #21). Earlier versions minted other forms; loading a save rewrites those ids in its gear, crafted, sacrificed and equipped entries to version 4 form and logs `SAVE migrated gear ids n=N`, and a rewritten id that names anything the save or the dataset already holds refuses the save.
 

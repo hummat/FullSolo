@@ -609,11 +609,6 @@ local function valid_list(list, valid)
 	return true
 end
 
--- Darktide 1.14.1 archetype settings expose standard builds and muscular for dauntless.
-local function valid_body_build(character, value)
-	return value == "standard" or (value == "muscular" and character.archetype == "dauntless")
-end
-
 local function only_fields(entry, allowed)
 	for field in pairs(entry) do
 		if not allowed[field] then return false end
@@ -1043,7 +1038,9 @@ function Router.validate_state(data, state, creation)
 						return true
 					end)
 				elseif field == "body_build" then
-					if not valid_body_build(character, value) then return false, "invalid-body-build" end
+					-- Archetype settings are not loaded when the save is, so only the type is checked here;
+					-- the /bodybuild write checked the value against the operative's archetype.
+					if type(value) ~= "string" then return false, "wrong-body-build" end
 					return true
 				elseif field == "vocation" then
 					return check_map(value, function(name, packed)
@@ -1837,7 +1834,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if not id or not operative(id) then return nil end
 		-- characters.lua:192-199 writes the appearance key that profile_utils reads on next load.
 		if rest == "/bodybuild" then
-			if not only_fields(body, { body_build = true }) or not valid_body_build(operative(id), body.body_build) then
+			if not creation or not only_fields(body, { body_build = true })
+				or not creation.body_build_permitted(operative(id).archetype, body.body_build) then
 				return nil
 			end
 			local body_build = body.body_build

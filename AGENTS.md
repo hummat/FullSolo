@@ -2,7 +2,7 @@
 
 ## Project and scope
 
-FullSolo investigates fully offline Darktide for game preservation. Read `README.md`, `docs/architecture.md` and `docs/validation.md` before work. If a root `HANDOFF.md` exists, read it and preserve other sessions' entries.
+FullSolo investigates fully offline Darktide for game preservation. Read `README.md`, `docs/development.md`, `docs/architecture.md` and `docs/validation.md` before work. If a root `HANDOFF.md` exists, read it and preserve other sessions' entries.
 
 The goal, set by the user, is to create, fully level and upgrade an operative offline, as in Vermintide 2, with the Mourningstar and its vendors served from a local save. Milestones 2 to 4 in `docs/validation.md` cover the first offline session, and the GitHub issues track the rest. Automated blocked runs meet the acceptance criteria of milestones 3 and 4. The user's blocked play session of 2026-12-05 met milestone 2: its mission ended through its own level flow, which the autopilot cannot produce yet ([#16](https://github.com/hummat/FullSolo/issues/16)). No milestone or issue waits for another unless its code depends on it. Do not claim more without new evidence.
 

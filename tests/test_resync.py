@@ -75,6 +75,9 @@ class ResyncGameData(unittest.TestCase):
                       http(22, f"/data/{ACCOUNT}/trackstate", {"tag": "new"}),
                       http(23, f"/tracks/{TRACK}", {"tag": "new"}),
                       http(24, f"/data/{ACCOUNT}/trackstate/{TRACK}?errorOnEmpty=false", {"tag": "new"})]
+        # The hub circumstance FullSoloProbe recorded from the hub server's sync (mechanism_hub.lua:399-409).
+        new_lines.append(json.dumps({"seq": 25, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
+                                     "data": {"circumstance_name": "hub_skulls"}}))
         capture = self.write_capture("new.jsonl", new_lines)
         merged = resync.merge_game_data(self.base, capture, self.out)
         base_manifest, manifest = self.read(self.base, "manifest.json"), self.read(merged, "manifest.json")
@@ -86,6 +89,8 @@ class ResyncGameData(unittest.TestCase):
         tracks = ("mastery_tracks.json", "track_states.json", f"track_{TRACK}.json", f"track_state_{TRACK}.json")
         for name in ("game_settings.json", "master_items_download.json", storefront, "currencies.json", *tracks):
             self.assertEqual(self.read(merged, name), {"tag": "new"}, name)
+        self.assertEqual(self.read(merged, "hub_circumstance.json"), {"circumstance_name": "hub_skulls"})
+        self.assertEqual(manifest["files"]["hub_circumstance.json"]["kind"], "sync")
         for name in ("characters.json", "progression.json", f"character_narrative.{FIRST}.json"):
             self.assertEqual(self.read(merged, name), self.read(self.base, name), name)
             self.assertEqual(manifest["files"][name], base_manifest["files"][name], name)
@@ -122,6 +127,25 @@ class ResyncGameData(unittest.TestCase):
         capture = self.write_capture("partial.jsonl", capture_lines("new", game_data=False))
         self.assert_refused(self.base, capture, self.out, "lacks game data")
 
+    def test_hub_circumstance_kept_without_hub_sync_and_replaced_with_one(self):
+        # fullsolo.py online captures quit at the operative selection, before the hub server's sync
+        # (mechanism_hub.lua:399-409), so a merge without one keeps the base's hub circumstance.
+        def hub_sync(seq: int, name: str) -> str:
+            return json.dumps({"seq": seq, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
+                               "data": {"circumstance_name": name}})
+        hub_base = self.local / "hub_base"
+        extractor.extract(self.write_capture("hub_base.jsonl", [*capture_lines("old"), hub_sync(20, "hub_skulls")]),
+                          hub_base)
+        (base,) = hub_base.iterdir()
+        kept = resync.merge_game_data(base, self.write_capture("no_hub.jsonl", capture_lines("new")), self.out)
+        self.assertEqual(self.read(kept, "hub_circumstance.json"), {"circumstance_name": "hub_skulls"})
+        self.assertEqual(self.read(kept, "manifest.json")["files"]["hub_circumstance.json"],
+                         self.read(base, "manifest.json")["files"]["hub_circumstance.json"])
+        self.assertEqual(self.read(kept, "game_settings.json"), {"tag": "new"})
+        replaced = resync.merge_game_data(
+            base, self.write_capture("hub.jsonl", [*capture_lines("newer"), hub_sync(20, "hub_anniversary")]), self.out)
+        self.assertEqual(self.read(replaced, "hub_circumstance.json"), {"circumstance_name": "hub_anniversary"})
+
     def test_refuses_output_outside_local(self):
         target = self.outside / "out"
         with self.assertRaisesRegex(ValueError, "local/"):
@@ -129,8 +153,61 @@ class ResyncGameData(unittest.TestCase):
         self.assertFalse(target.exists())
 
     def test_game_data_names_extracted_entries(self):
-        extracted = {*extractor.HTTP_ENTRIES.values(), *extractor.DUMP_ENTRIES.values(), "master_items_download"}
+        extracted = {*extractor.HTTP_ENTRIES.values(), *extractor.DUMP_ENTRIES.values(),
+                     *extractor.SYNC_ENTRIES.values(), "master_items_download"}
         self.assertLessEqual(resync.GAME_DATA, extracted)
+
+    def test_havoc_state_stays_with_the_base(self):
+        # The captured Havoc state seeds the save's first order (havoc.lua Havoc.seed): account data, so a
+        # game-data merge keeps the base's and never takes the newer capture's.
+        def havoc(tag: str) -> list[str]:
+            return [http(20, f"/data/{ACCOUNT}/havoc/latest", {"tag": tag}),
+                    http(21, f"/data/{ACCOUNT}/havoc/status/2026W19", {"tag": tag})]
+        havoc_base = self.local / "havoc_base"
+        extractor.extract(self.write_capture("havoc_base.jsonl", [*capture_lines("old"), *havoc("old")]), havoc_base)
+        (base,) = havoc_base.iterdir()
+        merged = resync.merge_game_data(base, self.write_capture("havoc_new.jsonl", [*capture_lines("new"), *havoc("new")]),
+                                        self.out)
+        for name in ("havoc_latest.json", "havoc_status.json"):
+            self.assertEqual(self.read(merged, name), {"tag": "old"}, name)
+        self.assertEqual(self.read(merged, "game_settings.json"), {"tag": "new"})
+
+
+class UnavailableItems(unittest.TestCase):
+    """Issue #4: gear whose item a patched catalogue lacks is reported, its files left as they are."""
+
+    def setUp(self):
+        self.dataset = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dataset)
+
+    def write(self, name: str, body: object) -> None:
+        (self.dataset / name).write_text(json.dumps(body), encoding="utf-8")
+
+    def test_reports_captured_and_saved_gear_whose_item_the_catalogue_lacks(self):
+        def gear(uuid: str, master: str) -> dict:
+            return {"uuid": uuid, "slots": ["slot_primary"], "masterDataInstance": {"id": master}}
+        self.write("master_items_download.json", {"kept": {"slots": ["slot_primary"]}})
+        self.write("gear_page_a.json", {"_embedded": {"items": [gear("g1", "kept"), gear("g2", "removed")]}})
+        self.write("gear_page_b.json", {"_embedded": {"items": [gear("g3", "removed"), gear("g4", "sacrificed")]}})
+        state = {
+            "gear_added": {"g5": gear("g5", "renamed")},
+            "created": {FIRST: {"gear": {"g6": gear("g6", "removed")}}},
+            "penances": {"claimed": {"missions_1": {"g7": "frame"}}, "track": {"tier_1": {"g8": "kept"}}},
+            # A bought cosmetic is gear of its master; the weapon skin or trinket applied from it is that same gear.
+            "cosmetics": {"g9": "skin"},
+            "weapon_skins": {"g1": "skin"},
+            "weapon_trinkets": {"g1": {"grip.children.slot_trinket_1": "skin"}},
+            "gear_removed": {"g4": True},
+        }
+        before = {path.name: path.read_bytes() for path in self.dataset.iterdir()}
+        self.assertEqual(resync.unavailable_items(self.dataset), {"removed": 2, "sacrificed": 1})
+        self.assertEqual(resync.unavailable_items(self.dataset, [state]),
+                         {"frame": 1, "removed": 3, "renamed": 1, "skin": 1})
+        self.write("master_items_download.json", {name: {"slots": ["slot_primary"]}
+                                                  for name in ("kept", "removed", "renamed", "frame", "skin")})
+        self.assertEqual(resync.unavailable_items(self.dataset, [state]), {})
+        before["master_items_download.json"] = (self.dataset / "master_items_download.json").read_bytes()
+        self.assertEqual({path.name: path.read_bytes() for path in self.dataset.iterdir()}, before)
 
 
 if __name__ == "__main__":

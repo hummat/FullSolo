@@ -410,7 +410,10 @@ local function refused(state, problem)
 	check(not ok and reason == problem, "tamper " .. problem .. " got " .. tostring(reason))
 end
 refused({ gear_crafted = { [axe_gear] = { rarity = 9 } } }, "gear_crafted rarity invalid")
-refused({ gear_crafted = { [axe_gear] = { perks = { { id = "content/items/perks/invented", rarity = 1 } } } } }, "gear_crafted perks invalid")
+refused({ gear_crafted = { [axe_gear] = { perks = { { id = perk("melee", 3), rarity = 5 } } } } }, "gear_crafted perks invalid")
+-- Issue #4: a perk a later catalogue lacks stays saved; the client drops it from the item (master_items.lua:92-120).
+check(Router.validate_state(data, { gear_crafted = { [axe_gear] = { perks = { { id = "content/items/perks/removed", rarity = 1 } } } } }),
+	"crafted perk a later catalogue lacks refused")
 refused({ gear_crafted = { [axe_gear] = { slots = {} } } }, "gear_crafted unknown-field")
 refused({ gear_crafted = { [id(0x999)] = { rarity = 2 } } }, "gear_crafted not-craftable")
 refused({ gear_removed = { [axe_gear] = true } }, "gear_removed equipped-gear")

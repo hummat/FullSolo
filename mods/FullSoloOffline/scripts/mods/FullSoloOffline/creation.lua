@@ -127,8 +127,10 @@ local function check_item(id, character, item, catalogue)
 	local count = 0
 	for _ in pairs(item.slots) do count = count + 1 end
 	if count ~= #item.slots then return false, "gear slots wrong-type" end
+	-- An item a later catalogue lacks (a game patch removed it, router.lua catalogued, issue #4) keeps its saved
+	-- slots unchecked; the router does not serve it until the catalogue holds it again.
 	for _, slot in ipairs(item.slots) do
-		if not fits(master, slot, character) then return false, "gear does-not-fit" end
+		if master ~= nil and not fits(master, slot, character) then return false, "gear does-not-fit" end
 	end
 	local overrides = instance.overrides
 	if (overrides ~= nil) ~= (item.characterId ~= nil) then return false, "gear wrong-owner" end

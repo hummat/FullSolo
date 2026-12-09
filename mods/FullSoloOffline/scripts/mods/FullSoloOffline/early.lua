@@ -176,6 +176,10 @@ if type(Stores) ~= "table" then error("FullSoloOffline stores unavailable; start
 -- (backend_manager.lua:554-562; sync_time is disabled above). Settings are read while a store is served.
 local stores = Stores.new(require, function() return Application.guid() end,
 	function() return Managers.backend:get_server_time() end)
+-- The hub's mission board (issue #12): boards generated per rotation of the same clock.
+local Missions = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/missions")
+if type(Missions) ~= "table" then error("FullSoloOffline missions unavailable; startup refused") end
+local missions = Missions.new(require, Stores.generator, function() return Managers.backend:get_server_time() end)
 local function read_json(filename)
 	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
 	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
@@ -194,6 +198,28 @@ local function read_json(filename)
 	return value
 end
 local data, manifest = Router.load(read_json)
+-- Havoc (issue #12): orders on the captured settings' rank system, each carrying the data string the game's
+-- own generator writes (utilities/havoc.lua:16-135), read while an order is made in the hub. The account's
+-- captured online Havoc state seeds the first order (havoc.lua Havoc.seed). It is read here, not by
+-- Router.load: served as captured, a past week's unrewarded status would send the view to synchronize
+-- rewards (havoc_background_view.lua:276-277).
+local Havoc = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/havoc")
+if type(Havoc) ~= "table" then error("FullSoloOffline havoc unavailable; startup refused") end
+local havoc_captured = {}
+if type(manifest) == "table" and type(manifest.files) == "table" then
+	for key, name in pairs({ orders = "havoc_orders", summary = "havoc_summary", latest = "havoc_latest", status = "havoc_status" }) do
+		if manifest.files[name .. ".json"] then havoc_captured[key] = read_json(name .. ".json") end
+	end
+end
+local havoc, havoc_problem = Havoc.new(require, type(data) == "table" and data.havoc_settings or nil,
+	function(rank) return require("scripts/utilities/havoc").generate_havoc_data(rank) end,
+	function() return Managers.backend:get_server_time() end, function() return Application.guid() end, havoc_captured)
+if havoc then
+	log("HAVOC seed rank=" .. havoc.seed.rank .. " charges=" .. havoc.seed.charges .. " highest=" .. havoc.seed.highest
+		.. " week=" .. (havoc.seed.week or "none") .. " week_rank=" .. havoc.seed.week_rank .. " from=" .. havoc.seed.source)
+else
+	log("HAVOC unavailable (" .. havoc_problem .. ")")
+end
 local store
 if Router.validate(data, manifest) then
 	-- local-save-design §1: two slots in a marked directory outside the mod (cwd is binaries, as for
@@ -201,7 +227,7 @@ if Router.validate(data, manifest) then
 	-- rewrote gear ids of an older save (issue #21).
 	store = Save.open(Mods.lua.io, { encode = cjson.encode, decode = cjson.decode }, "./../mods/FullSoloSave/",
 		{ capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub },
-		function(saved_state) return Router.validate_state(data, saved_state, creation) end, log,
+		function(saved_state) return Router.validate_state(data, saved_state, creation, havoc) end, log,
 		function(saved_state) return Router.migrate_gear_ids(data, saved_state, Stores.gear_id) end)
 	if not store then
 		log("STARTUP refused: local save unavailable; native auth remains inactive")
@@ -210,7 +236,7 @@ if Router.validate(data, manifest) then
 	end
 end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
-local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require, notify)
+local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require, notify, missions, havoc)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
 	notify("FullSolo is not running: its offline data is incomplete. The [FullSoloOffline] lines in the game log say why.")
@@ -220,6 +246,26 @@ Router.install(BackendManager, router)
 -- state_main_menu.lua:176-196 awaits this write before SoloPlay can start a mission.
 require("scripts/backend/account").set_selected_character = router.select_character
 log("HOOK Account.set_selected_character installed (captured operatives; saved when the local save is enabled)")
+-- Steam in offline mode (issue #13); source lines in this block are Darktide 53cc427f. Steam.connected() is
+-- native (presumably the client's logon to Steam, unverified), and only state_title.lua reads it (:54,270).
+-- The start check turns a disconnected client into SteamOfflineError, fatal at boot and an error before
+-- every sign-in (:51-63,80-82,596-599; steam_offline_error.lua:10-16). FullSolo signs in locally and
+-- needs no Steam network, so it skips that report only while Steam is offline; online the original runs.
+-- Installed after the router: a refused startup keeps the stock error. Steam.connected itself is left
+-- alone, so with Steam offline the legal check asks for the EULA in game (:270-328); the router keeps the
+-- player's acceptance in the local save. Ownership stays with the Steam client's own answer
+-- (account_manager_steam.lua:71-75 via dlc_manager.lua:82-118); nothing here unlocks.
+local steam = rawget(_G, "Steam")
+if steam then
+	local check_start_requirements = StateTitle._check_start_requirements
+	StateTitle._check_start_requirements = function(self, is_booting)
+		if steam.connected() then return check_start_requirements(self, is_booting) end
+		log("STEAM offline; title continues without the Steam connection check is_booting=" .. tostring(is_booting == true))
+		return true
+	end
+	log("HOOK StateTitle._check_start_requirements installed (Steam offline only; steam_connected="
+		.. tostring(steam.connected()) .. ")")
+end
 -- Penance progress in the coop missions this client hosts (issue #11). Without it missions play as before.
 local penance_ok, penances = pcall(function()
 	local Penances = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/penances")
@@ -334,6 +380,125 @@ local function show_mastery(rewards)
 		log("REWARD mastery claims failed")
 	end)
 end
+-- Board missions (issue #12). Online the board's Play button sends the entry to the party's matchmaking
+-- (mission_board_view.lua:1862-1892; mission_board_view_logic.lua:515-521; mission_board_service.lua:71-73
+-- -> party_immaterium_manager.lua:1275-1293). Offline the entry is hosted locally instead.
+-- start_local_mission(context, reward) is the reusable start: it hosts the mechanism context `context`
+-- (mechanism_adventure.lua:60-109 reads mission_name, challenge, resistance, circumstance_name,
+-- side_mission, mission_giver_vo_override and the optional havoc_data on a local host) in a new
+-- singleplayer session from the hub, as SoloPlay starts its missions there (SoloPlay.lua:435-454):
+-- reset the session (multiplayer_session_manager.lua:122-134), boot a singleplayer one (:136-144), and
+-- once the boot is leaving the hub's game session (:300-314) change the mechanism and report all players
+-- ready. `reward` is { entry = <board entry> }, { havoc = <activated Havoc mission id> } or nil; the mission
+-- end settles it only when the mechanism running then is the one started here, so a later SoloPlay start
+-- keeps the medians.
+local local_start
+local function start_local_mission(context, reward)
+	local template = require("scripts/settings/mission/mission_templates")[context.mission_name]
+	if not template then
+		log("LOCAL start refused (unknown mission)")
+		return false
+	end
+	local_start = nil
+	local session = Managers.multiplayer_session
+	local function launch()
+		Managers.mechanism:change_mechanism(template.mechanism_name, context)
+		-- mechanism_manager.lua:239-275 makes the new mechanism current.
+		local_start = reward and { entry = reward.entry, havoc = reward.havoc, mechanism = Managers.mechanism:current_mechanism() }
+		Managers.mechanism:trigger_event("all_players_ready")
+	end
+	session:reset("FullSolo local mission")
+	session:boot_singleplayer_session()
+	if not (Managers.state and Managers.state.game_session) then
+		launch()
+		return true
+	end
+	Promise.until_true(function()
+		return session._session_boot ~= nil and session._session_boot.leaving_game_session == true
+	end):next(launch)
+	return true
+end
+local MissionBoardService = require("scripts/managers/data_service/services/mission_board_service")
+MissionBoardService.start_mission = function(_, _, mission_id)
+	local entry = type(mission_id) == "string" and missions.entry(mission_id)
+	if not entry then
+		-- Quickplay sends a QPCode instead of an id (mission_board_view_logic.lua:523-541).
+		log("BOARD start refused (not on the local board) state=" .. select(1, caller_state()))
+		notify("FullSolo starts only missions picked on its mission board; quickplay is unavailable offline")
+		return
+	end
+	log("BOARD start index=" .. entry.displayIndex .. " map=" .. entry.map .. " challenge=" .. entry.challenge
+		.. " resistance=" .. entry.resistance .. " circumstance=" .. entry.circumstance .. " side=" .. (entry.sideMission or "none"))
+	start_local_mission(Missions.context(entry), { entry = entry })
+end
+log("HOOK MissionBoardService.start_mission installed (board entries hosted locally)")
+-- The board disables Play while the party's members are not all in the hub (mission_board_view.lua:
+-- 1075-1079,863-889). That reads each member's presence (party_immaterium_manager.lua:1091-1103), which
+-- stays unset offline because the presence producers are disabled above. Offline the party is the local
+-- player alone; while the board is open in the hub that player is in the hub.
+local PartyImmateriumManager = CLASSES.PartyImmateriumManager
+local are_all_members_in_hub = PartyImmateriumManager.are_all_members_in_hub
+PartyImmateriumManager.are_all_members_in_hub = function(self)
+	local game_mode = Managers.state and Managers.state.game_mode
+	local view_active = Managers.ui:view_active("mission_board_view") or Managers.ui:view_active("havoc_background_view")
+	if self:num_other_members() == 0 and view_active and game_mode and game_mode:game_mode_name() == "hub" then
+		return true
+	end
+	return are_all_members_in_hub(self)
+end
+log("HOOK PartyImmateriumManager.are_all_members_in_hub installed (alone in the hub at the mission board or Havoc terminal)")
+-- Havoc (issue #12): the play view activates the order, then hands the mission id to the party's
+-- matchmaking (havoc_play_view.lua:495-523 -> party_immaterium_manager.lua:1275-1293), which ignores the
+-- returned promise. The mission FullSolo activated (router.havoc_mission) is hosted locally instead; any
+-- other id goes to the original.
+local wanted_mission_selected = PartyImmateriumManager.wanted_mission_selected
+PartyImmateriumManager.wanted_mission_selected = function(self, backend_mission_id, ...)
+	local context = type(backend_mission_id) == "string" and router.havoc_mission(backend_mission_id)
+	if not context then return wanted_mission_selected(self, backend_mission_id, ...) end
+	local parsed = Havoc.parse(context.havoc_data)
+	log("HAVOC start rank=" .. parsed.rank .. " map=" .. parsed.mission .. " challenge=" .. parsed.challenge
+		.. " resistance=" .. parsed.resistance .. " circumstances=" .. #parsed.circumstances)
+	if not start_local_mission(context, { havoc = backend_mission_id }) then
+		notify("FullSolo could not start this Havoc mission")
+		return Promise.rejected({ description = "FullSoloOffline local Havoc start refused" })
+	end
+	return Promise.resolved(nil)
+end
+log("HOOK PartyImmateriumManager.wanted_mission_selected installed (activated Havoc missions hosted locally)")
+-- Havoc's Play button needs a party of the settings' minPrivateParticipants (havoc_play_view.lua:24,795-871;
+-- backend/havoc.lua:213-219 reads it into min_participants). Offline the strike team is the player and Solo
+-- Play's bots, so FullSolo's own rule lowers it to one; the served settings stay as captured.
+local HavocBackend = require("scripts/backend/havoc")
+local refresh_havoc_settings = HavocBackend.refresh_settings
+HavocBackend.refresh_settings = function(self)
+	return refresh_havoc_settings(self):next(function(settings)
+		if type(settings) == "table" and type(settings.min_participants) == "number" and settings.min_participants > 1 then
+			log("HAVOC minimum participants " .. settings.min_participants .. " -> 1 (offline strike team)")
+			settings.min_participants = 1
+		end
+		return settings
+	end)
+end
+log("HOOK Havoc.refresh_settings installed (one participant offline)")
+-- The mission end's local settlement: the won board entry's reward (missions.reward) and the activated
+-- Havoc mission id, each nil for missions started elsewhere. The side mission counts as won when its
+-- objective reached full progression (mission_objective_side.lua:43-72; mission_objective_base.lua:458-460);
+-- grimoire and tome objectives stay active until the level ends (side_mission_objective_template.lua:33-59
+-- evaluate_at_level_end; mission_objective_system.lua:205,469).
+local function local_result(result)
+	local started = local_start
+	local_start = nil
+	if not started or started.mechanism ~= Managers.mechanism:current_mechanism() then return nil, nil end
+	local entry, side_done = started.entry, false
+	if not entry or result ~= "won" then return nil, started.havoc end
+	if entry.sideMission then
+		local system = Managers.state.extension:system("mission_objective_system")
+		for objective in pairs(system:active_objectives()) do
+			if objective:name() == entry.sideMission and objective:max_progression_achieved() then side_done = true end
+		end
+	end
+	return missions.reward(entry, side_done), started.havoc
+end
 GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason)
 	if penances then penances.mission_ended(result) end
 	local materials
@@ -341,7 +506,9 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
 	end
 	-- difficulty_manager.lua:68-70.
-	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials)
+	local board, havoc_mission = local_result(result)
+	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board)
+	if havoc_mission then router.havoc_complete(havoc_mission, result) end
 	-- Online the hub refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that
 	-- path is skipped, so drop the store service's cached wallets (store_service.lua:384-401,421-429).
 	-- Progression and profiles have no client cache to drop: profiles_service.lua:27-88 refetches.

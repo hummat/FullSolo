@@ -25,7 +25,7 @@ import re  # noqa: E402
 import shutil  # noqa: E402
 
 from extract_local_data import LOCAL, REPOSITORY, extract  # noqa: E402
-from resync import merge_game_data  # noqa: E402
+from resync import merge_game_data, report_unavailable  # noqa: E402
 
 GAME_FOLDER = "Warhammer 40,000 DARKTIDE"
 LOAD_ORDER = "mod_load_order.txt"
@@ -172,6 +172,13 @@ def check_save(mods: Path, manifest: dict | None) -> bool:
     return bool(bindings)
 
 
+def saved_state(mods: Path) -> dict | None:
+    """The state of the save slot with the newest generation (save.lua:96-108), or None without one."""
+    slots = [read_json(mods / SAVE / name) for name in SLOTS if (mods / SAVE / name).is_file()]
+    newest = max(slots, key=lambda slot: slot.get("generation", 0), default=None)
+    return newest.get("state") if newest else None
+
+
 def steam_build(mods: Path) -> str | None:
     """The game's Steam build id from its app manifest in steamapps/, or None if unreadable."""
     try:
@@ -240,6 +247,8 @@ def build(mods: Path, source: Path | None, new_save: bool) -> None:
             shutil.rmtree(data)
         staged.rename(data)
         print(f"Installed offline data from {source.name}")
+        state = saved_state(mods) if progress else None
+        report_unavailable(data, [state] if state is not None else [])
 
 
 def needs_capture(mods: Path, build_id: str | None) -> bool:

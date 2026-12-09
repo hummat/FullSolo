@@ -1,0 +1,223 @@
+-- The hub's mission board offline (issue #12). Darktide 53cc427f: the board view reads GET /mission-board
+-- (mission_board.lua:188-196), its bonus multipliers from GET /mission-board/rewards (:217-223) and the
+-- current event from GET /mission-event (mission_happenings.lua:16-20), and starts the selected entry
+-- through MissionBoardService.start_mission (mission_board_service.lua:71-73; early.lua starts it locally).
+-- The server's board generator is unknown. Every rule below is FullSolo's own, fitted to the three boards
+-- of the online records (tools/records.py): only common entries of mission size 1, their credits and xp
+-- by danger level, circumstance and side mission, and how entries group. Each rule names its evidence.
+-- Pure Lua: game settings are read through the `require` given to Missions.new while a board is built,
+-- when the main menu has loaded them.
+local Missions = {}
+
+local MISSION_TEMPLATES = "scripts/settings/mission/mission_templates"
+local CIRCUMSTANCE_TEMPLATES = "scripts/settings/circumstance/circumstance_templates"
+local OBJECTIVE_TEMPLATES = "scripts/settings/mission_objective/mission_objective_templates"
+
+-- One board per fixed window. The recorded entries lasted 1260-1500 s (expiry - start); FullSolo's
+-- rotation is 24 minutes, every entry lives the whole window and the board refreshes at its end.
+Missions.ROTATION_MS = 1440000
+-- Maps per board, each giving a danger 1 group and a danger 2-5 group; the records held 16-18 groups.
+local MAPS_PER_BOARD = 9
+-- The board's danger levels as the view pages them (danger_settings.lua:3-89; mission_board_view_logic.lua:
+-- 726-756 shows a mission only on the page of its exact challenge and resistance).
+local DANGERS = { { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 4 }, { 5, 5 } }
+-- Base credits and xp of a size 1 common entry per danger level; every recorded entry had these.
+local BASE = { { 4180, 2000 }, { 7440, 3100 }, { 14820, 4250 }, { 19950, 5450 }, { 24500, 5550 } }
+-- Circumstances of the danger 1 group with their recorded weights (17, 4 and 1 of 22 groups) and extra
+-- credits and xp (extraRewards.circumstance).
+local LOW = {
+	{ name = "default", weight = 17 },
+	{ name = "waves_of_specials_less_resistance_01", weight = 4, extra = { [1] = { 1880, 570 } } },
+	{ name = "hunting_grounds_less_resistance_01", weight = 1, extra = { [1] = { 835, 380 } } },
+}
+-- Circumstances of the danger 2-5 group, the danger levels the records offered each at, and its extra
+-- credits and xp there; each is picked with equal weight.
+local DARKNESS = { [2] = { 3720, 1350 }, [3] = { 7410, 1870 }, [4] = { 9975, 2410 }, [5] = { 12250, 2455 } }
+local HIGH = {
+	{ name = "default", dangers = { 2, 3, 4 } },
+	{ name = "darkness_01", dangers = { 2, 3, 4, 5 }, extra = DARKNESS },
+	{ name = "hunting_grounds_01", dangers = { 2, 3, 4, 5 }, extra = DARKNESS },
+	{ name = "more_resistance_01", dangers = { 2, 3, 4, 5 },
+		extra = { [2] = { 5950, 1800 }, [3] = { 11855, 2490 }, [4] = { 15960, 3210 }, [5] = { 19600, 3270 } } },
+	{ name = "toxic_gas_01", dangers = { 2, 3, 4, 5 },
+		extra = { [2] = { 4465, 1650 }, [3] = { 8890, 2285 }, [4] = { 11970, 2945 }, [5] = { 14700, 3000 } } },
+	{ name = "ventilation_purge_01", dangers = { 2, 3 }, extra = { [2] = { 2605, 750 }, [3] = { 5185, 1040 } } },
+	{ name = "ventilation_purge_with_snipers_01", dangers = { 4, 5 }, extra = { [4] = { 11970, 3210 }, [5] = { 14700, 3270 } } },
+	{ name = "waves_of_specials_01", dangers = { 2, 3, 4 },
+		extra = { [2] = { 4465, 1800 }, [3] = { 8890, 2490 }, [4] = { 11970, 3210 } } },
+	{ name = "waves_of_specials_more_resistance_01", dangers = { 5 }, extra = { [5] = { 26950, 4360 } } },
+}
+-- Side missions of a map's groups with their recorded weights (50, 35 and 25 of 110 entries) and extra
+-- credits and xp (extraRewards.sideMission) per danger level.
+local SIDES = {
+	{ weight = 10 },
+	{ name = "side_mission_tome", weight = 7,
+		extra = { { 835, 760 }, { 1490, 1200 }, { 2965, 1660 }, { 3990, 2140 }, { 4900, 2180 } } },
+	{ name = "side_mission_grimoire", weight = 5,
+		extra = { { 2510, 475 }, { 4465, 750 }, { 8890, 1040 }, { 11970, 1340 }, { 14700, 1365 } } },
+}
+-- Maps left off the board. The operations maps (operations_mission_templates.lua) were recorded only at a
+-- reduced mission size whose rewards FullSolo has not fitted; km_enforcer_twins needs SoloPlay's pacing
+-- override (SoloPlaySettings.lua:112-123), which a board entry cannot carry.
+local EXCLUDED = { op_train = true, op_no_mans_land = true, km_enforcer_twins = true }
+
+local function copy(value)
+	if type(value) ~= "table" then return value end
+	local result = {}
+	for key, child in pairs(value) do result[key] = copy(child) end
+	return result
+end
+
+local function weighted(rng, options)
+	local total = 0
+	for _, option in ipairs(options) do total = total + option.weight end
+	local roll = rng.integer(1, total)
+	for _, option in ipairs(options) do
+		roll = roll - option.weight
+		if roll <= 0 then return option end
+	end
+end
+
+local function pair(extra)
+	return extra and { credits = extra[1], xp = extra[2] } or nil
+end
+
+-- The mechanism context that starts a board entry, as SoloPlay builds one (SoloPlay.lua:110-136) and
+-- mechanism_adventure.lua:60-109 reads it on a local host.
+function Missions.context(entry)
+	return { mission_name = entry.map, challenge = entry.challenge, resistance = entry.resistance,
+		circumstance_name = entry.circumstance, side_mission = entry.sideMission or "default",
+		mission_giver_vo_override = entry.missionGiver }
+end
+
+-- generator: stores.lua's Stores.generator; now_ms: the client's server time in ms.
+function Missions.new(require, generator, now_ms)
+	local missions = {}
+	missions.now = now_ms
+	local function setting(path)
+		local ok, value = pcall(require, path)
+		return ok and type(value) == "table" and value or nil
+	end
+
+	-- The board's maps: adventure missions of the coop game mode (mission_templates.lua; the view drops a
+	-- map MissionTemplates lacks, mission_board_view_logic.lua:14-35), sorted for a stable order.
+	local function pool(templates)
+		local maps = {}
+		for name, template in pairs(templates) do
+			if type(name) == "string" and not EXCLUDED[name] and type(template) == "table"
+				and template.mechanism_name == "adventure" and template.game_mode_name == "coop_complete_objective" then
+				maps[#maps + 1] = name
+			end
+		end
+		table.sort(maps)
+		return maps
+	end
+	-- Options whose circumstance or side mission the game knows (the view hides an unknown circumstance,
+	-- mission_board_view_logic.lua:761-763; mission_manager.lua:22-23 reads side_mission.objectives).
+	local function known(options, names)
+		local result = {}
+		for _, option in ipairs(options) do
+			if not option.name or (names and names[option.name]) then result[#result + 1] = option end
+		end
+		return result
+	end
+
+	local boards = {}
+	-- The board of rotation `index`, or nil and a reason. Cached for the current and previous rotation.
+	local function build(index)
+		if boards[index] then return boards[index] end
+		local templates = setting(MISSION_TEMPLATES)
+		local objectives = setting(OBJECTIVE_TEMPLATES)
+		local circumstances = setting(CIRCUMSTANCE_TEMPLATES)
+		if not (templates and circumstances) then return nil, "mission settings unavailable" end
+		local maps = pool(templates)
+		if #maps == 0 then return nil, "no adventure missions" end
+		local low, high = known(LOW, circumstances), known(HIGH, circumstances)
+		local sides = known(SIDES, objectives and type(objectives.side_mission) == "table" and objectives.side_mission.objectives)
+		if #low == 0 or #high == 0 then return nil, "board circumstances unknown" end
+		local rng = generator("mission-board|" .. index)
+		for i = #maps, 2, -1 do
+			local j = rng.integer(1, i)
+			maps[i], maps[j] = maps[j], maps[i]
+		end
+		local start, expiry = index * Missions.ROTATION_MS, (index + 1) * Missions.ROTATION_MS - 1
+		local entries = {}
+		local function add(map, circumstance, dangers, side)
+			local brief = type(templates[map].mission_brief_vo) == "table" and templates[map].mission_brief_vo
+			for _, danger in ipairs(dangers) do
+				local altered = circumstance.name ~= "default"
+				local entry = {
+					id = rng.uuid(), map = map, challenge = DANGERS[danger][1], resistance = DANGERS[danger][2],
+					circumstance = circumstance.name, category = "common", credits = BASE[danger][1], xp = BASE[danger][2],
+					start = string.format("%d", start), expiry = string.format("%d", expiry), requiredLevel = 1,
+					-- The template's briefing voice, as SoloPlay picks it (SoloPlay.lua:98-108).
+					missionGiver = brief and brief.vo_profile or "sergeant_a", missionSize = 1,
+					displayIndex = #entries + 1, flags = {},
+					extraRewards = { circumstance = pair(altered and circumstance.extra and circumstance.extra[danger]),
+						sideMission = pair(side.name and side.extra[danger]) },
+					sideMission = side.name,
+				}
+				-- mission_board_view_blueprints.lua:1712-1718 reads flags.side; the records set altered too.
+				if altered then entry.flags.altered = {} end
+				if side.name then entry.flags.side = {} end
+				entries[#entries + 1] = entry
+			end
+		end
+		for i = 1, math.min(MAPS_PER_BOARD, #maps) do
+			local side = weighted(rng, sides)
+			add(maps[i], weighted(rng, low), { 1 }, side)
+			local circumstance = high[rng.integer(1, #high)]
+			add(maps[i], circumstance, circumstance.dangers, side)
+		end
+		local board = {
+			_links = { self = { href = "/mission-board" }, mission = { templated = true, href = "/{missionId}" } },
+			refreshAt = string.format("%d", (index + 1) * Missions.ROTATION_MS),
+			missions = entries,
+		}
+		boards[index] = board
+		for k in pairs(boards) do
+			if k < index - 1 or k > index + 1 then boards[k] = nil end
+		end
+		return board
+	end
+
+	function missions.rotation(now)
+		return math.floor((now or now_ms()) / Missions.ROTATION_MS)
+	end
+	-- The board body as served (a copy: mission_board_service.lua:35-56 writes into each mission), its
+	-- rotation and the seconds until it refreshes; nil and a reason without a board.
+	function missions.board(now)
+		now = now or now_ms()
+		local index = missions.rotation(now)
+		local board, problem = build(index)
+		if not board then return nil, problem end
+		return copy(board), index, math.max(math.floor(((index + 1) * Missions.ROTATION_MS - now) / 1000), 0)
+	end
+	-- The entry with this id on the current or the previous board (the view may still show it at the turn
+	-- of a rotation), or nil.
+	function missions.entry(id, now)
+		local index = missions.rotation(now)
+		for _, k in ipairs({ index, index - 1 }) do
+			local board = build(k)
+			for _, entry in ipairs(board and board.missions or {}) do
+				if entry.id == id then return copy(entry) end
+			end
+		end
+	end
+	missions.context = Missions.context
+	-- FullSolo's payout of a won board entry: its credits and xp plus the circumstance's extra, as the view
+	-- totals them (view_element_mission_board_objectives_info.lua:368-374), plus the side mission's extra
+	-- only when the side objective was completed (`side_done`). Online the server receives the side result
+	-- (sideMissions[1].win, session_stat_events.lua:24-26); how it pays is unobserved.
+	function missions.reward(entry, side_done)
+		local credits, xp = entry.credits, entry.xp
+		local extra = entry.extraRewards or {}
+		if extra.circumstance then credits, xp = credits + extra.circumstance.credits, xp + extra.circumstance.xp end
+		if side_done and extra.sideMission then credits, xp = credits + extra.sideMission.credits, xp + extra.sideMission.xp end
+		return { credits = credits, xp = xp, label = "index=" .. entry.displayIndex .. " map=" .. entry.map
+			.. " circumstance=" .. entry.circumstance .. " side=" .. (entry.sideMission and (side_done and "won" or "lost") or "none") }
+	end
+	return missions
+end
+
+return Missions

@@ -404,6 +404,19 @@ local function fetch_operatives(profiles)
 		-- earliest matching expectation.
 		request({ "/trackstate" }, member(tracks, "get_track_state"), tracks)
 	end, member(tracks, "get_masteries_tracks"), tracks)
+	-- Havoc (issue #12), account-wide, at 53cc427f: the state FullSoloOffline seeds its first Havoc order
+	-- from (tools/extract_local_data.py havoc_*). GET latest, then the latest week's status/<week id>
+	-- (backend/havoc.lua:7-47,164-184), summary (:49-127) and orders/type/havoc (orders.lua:21-39), as
+	-- havoc_background_view.lua:264-358 reads them. Reads only: the reward PUT /havoc/synchronize
+	-- (havoc.lua:141-162) stays out.
+	local havoc, orders = interfaces.havoc, interfaces.orders
+	request_then({ "/havoc/latest" }, function(latest)
+		if type(latest) == "table" and type(latest.id) == "string" then
+			request({ "/havoc/status/" .. latest.id }, member(havoc, "status_by_id"), havoc, latest.id)
+		end
+	end, member(havoc, "latest"), havoc)
+	request({ "/havoc/summary" }, member(havoc, "summary"), havoc)
+	request({ "/orders/type/havoc" }, member(orders, "orders_by_order_type"), orders, "havoc")
 
 	for _, profile in ipairs(profiles) do
 		local character_id = type(profile) == "table" and profile.character_id
@@ -467,6 +480,23 @@ mod:hook_safe("StateMainMenu", "_set_profiles", function(_, profiles)
 		if not ok then
 			log("FETCH error: %s", tostring(err))
 		end
+	end
+end)
+
+-- Hub circumstance (issue #22). Online the hub server sends it to each client
+-- (MechanismHub.sync_data, mechanism_hub.lua:43-47) and the client stores it in its mechanism data
+-- (mechanism_hub.lua:399-409) instead of sending GET /hub/config (mechanism_hub.lua:161-196,
+-- hub_session.lua:35-39), so no HTTP record holds it. The network event delegate looks the handler
+-- up on every call (network_event_delegate.lua:146-164), so the hook sees every sync. Both modes:
+-- the hook only reads the stored name and sends nothing. Darktide-Source-Code 53cc427f.
+mod:hook_safe("MechanismHub", "rpc_sync_mechanism_data_hub", function(self)
+	local data = rawget(self, "_mechanism_data")
+	local name = type(data) == "table" and data.circumstance_name or nil
+
+	log("HUB synced circumstance_name=%s", tostring(name))
+
+	if type(name) == "string" then
+		capture_write("sync", "MechanismHub.rpc_sync_mechanism_data_hub", nil, { circumstance_name = name })
 	end
 end)
 

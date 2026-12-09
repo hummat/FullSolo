@@ -61,6 +61,13 @@ entry("account_wallets", "/data/" .. account_id .. "/account/wallets", { wallets
 entry("gear_page_a", page, { _embedded = { items = {
 	{ uuid = "gear-1", slots = { "slot_primary" }, masterDataInstance = { id = "content/items/weapons/player/melee/dual_shivs_p1_m1" } },
 	{ uuid = "gear-2", slots = { "slot_insignia" }, masterDataInstance = { id = "insignia" } },
+	-- Weapon skins the account holds, account gear as captured skins are (issue #14).
+	{ uuid = "00000000-0000-4000-8000-0000000000a1", slots = { "slot_weapon_skin" },
+		masterDataInstance = { id = "content/items/weapons/player/skins/shivs_skin", overrides = {} } },
+	{ uuid = "00000000-0000-4000-8000-0000000000a2", slots = { "slot_weapon_skin" },
+		masterDataInstance = { id = "content/items/weapons/player/skins/autogun_skin", overrides = {} } },
+	{ uuid = "00000000-0000-4000-8000-0000000000a3", slots = { "slot_trinket_1", "slot_trinket_2" },
+		masterDataInstance = { id = "content/items/weapons/player/trinkets/held_trinket", overrides = {} } },
 } }, _links = {} })
 -- The creation template's journey GETs (mission_board.lua:241-292).
 for name, suffix in pairs({ character_access = "/access", character_difficulty = "/difficulty",
@@ -118,6 +125,60 @@ end
 entry("storefront_" .. bespoke .. "." .. veteran_id, "/store/storefront/" .. bespoke .. "?characterId=" .. veteran_id
 	.. "&accountId=" .. account_id, { name = bespoke, catalog = { id = "catalog-bespoke" }, personal = {}, public = {
 		bespoke_offer("shivs", "starter-random", 9200), bespoke_offer("chainsword", "late-random", 11600) } })
+-- The veteran's credits cosmetics store, shaped as capture 14 holds it (issue #14): public offers bought by
+-- priceId, account cosmetics with version 4 gear ids, and a bundle priced at the sum of its parts'
+-- discountValue. No weapon cosmetics store is captured.
+local cosmetics = "credits_cosmetics_store_veteran"
+local outfit = {}
+for index, part in ipairs({ "upperbody", "lowerbody", "head" }) do
+	local master = "content/items/characters/player/human/gear_" .. part .. "/synthetic_" .. part
+	catalogue[master] = { slots = { "slot_gear_" .. part }, item_type = "GEAR_" .. part:upper() }
+	outfit[part] = { master = master, gear_id = string.format("00000000-0000-4000-8000-%012x", index), sku = "sku-" .. part }
+end
+local function cosmetic_description(part)
+	return { id = outfit[part].master, gearId = outfit[part].gear_id, overrides = {}, type = "skin", rotation = "n/a", properties = {} }
+end
+local function cosmetic_offer(id, amount, sku, description)
+	return { offerId = "offer-" .. id, entitlement = { id = "entitlement-" .. id, type = "Permanent", limit = 0 }, state = "active",
+		sku = sku, media = {}, price = { id = "price-" .. id, priority = 1, amount = { type = "credits", amount = amount } },
+		description = description }
+end
+local function bundled(part, discount)
+	return { sku = { id = outfit[part].sku, category = "item_instance" }, description = cosmetic_description(part),
+		discountValue = { type = "credits", amount = discount } }
+end
+entry("storefront_" .. cosmetics .. "." .. veteran_id, "/store/storefront/" .. cosmetics .. "?characterId=" .. veteran_id
+	.. "&accountId=" .. account_id, { name = cosmetics, catalog = { id = "catalog-cosmetics" }, personal = {}, public = {
+		cosmetic_offer("upper", 5000, { category = "item_instance" }, cosmetic_description("upperbody")),
+		cosmetic_offer("head", 8000, { category = "item_instance" }, cosmetic_description("head")),
+		cosmetic_offer("set", 7000, { category = "bundle" }, { id = "<n/a>", type = "bundle", overrides = {}, properties = {},
+			contents = { bundled = { bundled("upperbody", 4000), bundled("lowerbody", 3000) } } }),
+	} })
+-- Weapon skins fit the weapons whose weapon_template their weapon_template_restriction lists; the
+-- account holds the shivs and autogun skins, not the axe skin.
+local skins = {}
+for _, short in ipairs({ "shivs", "autogun", "axe" }) do
+	skins[short] = "content/items/weapons/player/skins/" .. short .. "_skin"
+	catalogue[skins[short]] = { slots = { "slot_weapon_skin" }, item_type = "WEAPON_SKIN",
+		weapon_template_restriction = { short .. "_template" } }
+end
+local shivs_skin_gear, autogun_skin_gear = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000a2"
+-- Weapon trinkets: the shivs carry a live slot_trinket_1 and an unused slot_trinket_2; the shivs skin's
+-- preview item swaps them (items.lua:517-546). The account holds one trinket, not the other.
+local unused_trinket = "content/items/weapons/player/trinkets/unused_trinket"
+catalogue[weapons.shivs].attachments = { grip = { children = {
+	slot_trinket_1 = { item = "content/items/weapons/player/trinkets/empty_trinket" },
+	trinket_hook = { children = { slot_trinket_2 = { item = unused_trinket } } } } } }
+catalogue[skins.shivs].preview_item = skins.shivs .. "_preview"
+catalogue[skins.shivs .. "_preview"] = { attachments = { grip = { children = { slot_trinket_1 = { item = unused_trinket },
+	trinket_hook = { children = { slot_trinket_2 = { item = "" } } } } } } }
+local trinkets = { held = "content/items/weapons/player/trinkets/held_trinket",
+	unheld = "content/items/weapons/player/trinkets/unheld_trinket" }
+for _, id in pairs(trinkets) do
+	catalogue[id] = { slots = { "slot_trinket_1", "slot_trinket_2" }, item_type = "WEAPON_TRINKET" }
+end
+local held_trinket_gear = "00000000-0000-4000-8000-0000000000a3"
+local grip_slot, hook_slot = "grip.children.slot_trinket_1", "grip.children.trinket_hook.children.slot_trinket_2"
 
 -- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed; name_limits at 53cc427f),
 -- weapon_unlock_settings.lua:14-25, weapon template base_stats, rank_settings.lua:17-68 and
@@ -336,6 +397,144 @@ store.state.wallets[account_id].credits = { amount = 100, lastTransactionId = tr
 check(not buy(bespoke, created_id, { priceId = "bespoke-shivs", catalogId = "catalog-bespoke" })
 	and denied_with("insufficient balance") and balance() == 100, "armoury purchase over the wallet sold")
 check(amount > 100 and Router.validate_state(data, store.state, creation), "armoury gear refused by validation")
+
+-- Issue #14: the captured credits cosmetics store serves every operative, created ones included.
+local served_cosmetics = request(store_path(cosmetics, created_id, false))
+check(served_cosmetics and #served_cosmetics.public == 3 and served_cosmetics._links.self.href == store_path(cosmetics, created_id, false)
+	and (request(store_path(cosmetics, veteran_id, false)) or {}).name == cosmetics, "cosmetics store not served")
+check(not request(store_path("credits_weapon_cosmetics_store_veteran", veteran_id, false)) and denied_with("uncaptured store"),
+	"uncaptured weapon cosmetics store served")
+check(not request(store_path("premium_store_skins_veteran", veteran_id, false)), "premium store served")
+local _, latest = balance()
+store.state.wallets[account_id].credits = { amount = 12000, lastTransactionId = latest }
+local function buy_cosmetic(id, fields)
+	fields.catalogId = fields.catalogId or "catalog-cosmetics"
+	return buy(cosmetics, id, fields)
+end
+-- A bought cosmetic is account gear: debited, served without characterId, equippable and kept after a restart.
+local bought_upper = buy_cosmetic(veteran_id, { priceId = "price-upper" })
+check(bought_upper and bought_upper.offer.state == "owned" and bought_upper.amount.amount == 5000
+	and #bought_upper.items == 1 and bought_upper.items[1].uuid == outfit.upperbody.gear_id and balance() == 7000,
+	"cosmetic purchase not applied")
+local upper = served_gear(outfit.upperbody.gear_id)
+check(upper and upper.characterId == nil and upper.masterDataInstance.id == outfit.upperbody.master
+	and upper.slots[1] == "slot_gear_upperbody", "bought cosmetic not served as account gear")
+check(not buy_cosmetic(created_id, { priceId = "price-upper" }) and denied_with("already owned") and balance() == 7000,
+	"owned cosmetic sold again")
+-- A bundle holding an owned part costs its other parts' discountValue and must name the owned part's sku.
+check(not buy_cosmetic(veteran_id, { priceId = "price-set" }) and denied_with("owned skus mismatch"),
+	"bundle sold without its owned skus")
+local bought_set = buy_cosmetic(veteran_id, { priceId = "price-set", ownedSkus = { outfit.upperbody.sku } })
+check(bought_set and bought_set.amount.amount == 3000 and #bought_set.items == 1
+	and bought_set.items[1].uuid == outfit.lowerbody.gear_id and balance() == 4000, "bundle not sold at its discounted price")
+check(not buy_cosmetic(veteran_id, { priceId = "price-head" }) and denied_with("insufficient balance") and balance() == 4000,
+	"cosmetic over the wallet sold")
+check(not buy("premium_store_skins_veteran", veteran_id, { priceId = "price-head", catalogId = "catalog-cosmetics" })
+	and balance() == 4000, "premium store purchase accepted")
+local equipped = request(character_path .. veteran_id .. "/inventory/", { method = "PUT",
+	body = { { instanceId = outfit.upperbody.gear_id, slotId = "slot_gear_upperbody" } } })
+check(equipped ~= nil, "bought cosmetic not equippable")
+local cold_store = mock_store(Router.copy(store.state))
+local cold = assert(Router.new(data, manifest, Promise, log, caller_state, cold_store, creation, stores))
+local fetched = cold:title_request(character_path .. veteran_id .. "?includeInventoryDetails=true&includeProgressionDetails=true")
+local cold_items = {}
+for _, item in ipairs(fetched.state == "fulfilled" and fetched.value.body._embedded.items or {}) do cold_items[item.uuid] = item end
+local cold_wallets = cold:title_request("/data/" .. account_id .. "/account/wallets").value.body.wallets
+check(fetched.state == "fulfilled" and fetched.value.body.character.inventory.slot_gear_upperbody == outfit.upperbody.gear_id
+	and cold_items[outfit.upperbody.gear_id] and cold_wallets[1].balance.amount == 4000, "cosmetic lost on restart")
+-- The save names only cosmetics the captured stores sell, with their own items.
+local forged = Router.copy(store.state)
+forged.cosmetics["00000000-0000-4000-8000-0000000000ff"] = outfit.head.master
+local misnamed = Router.copy(store.state)
+misnamed.cosmetics[outfit.lowerbody.gear_id] = outfit.head.master
+check(not Router.validate_state(data, forged, creation) and not Router.validate_state(data, misnamed, creation),
+	"unsold cosmetic accepted by validation")
+
+-- Issue #14: a held skin that fits the weapon is applied, served after a restart and removed again.
+local function skin_path(weapon) return "/data/" .. account_id .. "/account/gear/" .. weapon .. "/overrides/slot_weapon_skin" end
+local function put_skin(weapon, ref) return request(skin_path(weapon), { method = "PUT", body = ref and { itemRef = ref } or nil }) end
+local function skin_of(item) return item and item.masterDataInstance.overrides and item.masterDataInstance.overrides.slot_weapon_skin end
+local weapon_id = first and first.uuid or "missing"
+local skinned = put_skin(weapon_id, shivs_skin_gear)
+check(skinned and skinned.item.uuid == weapon_id and skin_of(skinned.item) == skins.shivs
+	and skin_of(served_gear(weapon_id)) == skins.shivs and store.state.weapon_skins[weapon_id] == skins.shivs, "weapon skin not applied")
+check(not put_skin(weapon_id, autogun_skin_gear) and denied_with("skin does not fit"), "unfitting skin applied")
+check(not put_skin(weapon_id, "00000000-0000-4000-8000-0000000000a9") and denied_with("unowned cosmetic"), "unheld skin applied")
+check(not put_skin(weapon_id, outfit.upperbody.gear_id) and denied_with("unowned cosmetic"), "non-skin gear applied as a skin")
+check(not put_skin("00000000-0000-4000-8000-0000000000a8", shivs_skin_gear) and denied_with("not a weapon"),
+	"skin applied to unknown gear")
+check(not put_skin(shivs_skin_gear, shivs_skin_gear) and denied_with("not a weapon"), "skin applied to a skin")
+local skin_store = mock_store(Router.copy(store.state))
+local skin_restart = assert(Router.new(data, manifest, Promise, log, caller_state, skin_store, creation, stores))
+local restarted_weapon
+for _, item in ipairs(skin_restart:title_request(page).value.body._embedded.items) do
+	if item.uuid == weapon_id then restarted_weapon = item end
+end
+check(skin_of(restarted_weapon) == skins.shivs, "weapon skin lost on restart")
+local unskinned = put_skin(weapon_id, nil)
+check(unskinned and skin_of(unskinned.item) == nil and skin_of(served_gear(weapon_id)) == nil
+	and store.state.weapon_skins[weapon_id] == "", "weapon skin not removed")
+-- The save names only held skins that fit known weapons.
+local function skin_state(weapon, skin)
+	local state = Router.copy(store.state)
+	state.weapon_skins[weapon] = skin
+	return state
+end
+check(Router.validate_state(data, skin_state(weapon_id, skins.shivs), creation)
+	and not Router.validate_state(data, skin_state(weapon_id, skins.axe), creation)
+	and not Router.validate_state(data, skin_state(weapon_id, skins.autogun), creation)
+	and not Router.validate_state(data, skin_state("00000000-0000-4000-8000-0000000000a8", skins.shivs), creation),
+	"weapon skin validation wrong")
+
+-- Issue #14: a held trinket is attached at the slot the client picks for the weapon and its skin, served
+-- after a restart and removed again.
+local function trinket_path(weapon, slot) return "/data/" .. account_id .. "/account/gear/" .. weapon .. "/overrides/attachments." .. slot .. ".item" end
+local function put_trinket(weapon, slot, ref)
+	return request(trinket_path(weapon, slot), { method = "PUT", body = ref and { itemRef = ref } or nil })
+end
+local function trinket_of(item, slot)
+	local node = item and item.masterDataInstance.overrides and item.masterDataInstance.overrides.attachments
+	for key in slot:gmatch("[^.]+") do node = type(node) == "table" and node[key] or nil end
+	return type(node) == "table" and node.item or nil
+end
+local trinketed = put_trinket(weapon_id, grip_slot, held_trinket_gear)
+check(trinketed and trinketed.item.uuid == weapon_id and trinket_of(trinketed.item, grip_slot) == trinkets.held
+	and trinket_of(served_gear(weapon_id), grip_slot) == trinkets.held, "weapon trinket not applied")
+check(not put_trinket(weapon_id, hook_slot, held_trinket_gear) and denied_with("not the trinket slot"),
+	"trinket applied at a slot the weapon does not use")
+check(not put_trinket(weapon_id, grip_slot, shivs_skin_gear) and denied_with("unowned cosmetic"), "skin applied as a trinket")
+check(not put_trinket(weapon_id, grip_slot, "00000000-0000-4000-8000-0000000000a9") and denied_with("unowned cosmetic"),
+	"unheld trinket applied")
+check(not put_trinket("00000000-0000-4000-8000-0000000000a8", grip_slot, held_trinket_gear) and denied_with("not a weapon"),
+	"trinket applied to unknown gear")
+-- With the skin on, the client attaches at the skin's live slot.
+put_skin(weapon_id, shivs_skin_gear)
+check(put_trinket(weapon_id, hook_slot, held_trinket_gear) and not put_trinket(weapon_id, grip_slot, held_trinket_gear)
+	and trinket_of(served_gear(weapon_id), hook_slot) == trinkets.held, "trinket slot ignores the skin")
+local trinket_restart = assert(Router.new(data, manifest, Promise, log, caller_state, mock_store(Router.copy(store.state)),
+	creation, stores))
+local restarted_trinkets
+for _, item in ipairs(trinket_restart:title_request(page).value.body._embedded.items) do
+	if item.uuid == weapon_id then restarted_trinkets = item end
+end
+check(trinket_of(restarted_trinkets, grip_slot) == trinkets.held and trinket_of(restarted_trinkets, hook_slot) == trinkets.held,
+	"weapon trinket lost on restart")
+local untrinketed = put_trinket(weapon_id, hook_slot, nil)
+check(untrinketed and trinket_of(untrinketed.item, hook_slot) == nil and trinket_of(served_gear(weapon_id), hook_slot) == nil
+	and store.state.weapon_trinkets[weapon_id][hook_slot] == "", "weapon trinket not removed")
+-- The save names only held trinkets at the weapon's trinket slots.
+local function trinket_state(weapon, slot, trinket)
+	local state = Router.copy(store.state)
+	state.weapon_trinkets[weapon] = state.weapon_trinkets[weapon] or {}
+	state.weapon_trinkets[weapon][slot] = trinket
+	return state
+end
+check(Router.validate_state(data, trinket_state(weapon_id, grip_slot, trinkets.held), creation)
+	and not Router.validate_state(data, trinket_state(weapon_id, grip_slot, trinkets.unheld), creation)
+	and not Router.validate_state(data, trinket_state(weapon_id, "grip.slot_trinket_1", trinkets.held), creation)
+	and not Router.validate_state(data, trinket_state(weapon_id, "grip.children.slot_primary", trinkets.held), creation)
+	and not Router.validate_state(data, trinket_state("00000000-0000-4000-8000-0000000000a8", grip_slot, trinkets.held), creation),
+	"weapon trinket validation wrong")
 for _, line in ipairs(logs) do
 	check(not line:find(account_id, 1, true) and not line:find(created_id, 1, true), "identity leaked into log")
 end

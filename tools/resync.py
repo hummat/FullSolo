@@ -15,21 +15,28 @@ import re
 import shutil
 import sys
 import tempfile
-from typing import Any
+from typing import Any, Iterable
 
 from extract_local_data import LOCAL, REPOSITORY, extract, local_path
 
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
-# settings and experience tables. Mastery and penance tracks with the account's track state also come
-# from the newer capture; the adapter serves saved weapon mastery over it without lowering it. Every
-# other entry describes the account or its operatives.
+# settings, experience tables and the hub circumstance the hub server synced. Mastery and penance tracks
+# with the account's track state also come from the newer capture; the adapter serves saved weapon
+# mastery over it without lowering it. Every other entry describes the account or its operatives, the
+# captured Havoc state (havoc_latest, havoc_summary, havoc_status, havoc_orders) included: it seeds the
+# save's first Havoc order, so it stays with the save's base.
 GAME_DATA = {
     "master_items_metadata", "master_items_download", "master_items",
     "crafting_costs", "crafting_trait_costs", "crafting_mastery_settings",
     "game_settings", "session_settings", "version_status", "currencies", "campaigns", "havoc_settings",
     "experience_table_character", "experience_table_account", "mastery_tracks", "track_states",
+    "hub_circumstance",
 }
+# Game data a newer capture replaces only when it holds it; otherwise the base's entry stays. The hub
+# circumstance comes from the hub server's sync (mechanism_hub.lua:399-409), and the player tool's online
+# capture quits at the operative selection, before the hub.
+OPTIONAL_GAME_DATA = {"hub_circumstance"}
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 
 
@@ -77,6 +84,9 @@ def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
         for name in dropped:
             del new_files[name]
         base_game_data = {name for name in base_manifest["files"] if is_game_data(name)}
+        # Optional entries the new capture lacks stay the base's, like account and operative files.
+        kept = {name for name in base_game_data - new_files.keys() if entry_name(name) in OPTIONAL_GAME_DATA}
+        base_game_data -= kept
         missing = sorted({described(entry_name(name)) for name in base_game_data - new_files.keys()})
         if missing:
             raise ValueError("the new capture lacks game data the base has: " + ", ".join(missing))
@@ -118,6 +128,64 @@ def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
     return destination
 
 
+def master_id(item: Any) -> str | None:
+    instance = item.get("masterDataInstance") if isinstance(item, dict) else None
+    master = instance.get("id") if isinstance(instance, dict) else None
+    return master if isinstance(master, str) else None
+
+
+def unavailable_items(dataset: Path, states: Iterable[Any] = ()) -> dict[str, int]:
+    """Master ids the dataset's catalogue lacks that its captured gear or a saved state's gear uses (purchased,
+    created, penance reward and bought cosmetic gear; sacrificed gear aside), with their gear counts. A game
+    patch removed or renamed these items; the adapter keeps the gear in the save and does not serve it until a
+    catalogue holds the item again (router.lua catalogued, issue #4). A saved weapon skin or trinket
+    (weapon_skins, weapon_trinkets) names the master of gear the account holds, which is counted as that gear."""
+    catalogue = read_json(dataset / "master_items_download.json")
+    gear: dict[str, str | None] = {}
+    for page in sorted(dataset.glob("gear_page_*.json")):
+        embedded = read_json(page).get("_embedded")
+        items = embedded.get("items") if isinstance(embedded, dict) else None
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("uuid"), str):
+                gear[item["uuid"]] = master_id(item)
+    removed: set[str] = set()
+    for state in states:
+        if not isinstance(state, dict):
+            continue
+        added = state.get("gear_added")
+        for uuid, item in added.items() if isinstance(added, dict) else ():
+            gear[uuid] = master_id(item)
+        created = state.get("created")
+        for entry in created.values() if isinstance(created, dict) else ():
+            owned = entry.get("gear") if isinstance(entry, dict) else None
+            for uuid, item in owned.items() if isinstance(owned, dict) else ():
+                gear[uuid] = master_id(item)
+        penances = state.get("penances")
+        for field in ("claimed", "track"):
+            maps = penances.get(field) if isinstance(penances, dict) else None
+            for minted in maps.values() if isinstance(maps, dict) else ():
+                for uuid, master in minted.items() if isinstance(minted, dict) else ():
+                    gear[uuid] = master if isinstance(master, str) else None
+        cosmetics = state.get("cosmetics")
+        for uuid, master in cosmetics.items() if isinstance(cosmetics, dict) else ():
+            gear[uuid] = master if isinstance(master, str) else None
+        sacrificed = state.get("gear_removed")
+        removed.update(sacrificed if isinstance(sacrificed, dict) else ())
+    counts: dict[str, int] = {}
+    for uuid, master in gear.items():
+        if master is not None and uuid not in removed and not isinstance(catalogue.get(master), dict):
+            counts[master] = counts.get(master, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def report_unavailable(dataset: Path, states: Iterable[Any] = ()) -> None:
+    missing = unavailable_items(dataset, states)
+    if missing:
+        print(f"The game data lacks {len(missing)} item(s) that {sum(missing.values())} owned gear item(s) use. "
+              "FullSolo keeps that gear in the save and does not serve it until a later capture has the item "
+              "again: " + ", ".join(f"{master} ({count})" for master, count in missing.items()))
+
+
 def full(capture: Path, out: Path) -> None:
     extract(capture, out)
     with capture.open("rb") as source:
@@ -141,6 +209,7 @@ def main() -> int:
     try:
         if args.mode == "game-data":
             destination = merge_game_data(args.base, args.capture, args.out)
+            report_unavailable(destination)
             print(f"Package: make package-offline OFFLINE_DATA='{destination.relative_to(REPOSITORY)}'")
         else:
             full(args.capture, args.out)

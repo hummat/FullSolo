@@ -199,6 +199,45 @@ class ExtractorBoundary(unittest.TestCase):
             self.assertEqual(files[name]["request_path"], path)
             self.assertEqual(json.loads((folder / name).read_text()), {"tag": name})
 
+    def test_keeps_newest_synced_hub_circumstance(self):
+        # FullSoloProbe records the circumstance the hub server syncs (mechanism_hub.lua:399-409).
+        def sync(seq: int, data: object) -> str:
+            return json.dumps({"seq": seq, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
+                               "data": data})
+        folder, files = self.extract_records(
+            sync(1, {"circumstance_name": "default"}),
+            http_record(2, ACCOUNT_PATH, {"characterSlots": 5}),
+            sync(3, {"circumstance_name": "hub_skulls"}),
+            sync(4, {"circumstance_name": "../Not a template"}),
+            sync(5, None),
+        )
+        self.assertEqual(sorted(files), ["account.json", "hub_circumstance.json"])
+        self.assertEqual(files["hub_circumstance.json"]["kind"], "sync")
+        self.assertEqual(files["hub_circumstance.json"]["seq"], 3)
+        self.assertEqual(json.loads((folder / "hub_circumstance.json").read_text()), {"circumstance_name": "hub_skulls"})
+
+    def test_capture_without_hub_sync_extracts_without_hub_circumstance(self):
+        _, files = self.extract_records(http_record(1, ACCOUNT_PATH, {"characterSlots": 5}))
+        self.assertEqual(list(files), ["account.json"])
+
+    def test_keeps_havoc_account_state_and_newest_week_status(self):
+        # backend/havoc.lua:7-184 and orders.lua:21-39 build these GETs; eligible and the sync POST stay out.
+        account = ACCOUNT_PATH.removesuffix("/account")
+        folder, files = self.extract_records(
+            http_record(1, account + "/havoc/latest", {"tag": "latest"}),
+            http_record(2, account + "/havoc/summary", {"tag": "summary"}),
+            http_record(3, account + "/orders/type/havoc", {"orders": []}),
+            http_record(4, account + "/havoc/status/2026W18", {"tag": "older"}),
+            http_record(5, account + "/havoc/status/2026W19", {"tag": "status"}),
+            http_record(6, account + "/havoc/status/2026W20", {"tag": "failed"}, status=404),
+            http_record(7, account + "/havoc/eligible", {"eligible": False}),
+            http_record(8, account + "/havoc/sync", {"rewards": []}, method="POST"),
+        )
+        self.assertEqual(sorted(files), ["havoc_latest.json", "havoc_orders.json", "havoc_status.json", "havoc_summary.json"])
+        self.assertEqual(files["havoc_status.json"]["request_path"], account + "/havoc/status/2026W19")
+        self.assertEqual(json.loads((folder / "havoc_status.json").read_text()), {"tag": "status"})
+        self.assertEqual(json.loads((folder / "havoc_orders.json").read_text()), {"orders": []})
+
 
 if __name__ == "__main__":
     unittest.main()

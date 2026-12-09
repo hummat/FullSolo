@@ -293,12 +293,12 @@ function Router.validate(data, manifest)
 				if not item then
 					problem(pointer .. slot, "missing-gear")
 				else
+					-- The catalogue need not hold the master: gear whose item a game patch removed stays
+					-- equipped and is not served (catalogued below, issue #4).
 					local master = item.masterDataInstance
 					require_type(master, "table", pointer .. slot .. "/masterDataInstance")
 					if type(master) == "table" then
 						require_type(master.id, "string", pointer .. slot .. "/masterDataInstance/id")
-						require_type(type(data.master_items_download) == "table" and data.master_items_download[master.id],
-							"table", "master_items_download/equipped/" .. slot)
 					end
 				end
 			end
@@ -327,6 +327,10 @@ function Router.validate(data, manifest)
 			if envelope.response_time ~= nil then
 				require_type(envelope.response_time, "number", "manifest/" .. name .. "/envelope/response_time")
 			end
+		elseif name == "hub_circumstance" and type(source) == "table" and source.kind == "sync" then
+			-- Not an HTTP response: the circumstance the hub server synced, as FullSoloProbe recorded it
+			-- (mechanism_hub.lua:399-409; tools/extract_local_data.py SYNC_ENTRIES).
+			require_type(type(value) == "table" and value.circumstance_name or nil, "string", name .. "/circumstance_name")
 		elseif name ~= "authentication" and name ~= "selected_character" then
 			problem("manifest/" .. name .. "/kind", "missing-http-source")
 		end
@@ -365,10 +369,11 @@ function Router.load(read_json)
 	-- Weapon mastery and penance tracks (tracks.lua:18-52,98-104): mastery_tracks is
 	-- GET /tracks/category/mastery, track_states GET /data/<account>/trackstate, and per track
 	-- track_<id> GET /tracks/<id> and track_state_<id> GET /data/<account>/trackstate/<id>?errorOnEmpty=false.
+	-- hub_circumstance answers GET /hub/config (issue #22); absent, the hub falls back to `default`.
 	local optional = {
 		["account_wallets.json"] = true, ["campaigns.json"] = true, ["currencies.json"] = true,
 		["experience_table_character.json"] = true, ["experience_table_account.json"] = true,
-		["mastery_tracks.json"] = true, ["track_states.json"] = true,
+		["mastery_tracks.json"] = true, ["track_states.json"] = true, ["hub_circumstance.json"] = true,
 	}
 	if type(manifest) == "table" and type(manifest.files) == "table" then
 		for filename in pairs(manifest.files) do
@@ -403,6 +408,21 @@ local function index_gear(data)
 		end
 	end
 	return gear
+end
+
+-- Issue #4: a game patch can remove or rename an item (master id) that captured, bought, crafted, created
+-- or penance gear refers to. FullSolo's rule, the server's being unknown: such gear stays in the dataset and
+-- the save untouched, so it returns once a later catalogue holds the item again, and is not served while the
+-- catalogue lacks it. An equipped slot keeps naming it, which the client tolerates per source: the profile
+-- built from GET /characters and the gear pages leaves the slot empty (profiles_service.lua:27-75;
+-- master_items.lua:306-310 returns nil for gear the list lacks, profile_utils.lua:697-703 skips it), and
+-- the mission host's profile from the operative fetch takes the slot's fallback item
+-- (profile_synchronizer_host.lua:237-245; profile_utils.lua:118-126; fallback_items.lua:41-43 unarmed for
+-- the weapon slots). Serving the gear instead would also fall back (master_items.lua:53-72,128), but the
+-- inventory views would list it as that fallback item (gear_service.lua:259-296).
+local function catalogued(catalogue, item)
+	local instance = type(item) == "table" and item.masterDataInstance
+	return type(instance) == "table" and type(instance.id) == "string" and type(catalogue[instance.id]) == "table"
 end
 
 -- The captured wallet entry of one owner (account id or operative id) for one currency.
@@ -702,12 +722,211 @@ local function owns(state, offer)
 		and state.gear_added ~= nil and state.gear_added[description.gearId] ~= nil
 end
 
+-- Credits cosmetics (issue #14). The cosmetics vendor fetches credits_cosmetics_store_<archetype> and
+-- credits_weapon_cosmetics_store_<archetype> without personal offers and reads their public offers
+-- (store.lua:72-134; store_service.lua:237-243), one tab per archetype, each with the current operative's
+-- characterId (cosmetics_vendor_view.lua:681-691; store_service.lua:117-120). The premium stores
+-- (premium_store_*, aquilas) are not among them and stay denied.
+local function cosmetics_store(name)
+	return type(name) == "string" and (name:match("^credits_cosmetics_store_%a+$") or name:match("^credits_weapon_cosmetics_store_%a+$")) ~= nil
+end
+
+-- A captured body of a cosmetics store: its own name, a catalog id and a public offer list.
+local function cosmetics_body(name, body)
+	return type(body) == "table" and body.name == name and type(body.public) == "table" and type(body.catalog) == "table"
+		and type(body.catalog.id) == "string" and body or nil
+end
+
+-- One cosmetic of an offer or bundle entry: a version 4 gear id (the client drops others, issue #21) and a
+-- master id without overrides (every captured cosmetics offer holds none). With a catalogue, only an item
+-- it holds with slots is sold; the save keeps a bought cosmetic whose item a later catalogue lacks (issue #4).
+local function cosmetic_entry(catalogue, description)
+	local master = type(description) == "table" and type(description.id) == "string"
+		and (not catalogue or catalogue[description.id])
+	if not master or catalogue and (type(master) ~= "table" or type(master.slots) ~= "table")
+		or type(description.gearId) ~= "string" or not description.gearId:match(V4)
+		or type(description.overrides) ~= "table" or next(description.overrides) ~= nil then
+		return nil
+	end
+	return { gear_id = description.gearId, master_id = description.id }
+end
+
+-- What a cosmetics offer sells, as a list of cosmetic entries, or nil when FullSolo cannot sell it: an
+-- active offer priced in credits, either an item_instance or a bundle whose entries each carry a sku id
+-- and a credits discountValue (cosmetics_vendor_view.lua:697-742; vendor_view_base.lua:466-631).
+local function cosmetic_entries(catalogue, offer)
+	local price = type(offer) == "table" and type(offer.price) == "table" and offer.price
+	local amount = price and type(price.amount) == "table" and price.amount
+	local sku, description = price and offer.sku, price and offer.description
+	if not amount or offer.state ~= "active" or amount.type ~= "credits" or not natural(amount.amount)
+		or type(price.id) ~= "string" or type(sku) ~= "table" or type(description) ~= "table" then
+		return nil
+	end
+	if sku.category == "item_instance" then
+		local entry = cosmetic_entry(catalogue, description)
+		return entry and { entry } or nil
+	end
+	local bundled = sku.category == "bundle" and type(description.contents) == "table" and description.contents.bundled
+	if type(bundled) ~= "table" or #bundled == 0 then return nil end
+	local entries = {}
+	for index, info in ipairs(bundled) do
+		local entry = type(info) == "table" and cosmetic_entry(catalogue, info.description)
+		local discount = entry and info.discountValue
+		if not entry or type(info.sku) ~= "table" or type(info.sku.id) ~= "string" or type(discount) ~= "table"
+			or discount.type ~= "credits" or not natural(discount.amount) then
+			return nil
+		end
+		entry.sku_id, entry.discount = info.sku.id, discount.amount
+		entries[index] = entry
+	end
+	return entries
+end
+
+-- The captured cosmetics stores by name (the first capture in name order when several operatives
+-- fetched one) and the master id of every gear id they sell. A gear id sold as two items is dropped.
+local function index_cosmetics(data)
+	local stores, items, conflicts, names = {}, {}, {}, {}
+	for name in pairs(data) do names[#names + 1] = name end
+	table.sort(names)
+	for _, name in ipairs(names) do
+		local store_name = name:match("^storefront_([%w_]+)%." .. UUID .. "$")
+		local body = cosmetics_store(store_name) and cosmetics_body(store_name, data[name])
+		if body then
+			stores[store_name] = stores[store_name] or body
+			for _, offer in ipairs(body.public) do
+				for _, entry in ipairs(cosmetic_entries(nil, offer) or {}) do
+					if items[entry.gear_id] and items[entry.gear_id] ~= entry.master_id then conflicts[entry.gear_id] = true end
+					items[entry.gear_id] = entry.master_id
+				end
+			end
+		end
+	end
+	for gear_id in pairs(conflicts) do items[gear_id] = nil end
+	return stores, items
+end
+
+-- A bought cosmetic as the gear pages serve it: the captured cosmetics' shape, account gear without
+-- characterId (gear_service.lua:250-262 lists such gear for every operative), no overrides.
+local function cosmetic_item(catalogue, master_id)
+	local entry = catalogue[master_id]
+	return { slots = copy(type(entry) == "table" and entry.slots or {}), masterDataInstance = { id = master_id, overrides = {} } }
+end
+
+local function has_slot(item, slot)
+	for _, name in ipairs(type(item) == "table" and type(item.slots) == "table" and item.slots or {}) do
+		if name == slot then return true end
+	end
+	return false
+end
+
+-- Weapon skins (issue #14): the inventory lists a skin for a weapon when the skin's
+-- weapon_template_restriction holds the weapon master's weapon_template (inventory_weapon_cosmetics_view.lua:
+-- 684-686,868-877). True or false when the catalogue holds both items, nil when it lacks one (issue #4).
+local function skin_fits(catalogue, weapon, skin_master)
+	local instance = type(weapon) == "table" and weapon.masterDataInstance
+	local weapon_master = type(instance) == "table" and catalogue[instance.id]
+	local skin = catalogue[skin_master]
+	if type(weapon_master) ~= "table" or type(skin) ~= "table" then return nil end
+	local template, restriction = weapon_master.weapon_template, skin.weapon_template_restriction
+	if type(template) ~= "string" or type(restriction) ~= "table" then return false end
+	for _, name in ipairs(restriction) do
+		if name == template then return true end
+	end
+	return false
+end
+
+-- Weapon trinkets (issue #14): the trinket slots of an item's attachments as Items finds them
+-- (items.lua:442-499), slot_trinket_1 and slot_trinket_2 nodes outside any other item slot, as
+-- { [slot id] = { path = dotted path below attachments, node = node } }. Items skips the keys of
+-- ItemSlotSettings, which are all slot_* names (item_slot_settings.lua), so FullSolo skips any slot_* key.
+local TRINKET_SLOTS = { "slot_trinket_1", "slot_trinket_2" }
+local function trinket_slots(attachments)
+	local slots = {}
+	local function walk(node, prefix)
+		for key, child in pairs(node) do
+			if type(key) == "string" and type(child) == "table" then
+				local path = prefix and prefix .. "." .. key or key
+				if key == TRINKET_SLOTS[1] or key == TRINKET_SLOTS[2] then
+					slots[key] = slots[key] or { path = path, node = child }
+				elseif not key:match("^slot_") then
+					walk(child, path)
+				end
+			end
+		end
+	end
+	if type(attachments) == "table" then walk(attachments) end
+	return slots
+end
+
+-- The slot id a trinket path ends in, nil for any other path.
+local function trinket_slot_of(path)
+	local slot_id = type(path) == "string" and path:match("([^.]+)$")
+	return (slot_id == TRINKET_SLOTS[1] or slot_id == TRINKET_SLOTS[2]) and slot_id or nil
+end
+
+-- The path the client attaches a trinket at (items.lua:517-546,1188-1197): the weapon item's slot of the
+-- first trinket slot that the layout item does not mark unused. The layout item is the preview item of the
+-- weapon's skin, or the weapon item itself without one. Nil when the catalogue lacks the weapon item or no
+-- slot is live.
+local UNUSED_TRINKET = "content/items/weapons/player/trinkets/unused_trinket" -- items.lua:440
+local function live_trinket_path(catalogue, weapon)
+	local instance = weapon.masterDataInstance
+	local master = catalogue[instance.id]
+	if type(master) ~= "table" then return nil end
+	local skin_id = type(instance.overrides) == "table" and instance.overrides.slot_weapon_skin or master.slot_weapon_skin
+	local skin = type(skin_id) == "string" and catalogue[skin_id]
+	local layout = type(skin) == "table" and type(skin.preview_item) == "string" and catalogue[skin.preview_item]
+	if type(layout) ~= "table" then layout = master end
+	local layout_slots, master_slots = trinket_slots(layout.attachments), trinket_slots(master.attachments)
+	for _, slot_id in ipairs(TRINKET_SLOTS) do
+		local slot = layout_slots[slot_id]
+		local name = slot and (type(slot.node.item) == "table" and slot.node.item.name or slot.node.item)
+		if slot and name ~= UNUSED_TRINKET then return master_slots[slot_id] and master_slots[slot_id].path end
+	end
+	return nil
+end
+
+-- Weapon cosmetics applied offline on a gear item (issue #14). A skin master id replaces
+-- overrides.slot_weapon_skin, and trinkets by path set their attachment's item. "" drops the override,
+-- so the catalogue item's own value shows (master_items.lua:122-137 merges overrides over the catalogue
+-- item).
+local function dress_weapon(item, skin, trinkets)
+	local instance = item.masterDataInstance
+	if type(instance) ~= "table" or skin == nil and trinkets == nil then return item end
+	if type(instance.overrides) ~= "table" then instance.overrides = {} end
+	local overrides = instance.overrides
+	if skin ~= nil then overrides.slot_weapon_skin = skin ~= "" and skin or nil end
+	for path, trinket in pairs(trinkets or {}) do
+		if type(overrides.attachments) ~= "table" then overrides.attachments = {} end
+		local node = overrides.attachments
+		for key in path:gmatch("[^.]+") do
+			if type(node[key]) ~= "table" then node[key] = {} end
+			node = node[key]
+		end
+		node.item = trinket ~= "" and trinket or nil
+	end
+	return item
+end
+
 local state_fields = {
 	selected_character = true, characters = true, progression = true, wallets = true, narrative = true,
 	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
 	gear_crafted = true, gear_removed = true, mastery = true, blessings = true, contracts = true,
-	penances = true,
+	penances = true, cosmetics = true, legal = true, weapon_skins = true, weapon_trinkets = true,
+	havoc = true,
 }
+
+-- The title's legal acceptances (issue #13; state_title.lua:171-365 at 53cc427f): privacy policy, EULA and
+-- cross-play, each a version count the client writes as the served count + 1, or 1 (:236,295,343). FullSolo
+-- keeps any positive count; the server's own rule is unknown.
+local LEGAL_FIELDS = { privacy_policy = true, eula = true, cross_play_support = true }
+local function legal_acceptance(values)
+	if type(values) ~= "table" or next(values) == nil or not only_fields(values, LEGAL_FIELDS) then return false end
+	for _, value in pairs(values) do
+		if not natural(value) or value < 1 then return false end
+	end
+	return true
+end
 
 -- Melk's contracts as stores.lua generates them (issue #9): the task types FullSolo observes, progress
 -- within the count, a task fulfilled exactly at its count and paid then (so rewarded with it), the
@@ -850,15 +1069,15 @@ local function penance_xp(data, penances, saved)
 	return xp
 end
 
--- Gear a claim minted: version 4 uuids that `free` accepts, mapping to known catalogue items, exactly the
--- reward master ids (as a multiset).
-local function minted(map, masters, catalogue, free)
+-- Gear a claim minted: version 4 uuids that `free` accepts, exactly the reward master ids (as a multiset).
+-- The claim checked the catalogue (grant_items); a later catalogue may lack the item (catalogued, issue #4).
+local function minted(map, masters, free)
 	if type(map) ~= "table" then return false end
 	local wanted, count = {}, 0
 	for _, master in ipairs(masters) do wanted[master] = (wanted[master] or 0) + 1 end
 	for uuid, master in pairs(map) do
 		if type(uuid) ~= "string" or not uuid:match(V4) or type(master) ~= "string" or not wanted[master]
-			or wanted[master] == 0 or type(catalogue[master]) ~= "table" or not free(uuid) then
+			or wanted[master] == 0 or not free(uuid) then
 			return false
 		end
 		wanted[master], count = wanted[master] - 1, count + 1
@@ -879,7 +1098,7 @@ end
 local PENANCE_FIELDS = { completed = true, stats = true, claimed = true, track = true }
 local function penance_problem(data, saved, free)
 	if type(saved) ~= "table" or not only_fields(saved, PENANCE_FIELDS) then return "wrong-type" end
-	local penances, catalogue = index_penances(data), data.master_items_download
+	local penances = index_penances(data)
 	local completed = saved.completed or {}
 	local ok, problem = check_map(completed, function(id, value)
 		if value ~= true then return false, "wrong-type" end
@@ -898,7 +1117,7 @@ local function penance_problem(data, saved, free)
 		if not completed[id] then return false, "not-completed" end
 		local rewards = penances[id].rewards
 		if not rewards or #rewards == 0 then return false, "no-rewards" end
-		if not minted(gear, rewards, catalogue, free) then return false, "wrong-gear" end
+		if not minted(gear, rewards, free) then return false, "wrong-gear" end
 		return true
 	end)
 	if not ok then return "claimed " .. problem end
@@ -910,7 +1129,7 @@ local function penance_problem(data, saved, free)
 		local tier = key:match("^%d+$") and tonumber(key)
 		if not tier or tier <= rewarded or tier >= reached then return false, "tier out-of-range" end
 		local _, masters = tier_rewards(tiers[tier + 1])
-		if not minted(gear, masters, catalogue, free) then return false, "wrong-gear" end
+		if not minted(gear, masters, free) then return false, "wrong-gear" end
 		last = math.max(last, tier)
 		return true
 	end)
@@ -951,7 +1170,8 @@ end
 -- operative holds, raise captured mastery tracks and mark captured blessing ranks bought. Problems
 -- never carry ids. `data` must already pass Router.validate.
 -- `creation` is creation.lua's object; without it a save holding created operatives is refused.
-function Router.validate_state(data, state, creation)
+-- `havoc` is havoc.lua's object; without it a save holding a Havoc order is refused.
+function Router.validate_state(data, state, creation, havoc)
 	if type(state) ~= "table" then return false, "state wrong-type" end
 	for key in pairs(state) do
 		if not state_fields[key] then return false, "state unknown-field" end
@@ -960,6 +1180,7 @@ function Router.validate_state(data, state, creation)
 	local gear = index_gear(data)
 	local offers, offer_by_gear = index_offers(data)
 	local offered = offered_gear(data)
+	local _, cosmetic_offers = index_cosmetics(data)
 	local account = data.authentication.sub
 	local purchased = type(state.purchased_offers) == "table" and state.purchased_offers or {}
 	local added = type(state.gear_added) == "table" and state.gear_added or {}
@@ -969,7 +1190,7 @@ function Router.validate_state(data, state, creation)
 		if not creation then return false, "created unavailable" end
 		local seen = {}
 		local function taken(id)
-			return id == account or operatives[id] or gear[id] or added[id] or offer_by_gear[id] or seen[id]
+			return id == account or operatives[id] or gear[id] or added[id] or offer_by_gear[id] or cosmetic_offers[id] or seen[id]
 		end
 		local ok, problem = check_map(state.created, function(id, entry)
 			if not id:match("^" .. UUID .. "$") then return false, "wrong-id" end
@@ -993,7 +1214,7 @@ function Router.validate_state(data, state, creation)
 		local seen = {}
 		local problem = penance_problem(data, state.penances, function(uuid)
 			if uuid == account or operatives[uuid] or gear[uuid] or added[uuid] or offer_by_gear[uuid] or offered[uuid]
-				or created[uuid] or created_gear[uuid] or seen[uuid] then
+				or created[uuid] or created_gear[uuid] or cosmetic_offers[uuid] or seen[uuid] then
 				return false
 			end
 			seen[uuid] = true
@@ -1002,10 +1223,78 @@ function Router.validate_state(data, state, creation)
 		if problem then return false, "penances " .. problem end
 		penance_items = penance_gear(data.master_items_download, state.penances)
 	end
+	-- Bought cosmetics (issue #14): { [gear id] = master id } of offers the captured credits cosmetics
+	-- stores sell, never captured gear.
+	local cosmetic_items = {}
+	if state.cosmetics ~= nil then
+		local ok, problem = check_map(state.cosmetics, function(uuid, master_id)
+			if type(master_id) ~= "string" then return false, "wrong-type" end
+			if cosmetic_offers[uuid] == nil then return false, "unoffered-gear" end
+			if cosmetic_offers[uuid] ~= master_id then return false, "wrong-master" end
+			if gear[uuid] or added[uuid] or created_gear[uuid] or penance_items[uuid] or offer_by_gear[uuid] then
+				return false, "taken-gear"
+			end
+			cosmetic_items[uuid] = cosmetic_item(data.master_items_download, master_id)
+			return true
+		end)
+		if not ok then return false, "cosmetics " .. problem end
+	end
+	-- Weapon cosmetics applied offline (issue #14). weapon_skins is { [weapon gear id] = skin master id,
+	-- or "" once removed }. weapon_trinkets is { [weapon gear id] = { [trinket path] = trinket master id,
+	-- or "" once removed } }, the path dotted below the weapon's attachments as the request names it.
+	-- Captured weapons keep these master ids in overrides.slot_weapon_skin and overrides.attachments.
+	-- FullSolo's rule (the server's is unknown) is that the account holds gear of that master in the slot.
+	-- A skin must also fit the weapon (skin_fits). A trinket path must end in a trinket slot, and in one of
+	-- the weapon item's trinket slots when the catalogue holds the item.
+	local held = {}
+	for _, map in ipairs({ gear, added, created_gear, penance_items, cosmetic_items }) do
+		for _, item in pairs(map) do
+			local instance = type(item) == "table" and item.masterDataInstance
+			if type(instance) == "table" and type(instance.id) == "string" then
+				for _, slot in ipairs(type(item.slots) == "table" and item.slots or {}) do
+					held[slot] = held[slot] or {}
+					held[slot][instance.id] = true
+				end
+			end
+		end
+	end
+	local function weapon_of(uuid) return gear[uuid] or added[uuid] or created_gear[uuid] or penance_items[uuid] end
+	if state.weapon_skins ~= nil then
+		local ok, problem = check_map(state.weapon_skins, function(uuid, skin)
+			local weapon = weapon_of(uuid)
+			if not weapon then return false, "unknown-gear" end
+			if type(skin) ~= "string" then return false, "wrong-type" end
+			if skin == "" then return true end
+			if not (held.slot_weapon_skin or {})[skin] then return false, "unowned-skin" end
+			if skin_fits(data.master_items_download, weapon, skin) == false then return false, "unfitting-skin" end
+			return true
+		end)
+		if not ok then return false, "weapon_skins " .. problem end
+	end
+	if state.weapon_trinkets ~= nil then
+		local ok, problem = check_map(state.weapon_trinkets, function(uuid, trinkets)
+			local weapon = weapon_of(uuid)
+			if not weapon then return false, "unknown-gear" end
+			local instance = type(weapon.masterDataInstance) == "table" and weapon.masterDataInstance
+			local master = instance and data.master_items_download[instance.id]
+			local slots = type(master) == "table" and trinket_slots(master.attachments)
+			return check_map(trinkets, function(path, trinket)
+				local slot_id = trinket_slot_of(path)
+				if not slot_id or slots and (not slots[slot_id] or slots[slot_id].path ~= path) then
+					return false, "unknown-slot"
+				end
+				if type(trinket) ~= "string" then return false, "wrong-type" end
+				if trinket ~= "" and not (held[slot_id] or {})[trinket] then return false, "unowned-trinket" end
+				return true
+			end)
+		end)
+		if not ok then return false, "weapon_trinkets " .. problem end
+	end
 	if state.selected_character ~= nil and not operative(state.selected_character) then
 		return false, "selected_character unknown-operative"
 	end
 	if state.mission_seq ~= nil and not natural(state.mission_seq) then return false, "mission_seq not-natural" end
+	if state.legal ~= nil and not legal_acceptance(state.legal) then return false, "legal wrong-shape" end
 	local catalogue = data.master_items_download
 	local tracks = index_tracks(data)
 	local track_states = index_track_states(data)
@@ -1013,15 +1302,19 @@ function Router.validate_state(data, state, creation)
 	for _, inventory in pairs(inventories(data, state, created)) do
 		for _, uuid in pairs(inventory) do equipped[uuid] = true end
 	end
+	-- Gear whose item the catalogue lacks (catalogued, issue #4) keeps its saved crafting and sacrifice.
 	local function craftable(uuid)
 		local item = gear[uuid] or added[uuid] or created_gear[uuid]
-		local master = type(item) == "table" and type(item.masterDataInstance) == "table" and catalogue[item.masterDataInstance.id]
-		local kind = type(master) == "table" and master.item_type
+		if type(item) ~= "table" or type(item.masterDataInstance) ~= "table" then return false end
+		if not catalogued(catalogue, item) then return true end
+		local kind = catalogue[item.masterDataInstance.id].item_type
 		return kind == "WEAPON_MELEE" or kind == "WEAPON_RANGED" or kind == "GADGET"
 	end
+	-- A blessing or perk a later catalogue lacks stays saved: the client drops it from the item
+	-- (master_items.lua:92-120,135), and crafting checks the catalogue when it writes one.
 	local function trait_entry(entry)
 		return only_fields(entry, { id = true, rarity = true, value = true, modified = true }) and type(entry.id) == "string"
-			and type(catalogue[entry.id]) == "table" and natural(entry.rarity) and entry.rarity >= 1 and entry.rarity <= 4
+			and natural(entry.rarity) and entry.rarity >= 1 and entry.rarity <= 4
 			and (entry.value == nil or type(entry.value) == "number") and (entry.modified == nil or entry.modified == 1)
 	end
 	local function stat_entry(entry)
@@ -1034,13 +1327,15 @@ function Router.validate_state(data, state, creation)
 			if not character then return false, "unknown-operative" end
 			return check_map(entry, function(field, value)
 				if field == "inventory" then
-					-- The item must fit the slot; the operative need not have held the slot before.
+					-- The item must fit the slot; the operative need not have held the slot before. Gear whose item
+					-- the catalogue lacks stays equipped unchecked: penance gear takes its slots from the catalogue.
 					return check_map(value, function(slot, gear_id)
 						local item = gear[gear_id] or added[gear_id] or created_gear[gear_id] or penance_items[gear_id]
+							or cosmetic_items[gear_id]
 						if not item then return false, "unknown-gear" end
 						local fits = false
 						for _, name in ipairs(type(item.slots) == "table" and item.slots or {}) do fits = fits or name == slot end
-						if not fits then return false, "wrong-slot" end
+						if not fits and catalogued(catalogue, item) then return false, "wrong-slot" end
 						return true
 					end)
 				elseif field == "body_build" then
@@ -1107,7 +1402,8 @@ function Router.validate_state(data, state, creation)
 		end,
 		-- Purchased gear as the gear pages serve it (gear.lua:10-34 keys it by uuid), never captured.
 		-- Gear of a current offer is that purchased offer's gearId. Gear no current offer names was
-		-- bought in an earlier rotation: it must name a known operative and catalogue item.
+		-- bought in an earlier rotation: it must name a known operative. The catalogue need not hold its
+		-- item (catalogued, issue #4).
 		gear_added = function(uuid, item)
 			if gear[uuid] then return false, "captured-gear" end
 			local offer_id = offer_by_gear[uuid]
@@ -1131,7 +1427,6 @@ function Router.validate_state(data, state, creation)
 			if count ~= #slots then return false, "slots wrong-type" end
 			local master = item.masterDataInstance
 			if type(master) ~= "table" or type(master.overrides) ~= "table" or type(master.id) ~= "string"
-				or type(data.master_items_download[master.id]) ~= "table"
 				or offer_id and master.id ~= offers[offer_id].offer.description.id then
 				return false, "wrong-master"
 			end
@@ -1214,6 +1509,12 @@ function Router.validate_state(data, state, creation)
 			if not ok then return false, name .. " " .. problem end
 		end
 	end
+	-- Havoc (issue #12): the saved order, activated mission and ranks within the captured rank system.
+	if state.havoc ~= nil then
+		if not havoc then return false, "havoc unavailable" end
+		local problem = havoc.check(state.havoc)
+		if problem then return false, "havoc " .. problem end
+	end
 	return true
 end
 
@@ -1228,7 +1529,7 @@ end
 function Router.migrate_gear_ids(data, state, gear_id)
 	if type(state) ~= "table" then return 0 end
 	local keyed, inventories_of = {}, {}
-	for _, field in ipairs({ "gear_added", "gear_crafted", "gear_removed" }) do
+	for _, field in ipairs({ "gear_added", "gear_crafted", "gear_removed", "weapon_skins", "weapon_trinkets" }) do
 		if type(state[field]) == "table" then keyed[#keyed + 1] = state[field] end
 	end
 	local function inventory_of(holder)
@@ -1249,6 +1550,8 @@ function Router.migrate_gear_ids(data, state, gear_id)
 	for id in pairs(index_operatives(data)) do named[id] = true end
 	for id in pairs(index_gear(data)) do named[id] = true end
 	for id in pairs(offered_gear(data)) do named[id] = true end
+	-- Bought cosmetics keep their version 4 store ids; a migrated id must not take one.
+	for id in pairs(select(2, index_cosmetics(data))) do named[id] = true end
 	for _, maps in pairs(type(state.penances) == "table" and { state.penances.claimed, state.penances.track } or {}) do
 		for _, map in pairs(type(maps) == "table" and maps or {}) do
 			for id in pairs(type(map) == "table" and map or {}) do named[id] = true end
@@ -1302,7 +1605,9 @@ end
 -- stores: stores.lua's object, or nil to deny created operatives' stores and armoury purchases.
 -- game_require: the game's require, for its bundled Grudge Marks configs; nil denies their settings.
 -- notify: shows a short text to the player in game (early.lua), or nil to show nothing.
-function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require, notify)
+-- missions: missions.lua's object, or nil to deny the mission board.
+-- havoc: havoc.lua's object, or nil to deny Havoc.
+function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require, notify, missions, havoc)
 	local valid, errors, _, captured = Router.validate(data, manifest)
 	if not valid then
 		for _, issue in ipairs(errors) do log("DATA refused " .. issue) end
@@ -1313,6 +1618,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	local operatives, operative_index = index_operatives(data)
 	local gear = index_gear(data)
 	local offers, offer_gear = index_offers(data)
+	local cosmetics_stores, cosmetic_offers = index_cosmetics(data)
 	-- Purchased gear joins the captured page without a next link (gear.lua:22-32 reads all pages).
 	local last_gear_page
 	for name, body in pairs(data) do
@@ -1355,6 +1661,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		for _, entry in pairs(created_entries()) do
 			if entry.gear[uuid] then return entry.gear[uuid] end
 		end
+		local cosmetics = store.state.cosmetics
+		if cosmetics and cosmetics[uuid] then return cosmetic_item(data.master_items_download, cosmetics[uuid]) end
 		return store.state.penances and penance_gear(data.master_items_download, store.state.penances)[uuid]
 	end
 	-- FullSolo's creation template: the first captured operative without a progression entry (a new
@@ -1511,7 +1819,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		return book
 	end
 	-- Gear as served (issue #8): crafted overrides fields over the captured, bought or created item, nil
-	-- once sacrificed.
+	-- once sacrificed or while the catalogue lacks its item (catalogued, issue #4).
 	local function removed(uuid) return store.state.gear_removed ~= nil and store.state.gear_removed[uuid] == true end
 	local function apply_crafted(uuid, item)
 		local crafted = store.state.gear_crafted and store.state.gear_crafted[uuid]
@@ -1521,10 +1829,39 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		end
 		return item
 	end
+	-- Weapon cosmetics applied offline (issue #14) over the crafted item.
+	local function apply_cosmetics(uuid, item)
+		local state = store.state
+		return dress_weapon(item, state.weapon_skins and state.weapon_skins[uuid],
+			state.weapon_trinkets and state.weapon_trinkets[uuid])
+	end
 	local function served_gear(uuid)
 		local item = gear_item(uuid)
-		if not item or removed(uuid) then return nil end
-		return apply_crafted(uuid, copy(item))
+		if not item or removed(uuid) or not catalogued(data.master_items_download, item) then return nil end
+		return apply_cosmetics(uuid, apply_crafted(uuid, copy(item)))
+	end
+	-- Issue #4: each master id the catalogue lacks that captured or saved gear uses, logged once at startup
+	-- with its gear count (master ids are game data, not account data).
+	do
+		local counts, masters = {}, {}
+		local function note(uuid, item)
+			local instance = type(item) == "table" and item.masterDataInstance
+			local master = type(instance) == "table" and instance.id
+			if type(master) == "string" and not removed(uuid) and not catalogued(data.master_items_download, item) then
+				if not counts[master] then masters[#masters + 1] = master end
+				counts[master] = (counts[master] or 0) + 1
+			end
+		end
+		for uuid, item in pairs(gear) do note(uuid, item) end
+		for uuid, item in pairs(store.state.gear_added or {}) do note(uuid, item) end
+		for _, entry in pairs(created_entries()) do
+			for uuid, item in pairs(entry.gear) do note(uuid, item) end
+		end
+		for uuid, item in pairs(penance_gear(data.master_items_download, store.state.penances)) do note(uuid, item) end
+		table.sort(masters)
+		for _, master in ipairs(masters) do
+			log("GEAR unavailable master=" .. master .. " items=" .. counts[master] .. " (catalogue lacks it; kept in the save, not served)")
+		end
 	end
 	local first_denial = true
 	local function denied(method, path, reason)
@@ -1561,6 +1898,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			local id = selection()
 			body.data[1].value.selected_character = id
 			log("SERVE core selected_index=" .. index_of(id))
+		elseif name == "account_legal" then
+			-- account.lua:131-145: the legal check reads each acceptance from this entry (state_title.lua:178-195).
+			for field, value in pairs(state.legal or {}) do body.data[1].value[field] = value end
 		elseif name == "characters" then
 			-- profiles_service.lua:27-75 builds each profile from inventory and vocation. Created
 			-- operatives follow the captured ones, without vocation until a talent write.
@@ -1643,14 +1983,16 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if owns(state, offer) then offer.state = "owned" end
 			end
 		elseif name:match("^gear_page_%x+$") then
-			if name == last_gear_page and (state.gear_added or state.created or state.penances) then
-				-- Created gear and penance rewards join purchased gear, as the record's pages served it after creation.
+			if name == last_gear_page and (state.gear_added or state.created or state.penances or state.cosmetics) then
+				-- Created gear, penance rewards and bought cosmetics join purchased gear, as the record's pages served it
+				-- after creation.
 				local items, uuids = {}, {}
 				for uuid, item in pairs(state.gear_added or {}) do items[uuid] = item end
 				for _, entry in pairs(created_entries()) do
 					for uuid, item in pairs(entry.gear) do items[uuid] = item end
 				end
 				for uuid, item in pairs(penance_gear(data.master_items_download, state.penances)) do items[uuid] = item end
+				for uuid, master_id in pairs(state.cosmetics or {}) do items[uuid] = cosmetic_item(data.master_items_download, master_id) end
 				for uuid in pairs(items) do uuids[#uuids + 1] = uuid end
 				table.sort(uuids)
 				for _, uuid in ipairs(uuids) do
@@ -1659,18 +2001,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					body._embedded.items[#body._embedded.items + 1] = item
 				end
 			end
-			-- Sacrificed gear leaves its page; crafted gear carries its crafted overrides (gear.lua:10-34).
-			if state.gear_removed or state.gear_crafted then
-				local kept = {}
-				for _, item in ipairs(body._embedded.items) do
-					if type(item) ~= "table" then
-						kept[#kept + 1] = item
-					elseif not removed(item.uuid) then
-						kept[#kept + 1] = apply_crafted(item.uuid, item)
-					end
+			-- Sacrificed gear and gear whose item the catalogue lacks (catalogued, issue #4) leave their page;
+			-- crafted gear carries its crafted overrides (gear.lua:10-34).
+			local kept = {}
+			for _, item in ipairs(body._embedded.items) do
+				if type(item) ~= "table" then
+					kept[#kept + 1] = item
+				elseif not removed(item.uuid) and catalogued(data.master_items_download, item) then
+					kept[#kept + 1] = apply_cosmetics(item.uuid, apply_crafted(item.uuid, item))
 				end
-				body._embedded.items = kept
 			end
+			body._embedded.items = kept
 		elseif name == "account_traits" then
 			for category, book in pairs(body) do sticker_book(category, book) end
 		elseif name == "track_states" then
@@ -1749,7 +2090,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	end
 	-- store.lua:185-206 GET /store/storefront/<name>?accountId&characterId[&personal=true]: the credits
 	-- store (store.lua:60-62) and Melk's marks store (store.lua:120-146) with personal=true, the armoury
-	-- without (store.lua:32-34). Cosmetics stores of created operatives stay denied.
+	-- without (store.lua:32-34). Cosmetics stores are cosmetics_storefront's.
 	local function created_storefront(id, name, path)
 		local currency = personal_store(id, name)
 		if not currency and name ~= "credits_store_bespoke_weapons_" .. created(id).archetype then return nil, "created operative" end
@@ -1765,6 +2106,22 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			if owns(store.state, offer) then offer.state = "owned" end
 		end
 		if currency then log("STORE " .. currency .. " generated level=" .. operative_level(id) .. " offers=" .. #body.personal) end
+		return body
+	end
+	-- A credits cosmetics store for any operative, captured or created: the captured body of that store
+	-- (index_cosmetics), whoever's characterId it was captured with. Each operative opening the vendor
+	-- asks for every archetype's tab with its own characterId (store_service.lua:117-120,178-243), and a
+	-- capture holds each store once. That the server serves the same public offers to every operative is
+	-- FullSolo's assumption. The body is served as captured: capture 14 lists cosmetics its gear already
+	-- holds as active too, and the client marks them owned from the gear list (cosmetics_vendor_view.lua:
+	-- 697-743; vendor_view_base.lua:580-631).
+	local function cosmetics_storefront(id, name, path)
+		local self_href = "/store/storefront/" .. name .. "?accountId=" .. account .. "&characterId=" .. id
+		if Router.normalize(path, false) ~= Router.normalize(self_href, false) then return nil, "malformed store request" end
+		local source = cosmetics_stores[name]
+		if not source then return nil, "uncaptured store" end
+		local body = copy(source)
+		body._links = { self = { href = self_href }, config = { href = "/store/storefront/" .. name .. "/config" } }
 		return body
 	end
 
@@ -1842,7 +2199,21 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			for key, value in pairs(changes) do saved[kind][key] = value end
 		end
 	end
+	-- account.lua:108-117 PUT /data/<account>/account/data/legal {data={<one field>=count}}: an acceptance the
+	-- title asks for (state_title.lua:235-237,294-296,342-344), kept over the captured legal entry. set_data
+	-- and get_data (:131-145) build the same path, so the write goes to the captured GET's request path.
+	local legal_path = manifest.files["account_legal.json"].request_path
+	local function legal(body)
+		local values = type(body) == "table" and only_fields(body, { data = true }) and body.data
+		if not legal_acceptance(values) then return nil end
+		local accepted = copy(values)
+		return function(draft)
+			draft.legal = draft.legal or {}
+			for field, value in pairs(accepted) do draft.legal[field] = value end
+		end
+	end
 	local function write(method, path, body)
+		if method == "PUT" and path == legal_path then return legal(body) end
 		if method ~= "PUT" or type(path) ~= "string" or path:sub(1, #character_prefix) ~= character_prefix then
 			return nil
 		end
@@ -1875,7 +2246,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	end
 	-- An id or uuid already naming the account, an operative, gear or a sellable offer's gear.
 	local function taken(id)
-		if id == account or operative(id) or gear_item(id) or offer_gear[id] then return true end
+		if id == account or operative(id) or gear_item(id) or offer_gear[id] or cosmetic_offers[id] then return true end
 		for _, entry in pairs(created_entries()) do
 			if entry.gear[id] then return true end
 		end
@@ -2018,6 +2389,120 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			draft.gear_added[uuid] = copy(item)
 		end, { status = 200, body = { amount = copy(price), offer = copy(offer), items = { bought } } }
 	end
+	-- Credits cosmetics (issue #14): a public offer bought by priceId (offer.lua:54-94) yields the gear
+	-- its description names, gear id included, as account gear without characterId like captured
+	-- cosmetics. The client counts a cosmetic owned when that gear id is in its gear list and asks only
+	-- for the unowned parts of a bundle: ownedSkus lists the owned parts' sku ids and the price drops by
+	-- their discountValue (vendor_view_base.lua:580-631; cosmetics_vendor_view.lua:697-743). FullSolo
+	-- charges that discounted price and grants the unowned parts; the server's bundle rule is unknown.
+	local function cosmetic_purchase(id, body)
+		local price_id = body.priceId
+		if body.offerId ~= nil or type(price_id) ~= "string" then return nil, "not a public offer" end
+		local storefront = cosmetics_stores[body.storeName]
+		if not storefront then return nil, "uncaptured store" end
+		if storefront.catalog.id ~= body.catalogId then return nil, "catalog mismatch" end
+		local offer
+		for _, entry in ipairs(storefront.public) do
+			if type(entry) == "table" and type(entry.price) == "table" and entry.price.id == price_id then offer = entry end
+		end
+		if not offer then return nil, "unknown offer" end
+		local entries = cosmetic_entries(data.master_items_download, offer)
+		if not entries then return nil, "offer not sold locally" end
+		local amount, owned_skus, granted = offer.price.amount.amount, {}, {}
+		for _, entry in ipairs(entries) do
+			if cosmetic_offers[entry.gear_id] ~= entry.master_id or offer_gear[entry.gear_id] then return nil, "offer not sold locally" end
+			if gear_item(entry.gear_id) then
+				-- gear_service.lua:250-262: an owned cosmetic is account gear or this operative's.
+				local held = served_gear(entry.gear_id)
+				if not held or type(held.characterId) == "string" and held.characterId ~= id then return nil, "gear exists" end
+				if not entry.sku_id then return nil, "already owned" end
+				owned_skus[entry.sku_id] = true
+				amount = amount - entry.discount
+			else
+				granted[#granted + 1] = entry
+			end
+		end
+		if #granted == 0 then return nil, "already owned" end
+		-- offer.lua:74 sends the client's owned_skus; they must name exactly the owned parts.
+		local listed, count = type(body.ownedSkus) == "table" and body.ownedSkus or {}, 0
+		for _ in pairs(listed) do count = count + 1 end
+		if count ~= #listed then return nil, "owned skus mismatch" end
+		for _, sku_id in ipairs(listed) do
+			if owned_skus[sku_id] ~= true then return nil, "owned skus mismatch" end
+			owned_skus[sku_id] = false
+		end
+		for _, open in pairs(owned_skus) do
+			if open then return nil, "owned skus mismatch" end
+		end
+		if amount < 0 then return nil, "offer not sold locally" end
+		if not last_gear_page then return nil, "no last gear page" end
+		local price = { type = "credits", amount = amount }
+		local charge, problem = debit(body, price)
+		if not charge then return nil, problem end
+		local items = {}
+		for index, entry in ipairs(granted) do
+			local item = cosmetic_item(data.master_items_download, entry.master_id)
+			item.gearId, item.uuid = entry.gear_id, entry.gear_id
+			items[index] = item
+		end
+		-- vendor_view_base.lua:749 sets the offer's state from the response.
+		local owned = copy(offer)
+		owned.state = "owned"
+		return function(draft)
+			charge(draft)
+			draft.cosmetics = draft.cosmetics or {}
+			for _, entry in ipairs(granted) do draft.cosmetics[entry.gear_id] = entry.master_id end
+		end, { status = 200, body = { amount = price, offer = owned, items = items } }
+	end
+	-- Weapon cosmetics (issue #14): PUT <account>/gear/<weapon>/overrides/<field> {itemRef = gear id}
+	-- attaches gear as the weapon's override; the same PUT without a body removes it (gear.lua:125-140).
+	-- The field is slot_weapon_skin for a skin (items.lua:1180-1186) and attachments.<trinket path>.item
+	-- for a trinket (items.lua:1188-1209). GearService reads the weapon back from body.item with its uuid
+	-- (gear_service.lua:376-391). The server's checks are unknown. FullSolo attaches gear the operative's
+	-- gear list holds (account gear or the weapon owner's, gear_service.lua:250-262) in the slot: a skin
+	-- whose catalogue item fits the weapon (skin_fits), a trinket at the path the client attaches one at
+	-- for the weapon and its served skin (live_trinket_path). Every other override stays denied.
+	-- Returns the delta, the response and the notice, or nil and a reason without ids.
+	local gear_prefix = "/data/" .. account .. "/account/gear/"
+	local function weapon_override(path, body)
+		local uuid, field = path:sub(#gear_prefix + 1):match("^(" .. UUID .. ")/overrides/(.+)$")
+		local trinket_path = field and field:match("^attachments%.(.+)%.item$")
+		local slot_id = field == "slot_weapon_skin" and field or trinket_slot_of(trinket_path)
+		if not slot_id then return nil, "override not sold locally" end
+		local catalogue = data.master_items_download
+		local weapon = served_gear(uuid)
+		local master = weapon and catalogue[weapon.masterDataInstance.id]
+		if type(master) ~= "table" or type(master.weapon_template) ~= "string" then return nil, "not a weapon" end
+		if trinket_path and trinket_path ~= live_trinket_path(catalogue, weapon) then return nil, "not the trinket slot" end
+		local attached = ""
+		if body ~= nil then
+			local ref = type(body) == "table" and only_fields(body, { itemRef = true }) and body.itemRef
+			if type(ref) ~= "string" then return nil, "malformed body" end
+			local item = served_gear(ref)
+			if not item or not has_slot(item, slot_id)
+				or type(item.characterId) == "string" and item.characterId ~= weapon.characterId then
+				return nil, "unowned cosmetic"
+			end
+			if not trinket_path and not skin_fits(catalogue, weapon, item.masterDataInstance.id) then
+				return nil, "skin does not fit"
+			end
+			attached = item.masterDataInstance.id
+		end
+		local served = copy(weapon)
+		if trinket_path then dress_weapon(served, nil, { [trinket_path] = attached }) else dress_weapon(served, attached) end
+		served.uuid = uuid
+		return function(draft)
+			if trinket_path then
+				draft.weapon_trinkets = draft.weapon_trinkets or {}
+				draft.weapon_trinkets[uuid] = draft.weapon_trinkets[uuid] or {}
+				draft.weapon_trinkets[uuid][trinket_path] = attached
+			else
+				draft.weapon_skins = draft.weapon_skins or {}
+				draft.weapon_skins[uuid] = attached
+			end
+		end, { status = 200, body = { item = served } },
+			trinket_path and "FullSolo saved your weapon trinket" or "FullSolo saved your weapon skin"
+	end
 	local function purchase(body)
 		if not store.enabled then return nil, "save disabled" end
 		if type(body) ~= "table" then return nil, "malformed body" end
@@ -2025,6 +2510,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		local character = type(id) == "string" and operative(id)
 		if not character then return nil, "unknown operative" end
 		if body.storeName == "credits_store_bespoke_weapons_" .. character.archetype then return armoury_purchase(id, body) end
+		if cosmetics_store(body.storeName) then return cosmetic_purchase(id, body) end
 		return personal_purchase(id, body)
 	end
 
@@ -2664,7 +3150,24 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	-- 397-417 reads both after a claim); GET /data/<account>/account/traits/<category> serves the sticker
 	-- book's captured category (crafting.lua:62-73, sent without the sticker-book cache).
 	local trackstate_prefix = "/data/" .. account .. "/trackstate/"
+	-- hub_session.lua:35-39 GET /hub/config; the hub host reads body.circumstanceName as the hub's
+	-- circumstance (mechanism_hub.lua:172-179). Online the hub server syncs the name instead
+	-- (mechanism_hub.lua:43-47,399-409) and no capture holds this response; FullSolo answers with the name
+	-- FullSoloProbe recorded from that sync. The server's own answer is unobserved. A name the running game
+	-- has no template for (CircumstanceTemplates, network_lookup.lua:14,170) stays denied, so the hub keeps
+	-- its `default` fallback (mechanism_hub.lua:180-186).
+	local function hub_config()
+		local name = data.hub_circumstance and data.hub_circumstance.circumstance_name
+		if not name or not game_require then return nil end
+		local ok, templates = pcall(game_require, "scripts/settings/circumstance/circumstance_templates")
+		if not ok or type(templates) ~= "table" or type(templates[name]) ~= "table" then
+			log("DATA hub circumstance " .. name .. " has no circumstance template")
+			return nil
+		end
+		return { status = 200, body = { circumstanceName = name } }
+	end
 	local function derived_route(path)
+		if path == "/hub/config" then return hub_config() end
 		-- grudge_marks.lua:6-16 returns the response body. PacingManager's poll
 		-- (pacing_manager.lua:1338-1357) honors use_local and keeps the bundled rules
 		-- and templates; no live service configuration is reproduced here. It only asks
@@ -2797,6 +3300,92 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		return { status = 200, body = { character = character, _embedded = { items = items, progression = entry } } }
 	end
 
+	-- Havoc (issue #12; havoc.lua): the terminal's requests for an account the capture shows unlocked
+	-- (account core havoc_unlock_status, havoc_service.lua:133-198). The captured online Havoc state only
+	-- seeds the first order (Havoc.seed); it is never served as captured.
+	-- Paths: backend/havoc.lua:7-205,295-313 and backend/orders.lua:7-117 under /data/<account>/. Any other
+	-- Havoc request (synchronize, history, another week, personal mission reads) stays denied.
+	local havoc_prefix = "/data/" .. account .. "/"
+	local function havoc_ready()
+		if not havoc then return nil, "havoc unavailable" end
+		if not havoc.unlocked(data.account_core.data[1].value.havoc_unlock_status) then return nil, "havoc locked" end
+		if not store.enabled then return nil, "save disabled" end
+		return true
+	end
+	-- The saved state; with `first_order`, the first order is made and saved when there is none.
+	local function havoc_state(first_order)
+		local saved = store.state.havoc
+		if saved or not first_order then return saved end
+		local first, problem = havoc.start()
+		if not first then return nil, problem end
+		if not store:commit(function(draft) draft.havoc = copy(first) end) then return nil, "save write failed" end
+		log("HAVOC order created rank=" .. first.order.rank .. " charges=" .. first.order.charges .. " highest=" .. first.highest
+			.. " from=" .. havoc.seed.source)
+		return store.state.havoc
+	end
+	-- One table, so request() gains a single upvalue (LuaJIT allows 60 per function).
+	local havoc_routes = {}
+	-- The body of a Havoc GET, or nil and a reason; nil without a reason for a path that is not Havoc's.
+	function havoc_routes.get(path)
+		if type(path) ~= "string" or path:sub(1, #havoc_prefix) ~= havoc_prefix then return nil end
+		local rest = path:sub(#havoc_prefix + 1)
+		local week = rest:match("^havoc/status/([^/?]+)$")
+		local order_id = rest:match("^orders/(" .. UUID .. ")$")
+		if not (week or order_id or rest == "havoc/eligible" or rest == "havoc/latest" or rest == "havoc/summary"
+			or rest == "orders/type/havoc" or rest == "account/missions") then
+			return nil
+		end
+		local ready, problem = havoc_ready()
+		if not ready then return nil, problem end
+		-- havoc_service.lua:332-351: eligible sets the presence status Play requires (:355-381).
+		if rest == "havoc/eligible" then return { eligible = true } end
+		local saved
+		saved, problem = havoc_state(rest == "orders/type/havoc")
+		if problem then return nil, problem end
+		if rest == "havoc/latest" then return havoc.status(saved) end
+		if rest == "havoc/summary" then return havoc.summary(saved) end
+		if rest == "account/missions" then return { missions = havoc.ongoing(saved) } end
+		if rest == "orders/type/havoc" then return { orders = { havoc.served_order(saved) } } end
+		if week then
+			local status = havoc.status(saved)
+			if status.havocStatus.id ~= week then return nil, "other week" end
+			return status
+		end
+		-- orders.lua:7-19, read after a cancel (havoc_background_view.lua:141-146).
+		if not saved or saved.order.id ~= order_id then return nil, "unknown order" end
+		return { order = havoc.served_order(saved) }
+	end
+	-- A Havoc write: the next saved state, the response and the log label, or nil and a reason; nil without
+	-- a reason for a path that is not Havoc's. The activation's participants are not read (offline the
+	-- strike team is the player).
+	function havoc_routes.write(method, path)
+		if type(path) ~= "string" or path:sub(1, #havoc_prefix) ~= havoc_prefix then return nil end
+		local rest = path:sub(#havoc_prefix + 1)
+		local activate = method == "POST" and rest:match("^orders/(" .. UUID .. ")/activate$")
+		local cancel = method == "DELETE" and rest:match("^account/missions/(" .. UUID .. ")$")
+		local reject = method == "DELETE" and rest:match("^havoc/orders/(" .. UUID .. ")$")
+		if not (activate or cancel or reject) then return nil end
+		local ready, problem = havoc_ready()
+		if not ready then return nil, problem end
+		local saved = store.state.havoc
+		if not saved then return nil, "no order" end
+		local next_state, result
+		if activate then
+			next_state, result = havoc.activate(saved, activate)
+			if not next_state then return nil, result end
+			return next_state, { status = 200, body = { mission = result } },
+				"HAVOC activated rank=" .. saved.order.rank .. " charges=" .. next_state.order.charges
+		elseif cancel then
+			next_state, result = havoc.cancel(saved, cancel)
+			if not next_state then return nil, result end
+			return next_state, { status = 200, body = {} },
+				"HAVOC mission cancelled rank=" .. saved.order.rank .. " charges=" .. saved.order.charges
+		end
+		next_state, result = havoc.reject(saved, reject)
+		if not next_state then return nil, result end
+		return next_state, { status = 200, body = {} }, result
+	end
+
 	local single_progression = manifest.files["progression.json"].request_path .. "/character/"
 	local function request(path, options, url)
 		local method = options and options.method
@@ -2864,6 +3453,26 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, response, details,
 					blessing and "FullSolo saved your blessing purchase" or nil)
 			end
+			-- Weapon skins and trinkets (issue #14).
+			if not url and method == "PUT" and type(path) == "string" and path:sub(1, #gear_prefix) == gear_prefix then
+				if not store.enabled then return denied(method, path, "save disabled") end
+				local mutate, response, notice = weapon_override(path, options.body)
+				if not mutate then return denied(method, path, response) end
+				return save("REQUEST PUT " .. Router.display_path(path), mutate, response, nil, notice)
+			end
+			-- Havoc orders and missions (issue #12).
+			if not url then
+				local next_state, response, label = havoc_routes.write(method, path)
+				if next_state then
+					return save(label, function(draft) draft.havoc = copy(next_state) end, response)
+				elseif response then
+					local rejection = denied(method, path, response)
+					if response ~= "already_has_ongoing_mission" then return rejection end
+					-- havoc_service.lua:269 and havoc_play_view.lua:525-529 read this reason from the description.
+					return Promise.rejected({ code = 400, description = "FullSoloOffline denied " .. method .. " "
+						.. Router.display_path(path) .. " already_has_ongoing_mission" })
+				end
+			end
 			local mutate = not url and store.enabled and write(method, path, options.body)
 			if not mutate then return denied(method, path) end
 			return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, { status = 200, body = {} })
@@ -2898,6 +3507,38 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 			return Promise.resolved(response)
 		end
+		-- The hub's mission board (issue #12): the board missions.lua generates for the current rotation.
+		-- mission_board.lua:188-196 also reads headers["server-time"] and the cache-control max-age
+		-- (backend_utilities.lua:285-311); the view refetches at refreshAt (mission_board_view_logic.lua:111-145).
+		if not url and missions and (path == "/mission-board" or path == "/mission-board/rewards" or path == "/mission-event") then
+			local state = select(1, caller_state())
+			if path == "/mission-board/rewards" then
+				-- Bonus multipliers: mission_board_view_logic.lua:160-179 shows a value above 1 as a bonus, and
+				-- its init closes the view when this fails (:76-80,991-1001). FullSolo pays no bonus.
+				log("REQUEST GET /mission-board/rewards served state=" .. state .. " (no bonus)")
+				return Promise.resolved({ status = 200, body = { missions = { credits = 1, xp = 1, plasteel = 1, diamantine = 1 } } })
+			elseif path == "/mission-event" then
+				-- mission_happenings.lua:16-20 returns body.event; without one the board shows no event
+				-- (mission_board_service.lua:28-33). FullSolo runs no events.
+				log("REQUEST GET /mission-event served state=" .. state .. " (no event)")
+				return Promise.resolved({ status = 200, body = {} })
+			end
+			local board, index, expires_s = missions.board()
+			if not board then return denied(method, path, index) end
+			log("REQUEST GET /mission-board served state=" .. state .. " generated rotation=" .. index .. " missions=" .. #board.missions)
+			return Promise.resolved({ status = 200, body = board,
+				headers = { ["server-time"] = string.format("%d", missions.now()), ["cache-control"] = "max-age=" .. expires_s } })
+		end
+		-- Havoc (issue #12): see havoc_routes.get.
+		if not url then
+			local body, problem = havoc_routes.get(path)
+			if body then
+				log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+				return Promise.resolved({ status = 200, body = body })
+			elseif problem then
+				return denied(method, path, problem)
+			end
+		end
 		if not url and type(path) == "string" and path:sub(1, #rewards_prefix) == rewards_prefix then
 			local response = reward_bundles(path)
 			if not response then return denied(method, path) end
@@ -2914,6 +3555,13 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if contract_owner then return contract_get(path, contract_owner, contract_rest) end
 		local owner
 		if not url then owner = Router.character_id(path) end
+		local cosmetics_name = owner and operative(owner) and path:match("^/store/storefront/([%w_]+)%?")
+		if cosmetics_store(cosmetics_name) then
+			local body, problem = cosmetics_storefront(owner, cosmetics_name, path)
+			if not body then return denied(method, path, problem) end
+			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+			return Promise.resolved({ status = 200, body = body })
+		end
 		if owner and created(owner) then
 			local store_name = path:match("^/store/storefront/([%w_]+)%?")
 			local response, problem
@@ -2996,9 +3644,11 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
+		-- board: missions.lua's reward of the board entry the mission was started from ({ credits, xp, label }),
+		-- paid instead of the challenge medians; nil for missions started elsewhere (SoloPlay's menu).
 		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides }, mastery = { ... } }
 		-- for the end-of-round cards and the tier claims (early.lua).
-		mission_complete = function(mission, result, challenge, materials)
+		mission_complete = function(mission, result, challenge, materials, board)
 			if rewarded[mission] then
 				log("REWARD skipped (already applied)")
 				return
@@ -3014,8 +3664,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			local level = math.min(math.max(math.floor(challenge), 1), #REWARD_CREDITS)
 			local id = selection()
-			local xp = REWARD_XP[level]
-			local amounts = { credits = REWARD_CREDITS[level], plasteel = materials.plasteel, diamantine = materials.diamantine }
+			local xp = board and board.xp or REWARD_XP[level]
+			local amounts = { credits = board and board.credits or REWARD_CREDITS[level], plasteel = materials.plasteel,
+				diamantine = materials.diamantine }
 			-- FullSolo's mastery rule, not the server's (its mastery xp per mission is unobserved): the mastery
 			-- track of each weapon the operative holds in slot_primary and slot_secondary gains the operative's
 			-- mission xp, up to the track's last tier. Claimed tiers stay; early.lua claims the tiers reached.
@@ -3117,7 +3768,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				return
 			end
 			log("REWARD won challenge=" .. tostring(challenge) .. " credits=+" .. granted.credits .. " xp=+" .. xp
-				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine)
+				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine
+				.. (board and " board " .. board.label or ""))
 			if #mastery > 0 then log("REWARD mastery tracks=" .. #mastery .. " xp=+" .. xp) end
 			local result_drop
 			if drop then
@@ -3145,6 +3797,34 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			if drop then gains[#gains + 1] = "a weapon" end
 			notify("FullSolo saved the mission reward: " .. table.concat(gains, ", "))
 			return { drop = result_drop, mastery = mastery }
+		end,
+		-- Havoc (issue #12): the mechanism context of the activated Havoc mission `mission_id`, or nil.
+		-- early.lua starts it locally when the play view hands the id to the party's matchmaking.
+		havoc_mission = function(mission_id)
+			if not havoc or not store.enabled then return nil end
+			return havoc.context(store.state.havoc, mission_id)
+		end,
+		-- The end of the local Havoc mission `mission_id`: FullSolo's rank rule (havoc.lua havoc.finish),
+		-- saved once. Its credits and xp are mission_complete's (the challenge medians). True when saved.
+		havoc_complete = function(mission_id, result)
+			local saved = havoc and store.enabled and store.state.havoc
+			if not saved then
+				log("HAVOC result skipped (" .. (not havoc and "havoc unavailable" or not store.enabled and "save disabled" or "no order") .. ")")
+				return
+			end
+			local next_state, label = havoc.finish(saved, mission_id, result == "won")
+			if not next_state then
+				log("HAVOC result skipped (" .. label .. ")")
+				return
+			end
+			if not store:commit(function(draft) draft.havoc = copy(next_state) end) then
+				log("HAVOC result failed (save write failed)")
+				notify("FullSolo could not save your Havoc rank")
+				return
+			end
+			log(label)
+			notify("FullSolo saved your Havoc order: rank " .. next_state.order.rank .. ", charges " .. next_state.order.charges)
+			return true
 		end,
 	}
 end

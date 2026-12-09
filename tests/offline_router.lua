@@ -325,6 +325,40 @@ rejected(put(saved_backend, character_path .. character_id .. "/data/statistics"
 	"unlisted character data accepted")
 rejected(saved_backend:url_request(catalogue, { method = "PUT", body = {} }), "URL write accepted")
 check(store.generation == generation, "denied write changed the save")
+-- state_title.lua:235-237,294-296,342-344 (53cc427f) accept through account.lua:108-117 PUT .../account/data/legal
+-- {data={<field>=count}}; account.lua:131-145 reads the merged entry back. Kept in the save, over the capture.
+do
+	local legal_url = "/fixture/account_legal"
+	local function served_legal() return served(legal_url).data[1].value end
+	check(served_legal().eula == nil, "EULA accepted before the player accepted it")
+	check(put(saved_backend, legal_url, { data = { eula = 1 } }).state == "fulfilled" and store.state.legal.eula == 1,
+		"EULA acceptance not saved")
+	check(served_legal().eula == 1 and served_legal().privacy_policy == 1, "saved EULA not merged into the captured entry")
+	check(data.account_legal.data[1].value.eula == nil, "EULA acceptance mutated the dataset")
+	check(put(saved_backend, legal_url, { data = { cross_play_support = 1 } }).state == "fulfilled"
+		and served_legal().eula == 1 and served_legal().cross_play_support == 1, "second acceptance dropped the first")
+	generation = store.generation
+	for _, body in ipairs({ { data = { eula = 0 } }, { data = { eula = "1" } }, { data = { eula = 1.5 } }, { data = {} },
+		{ data = { rename = 1 } }, { data = { eula = 1 }, extra = true }, { eula = 1 }, "eula" }) do
+		rejected(put(saved_backend, legal_url, body), "invalid legal acceptance accepted")
+	end
+	rejected(saved_backend:title_request(legal_url, { method = "POST", body = { data = { eula = 1 } } }), "legal POST accepted")
+	check(store.generation == generation, "invalid legal acceptance changed the save")
+	check(not Router.validate_state(data, { legal = { eula = -1 } }) and not Router.validate_state(data, { legal = {} })
+		and not Router.validate_state(data, { legal = { other = 1 } }) and Router.validate_state(data, { legal = { eula = 2 } }),
+		"saved legal acceptance not validated")
+	-- After a restart the saved acceptance is still served, so the popup does not return.
+	local reloaded_store = mock_store(true)
+	reloaded_store.state = Router.copy(store.state)
+	local reloaded_backend = {}
+	Router.install(reloaded_backend, Router.new(data, manifest, Promise, log, caller_state, reloaded_store))
+	local reloaded_legal = reloaded_backend:title_request(legal_url)
+	check(reloaded_legal.state == "fulfilled" and reloaded_legal.value.body.data[1].value.eula == 1,
+		"saved EULA acceptance not served after a reload")
+	-- A disabled store keeps the legal write denied.
+	rejected(put(backend, legal_url, { data = { eula = 1 } }), "disabled store accepted the EULA")
+	check(backend:title_request(legal_url).value.body.data[1].value.eula == nil, "denied EULA served")
+end
 -- Reward hook: FullSolo amounts once per mission; nothing on a loss.
 local function has_log(line)
 	for _, entry in ipairs(logs) do
@@ -498,9 +532,9 @@ local logged = #logs
 rejected(buy(rotated_backend, "credits_store_veteran", "offer-1", 11), "new rotation offer bought twice")
 check(logs[logged + 1] and logs[logged + 1]:find("denied (already purchased)", 1, true),
 	"second purchase not refused as already purchased")
--- A historic item keeps the shape a purchase wrote: known operative, catalogue item, slots.
+-- A historic item keeps the shape a purchase wrote: known operative, slots. Its master may be one a later
+-- catalogue lacks (issue #4, below).
 for _, tamper in ipairs({
-	function(entry) entry.masterDataInstance.id = "unknown" end,
 	function(entry) entry.characterId = foreign_id end,
 	function(entry) entry.characterId = nil end,
 	function(entry) entry.slots = { 1 } end,
@@ -521,6 +555,85 @@ end
 local random_purchase = Router.copy(store.state)
 random_purchase.purchased_offers["offer-random"] = true
 check(Router.validate_state(data, random_purchase), "purchased id of an unsellable offer refused")
+
+-- Issue #4: a game patch removes an item that captured gear, an equipped captured slot and saved purchased
+-- gear use. The save stays valid and unchanged, startup succeeds, the item is reported once, the gear is not
+-- served, and a catalogue holding the item again serves it again.
+do
+	local function same(a, b)
+		if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+		for key, value in pairs(a) do
+			if not same(value, b[key]) then return false end
+		end
+		for key in pairs(b) do
+			if a[key] == nil then return false end
+		end
+		return true
+	end
+	local patched = Router.copy(rotated)
+	patched.master_items_download.weapon = nil
+	patched.master_items_download.kept = { name = "kept", item_type = "WEAPON", slots = { "slot_secondary" } }
+	patched.gear_page_a._embedded.items[2].masterDataInstance.id = "kept"
+	local saved_before = Router.copy(store.state)
+	check(saved_before.gear_added["gear-new"], "issue #4 fixture changed")
+	check(Router.validate(patched, manifest), "dataset whose catalogue lacks an equipped item refused")
+	check(Router.validate_state(patched, saved_before), "save holding gear whose item the catalogue lacks refused")
+	local patched_store = mock_store(true, patched)
+	patched_store.state = Router.copy(saved_before)
+	local logs_before = #logs
+	local patched_router = Router.new(patched, manifest, Promise, log, caller_state, patched_store)
+	check(patched_router ~= nil, "startup refused for a catalogue lacking an item")
+	assert(patched_router)
+	local reports = {}
+	for index = logs_before + 1, #logs do
+		if logs[index]:find("GEAR unavailable", 1, true) then reports[#reports + 1] = logs[index] end
+	end
+	check(#reports == 1 and reports[1] == "GEAR unavailable master=weapon items=4 (catalogue lacks it; kept in the save, not served)",
+		"missing item not reported once with its gear count")
+	local patched_backend = {}
+	Router.install(patched_backend, patched_router)
+	local function page_uuids(target, path)
+		local uuids = {}
+		for _, gear in ipairs(target:title_request(path).value.body._embedded.items) do uuids[gear.uuid] = true end
+		return uuids
+	end
+	local function fetched_uuids(target)
+		local response = target:title_request(character_path .. character_id .. "?includeInventoryDetails=true&includeProgressionDetails=true")
+		local uuids = {}
+		for _, gear in ipairs(response.value.body._embedded.items) do uuids[gear.uuid] = true end
+		return uuids, response.value.body.character.inventory
+	end
+	local first_uuids, last_uuids = page_uuids(patched_backend, first_page), page_uuids(patched_backend, next_page)
+	check(first_uuids["gear-3"] and not first_uuids["gear-1"] and not last_uuids["gear-2"] and not last_uuids["gear-4"]
+		and not last_uuids["gear-new"], "gear whose item the catalogue lacks served in the gear pages")
+	local patched_characters = patched_backend:title_request("/fixture/characters").value.body.characters
+	check(patched_characters[1].inventory.slot_primary == "gear-new" and patched_characters[1].inventory.slot_secondary == "gear-3"
+		and patched_characters[2].inventory.slot_primary == "gear-2",
+		"equipped slots of gear whose item the catalogue lacks changed")
+	-- The mission host's fetch lacks the gear, so the client takes the slot's fallback (profile_utils.lua:118-126).
+	local fetched_gear, fetched_inventory = fetched_uuids(patched_backend)
+	check(fetched_gear["gear-3"] and not fetched_gear["gear-new"] and fetched_inventory.slot_primary == "gear-new",
+		"operative fetch served gear whose item the catalogue lacks")
+	rejected(put(patched_backend, inventory_path, { { instanceId = "gear-1", slotId = "slot_primary" } }),
+		"gear whose item the catalogue lacks equipped")
+	check(patched_store.generation == 0 and same(patched_store.state, saved_before), "missing item changed the save")
+	local restored = Router.copy(patched)
+	restored.master_items_download.weapon = Router.copy(data.master_items_download.weapon)
+	local restored_store = mock_store(true, restored)
+	restored_store.state = Router.copy(saved_before)
+	logs_before = #logs
+	local restored_router = Router.new(restored, manifest, Promise, log, caller_state, restored_store)
+	assert(restored_router)
+	for index = logs_before + 1, #logs do
+		check(not logs[index]:find("GEAR unavailable", 1, true), "restored item still reported missing")
+	end
+	local restored_backend = {}
+	Router.install(restored_backend, restored_router)
+	first_uuids, last_uuids = page_uuids(restored_backend, first_page), page_uuids(restored_backend, next_page)
+	fetched_gear = fetched_uuids(restored_backend)
+	check(first_uuids["gear-1"] and last_uuids["gear-2"] and last_uuids["gear-4"] and last_uuids["gear-new"]
+		and fetched_gear["gear-new"], "gear not served again once the catalogue holds its item")
+end
 
 -- A foreign entity URL present in a manifest must still fail, not become a wildcard identity.
 local foreign_manifest = Router.copy(manifest)
@@ -671,6 +784,36 @@ check(loaded.campaigns == nil and Router.validate(loaded, loaded_manifest), "dat
 local plain = Router.new(loaded, loaded_manifest, Promise, log, caller_state, mock_store(false))
 assert(plain)
 rejected(plain:title_request("/data/campaigns"), "uncaptured campaigns served")
+-- GET /hub/config (hub_session.lua:35-39): the hub host reads body.circumstanceName (mechanism_hub.lua:172-179).
+-- Online the hub server syncs the name instead (mechanism_hub.lua:399-409); FullSoloProbe records that sync
+-- as hub_circumstance (issue #22). Without a recorded name the request stays denied.
+rejected(plain:title_request("/hub/config"), "hub config served without a recorded circumstance")
+-- circumstance_templates.lua keys its templates by name (hub_skulls_circumstance_template.lua:4 at 53cc427f).
+local function hub_require(path)
+	local tables = { ["scripts/settings/circumstance/circumstance_templates"] = { default = {}, hub_skulls = {} } }
+	return assert(tables[path], path)
+end
+local function hub_router(name, kind)
+	local source, source_manifest = Router.copy(data), Router.copy(manifest)
+	source.hub_circumstance = { circumstance_name = name }
+	source_manifest.files["hub_circumstance.json"] = { kind = kind or "sync", label = "MechanismHub.rpc_sync_mechanism_data_hub" }
+	local hub_data, hub_manifest = Router.load(reader(source, source_manifest))
+	return Router.new(hub_data, hub_manifest, Promise, log, caller_state, mock_store(false), nil, nil, hub_require)
+end
+local hub = hub_router("hub_skulls")
+check(hub ~= nil, "dataset with a recorded hub circumstance refused")
+assert(hub)
+local hub_config = hub:title_request("/hub/config")
+check(hub_config.state == "fulfilled" and hub_config.value.status == 200
+	and hub_config.value.body.circumstanceName == "hub_skulls", "recorded hub circumstance not served")
+check(has_log("REQUEST GET /hub/config served state=StateTitle"), "served hub config not logged")
+rejected(hub:title_request("/hub/config?x=1"), "hub config with a query served")
+-- A name the running game has no template for would load an unknown circumstance; it stays denied.
+local retired = hub_router("retired_event")
+assert(retired)
+rejected(retired:title_request("/hub/config"), "hub circumstance without a template served")
+check(has_log("DATA hub circumstance retired_event has no circumstance template"), "unknown hub circumstance not logged")
+check(hub_router("hub_skulls", "http") == nil, "hub circumstance without its sync source accepted")
 -- Leveling along a synthetic cumulative curve (progression.lua:12-16; end_view.lua:1227-1237). The
 -- second operative has no captured entry, as a newly created one (profile_utils.lua:80-82).
 local function curve_dataset(needed)
@@ -968,6 +1111,14 @@ for name, methods in pairs(guards) do
 end
 -- state_title.lua:441-527,632-641: original return values and sync flag are preserved.
 CLASSES.StateTitle = { update = function() return "preserved", 17 end }
+-- state_title.lua:51-63 at 53cc427f: the start check. connected() answers as the native Steam.connected does.
+local steam_native = { online = false, stock_checks = 0 }
+steam_native.connected = function() return steam_native.online end
+CLASSES.StateTitle._check_start_requirements = function()
+	steam_native.stock_checks = steam_native.stock_checks + 1
+	return "stock"
+end
+Steam = { connected = steam_native.connected } -- luacheck: ignore 121
 local backend_class = {}
 for _, method in ipairs({ "authenticate", "title_request", "url_request", "send_telemetry_events",
 	"authenticated", "account_id", "update", "sync_time" }) do
@@ -992,6 +1143,12 @@ package.loaded["scripts/foundation/managers/backend/backend_manager"] = backend_
 package.loaded["scripts/managers/data_service/services/account_service"] = account_class
 package.loaded["scripts/backend/account"] = account_client
 package.loaded["scripts/managers/multiplayer/multiplayer_session_manager"] = session_class
+-- Board and Havoc hook targets: mission_board_service.lua:71-73; party_immaterium_manager.lua:1091-1103,1275-1293;
+-- backend/havoc.lua:213-219 (refresh_settings resolves the settings with min_participants).
+package.loaded["scripts/managers/data_service/services/mission_board_service"] = { start_mission = original_producer }
+CLASSES.PartyImmateriumManager.are_all_members_in_hub = function() return false end
+CLASSES.PartyImmateriumManager.wanted_mission_selected = original_producer
+package.loaded["scripts/backend/havoc"] = { refresh_settings = function() return Promise.resolved({ min_participants = 2 }) end }
 -- game_mode_coop_complete_objective.lua:153-161: the original still runs after the reward.
 local completed = {}
 local game_mode_class = { _gamemode_complete = function(_, mission_result) completed[#completed + 1] = mission_result end }
@@ -1029,7 +1186,9 @@ Mods = { lua = { debug = debug, io = { open = function(path)
 	return { read = function() return filename end, close = function() end }
 end } }, file = { dofile = function(path)
 	return path:match("/save$") and Save or path:match("/creation$") and Creation
-		or path:match("/stores$") and dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/stores.lua") or Router
+		or path:match("/stores$") and dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/stores.lua")
+		or path:match("/missions$") and dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/missions.lua")
+		or path:match("/havoc$") and dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/havoc.lua") or Router
 end } }
 -- Global cjson.decode: backend_manager.lua:244. Decoder mock maps synthetic filenames.
 cjson = { decode = function(filename)
@@ -1046,6 +1205,16 @@ check(producer_calls == 0, "disabled producer called its original")
 check(account_class.signin ~= original_producer, "local sign-in orchestration not installed")
 local title_result, title_param = CLASSES.StateTitle.update({ _backend_data_synced = false }, 0.01, 1)
 check(title_result == "preserved" and title_param == 17, "title observation changed return values")
+-- Steam offline: the title continues to the local sign-in; online the stock check runs.
+check(CLASSES.StateTitle._check_start_requirements({}, true) == true and steam_native.stock_checks == 0
+	and has_log("[FullSoloOffline] STEAM offline; title continues without the Steam connection check is_booting=true"),
+	"Steam offline stopped the title")
+steam_native.online = true
+check(CLASSES.StateTitle._check_start_requirements({}, false) == "stock" and steam_native.stock_checks == 1,
+	"Steam online skipped the stock start check")
+steam_native.online = false
+-- The legal check reads the native answer: early.lua leaves Steam.connected alone.
+check(Steam.connected == steam_native.connected, "early.lua wrapped Steam.connected")
 backend_class:update(0.01, 1)
 backend_class:sync_time(1)
 rejected(backend_class:send_telemetry_events({}), "telemetry transport accepted")

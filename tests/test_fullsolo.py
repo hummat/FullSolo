@@ -153,6 +153,25 @@ class GameFolder(unittest.TestCase):
         self.assertEqual(read(self.data / "manifest.json"), manifest)
         self.assertTrue((self.save / "slot-a.json").is_file(), "offline touched the existing save")
 
+    def test_rebuild_reports_saved_gear_whose_item_the_new_game_data_lacks(self):
+        # Issue #4: a patch dropped an item saved gear uses; the build installs and names it, the save stays.
+        self.online()
+        _, base = self.write_capture("old")
+        fullsolo.offline(self.mods)
+        gear = {"characterId": ACCOUNT, "slots": ["slot_primary"], "masterDataInstance": {"id": "removed_item"}}
+        slot = self.save / "slot-a.json"
+        slot.write_text(json.dumps({"capture_sha256": base, "generation": 1, "state": {"gear_added": {"g1": gear}}}),
+                        encoding="utf-8")
+        saved = slot.read_bytes()
+        self.write_capture("new")
+        self.out.seek(0)
+        self.out.truncate()
+        fullsolo.build(self.mods, None, False)
+        self.assertEqual(read(self.data / "game_settings.json")["tag"], "new", "the build did not install")
+        self.assertIn("The game data lacks 1 item(s) that 1 owned gear item(s) use", self.out.getvalue())
+        self.assertIn("removed_item (1)", self.out.getvalue())
+        self.assertEqual(slot.read_bytes(), saved, "the build changed the save")
+
     def test_offline_keeps_the_installed_data_when_the_recording_is_unusable(self):
         self.online()
         _, base = self.write_capture("old")

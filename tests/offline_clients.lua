@@ -645,6 +645,54 @@ barbered = profile(dauntless_id).character or {}
 check(barbered.body_build == "muscular" and barbered.character_height == 1.05, "body build or height lost on reload")
 check(Router.validate_state(data, store.state, creation), "saved state refused")
 
+-- Havoc (issue #12): the game's havoc.lua and orders.lua clients against the router with havoc.lua's object,
+-- for an account whose core data shows Havoc unlocked (havoc_service.lua:7,142,195-198). summary reads the
+-- service's default cadence status (backend/havoc.lua:83; havoc_service.lua:57-66).
+local Havoc = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/havoc.lua")
+Managers.data_service = { havoc = require("scripts/managers/data_service/services/havoc_service") }
+data.account_core.data[1].value.havoc_unlock_status = 2
+data.havoc_settings = { minPrivateParticipants = 2, rankSystem = { charges = 3, maxRank = 40, startingRank = 1,
+	basePromotionRate = 1, baseDemotionRate = 1, gapBasedPromotionRateMultiplier = { { minGap = 0, maxGap = 100, rateMultiplier = 1 } } } }
+local havoc_tables = {
+	["scripts/settings/mission/mission_templates"] = { map_a = {} },
+	["scripts/settings/circumstance/circumstance_templates"] = { mutator_havoc_tougher_skin = { ui = {} } },
+}
+local havoc = assert(Havoc.new(function(path) return assert(havoc_tables[path], path) end, data.havoc_settings,
+	function(rank) return string.format("map_a;%d;default;mixed;mutator_havoc_tougher_skin;7.1;3;3", rank) end,
+	function() return now end, new_id))
+store = assert(Save.open(mock_io, { encode = encode, decode = decode }, dir, binding,
+	function(state) return Router.validate_state(data, state, creation, havoc) end, log))
+router = assert(Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require, nil, nil, havoc))
+Router.install(backend, router)
+local havoc_client, orders_client = require("scripts/backend/havoc"):new(), require("scripts/backend/orders"):new()
+check((resolved(havoc_client:eligible(), "havoc eligible") or {}).eligible == true, "havoc eligibility not read")
+local havoc_latest = resolved(havoc_client:latest(), "havoc latest") or {}
+check(havoc_latest.id and havoc_latest.is_active and not havoc_latest.is_rewarded and havoc_latest.rank == 1
+	and havoc_latest.end_time > now / 1000, "havoc week not read")
+local havoc_orders = resolved(orders_client:orders_by_order_type("havoc"), "havoc orders") or {}
+local havoc_order = havoc_orders[1] or { data = {}, blueprint = { template = {}, flags = {} } }
+check(havoc_order.data.rank == 1 and havoc_order.charges == 3 and havoc_order.blueprint.template.id == "map_a"
+	and havoc_order.blueprint.flags["havoc-circ-mutator_havoc_tougher_skin"], "havoc order not read")
+local havoc_week = resolved(havoc_client:status_by_id(havoc_latest.id), "havoc week status") or {}
+check(havoc_week.havoc_stats and havoc_week.havoc_stats.rank.week == 0, "havoc week status not read")
+local havoc_summary = resolved(havoc_client:summary(), "havoc summary") or { cadence_status = {} }
+check(havoc_summary.cadence_status.active == true and havoc_summary.current_order
+	and havoc_summary.current_order.id == havoc_order.id, "havoc summary not read")
+local havoc_mission = resolved(orders_client:activate_order_by_id(havoc_order.id, { { accountId = account_id } }), "havoc activation") or {}
+check(havoc_mission.id and (resolved(orders_client:check_ongoing_missions(), "havoc missions") or {})[1].id == havoc_mission.id,
+	"activated havoc mission not read")
+check(rejected(orders_client:activate_order_by_id(havoc_order.id, {})), "second havoc activation accepted")
+check(router.havoc_mission(havoc_mission.id).havoc_data == store.state.havoc.order.data, "havoc mission context")
+check(resolved(havoc_client:delete_personal_mission(havoc_mission.id), "havoc cancel") ~= nil
+	and resolved(orders_client:order_by_id(havoc_order.id), "havoc order by id").body.order.charges == 2, "havoc cancel not read")
+check(resolved(havoc_client:reject_order(havoc_order.id), "havoc revoke") ~= nil
+	and (resolved(orders_client:orders_by_order_type("havoc"), "havoc orders after revoke") or {})[1].id ~= havoc_order.id,
+	"havoc revoke not read")
+-- Requests FullSolo cannot answer stay denied.
+check(rejected(havoc_client:sync()) and rejected(havoc_client:fetch_paged_history(havoc_latest.id, 2)),
+	"havoc synchronize or history served")
+check(Router.validate_state(data, store.state, creation, havoc), "saved havoc state refused")
+
 if failures > 0 then
 	for _, line in ipairs(engine_logs) do io.stderr:write("LOG ", line, "\n") end
 	io.stderr:write(failures, " failure(s)\n")

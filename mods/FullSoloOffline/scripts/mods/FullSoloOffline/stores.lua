@@ -128,6 +128,8 @@ local function generator(seed)
 	end
 	return rng
 end
+-- The same generator for missions.lua's board rotations.
+Stores.generator = generator
 
 -- A generated id as a version 4 UUID, the only form the client takes for a gear id: math.is_uuid
 -- (math.lua:723-731) wants version digit 4 and variant digit 8-b, and the inventory drops any other gear

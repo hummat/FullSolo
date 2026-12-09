@@ -55,6 +55,11 @@ HTTP_ENTRIES = {
     "/data/<id>/trackstate": "track_states",
     "/tracks/<id>": "track",
     "/data/<id>/trackstate/<id>": "track_state",
+    # The account's online Havoc state (backend/havoc.lua:7-127, orders.lua:21-39); FullSoloOffline seeds
+    # its first Havoc order from it (havoc.lua Havoc.seed). status/<week> is mapped below.
+    "/data/<id>/havoc/latest": "havoc_latest",
+    "/data/<id>/havoc/summary": "havoc_summary",
+    "/data/<id>/orders/type/havoc": "havoc_orders",
 }
 PROMISE_ENTRIES = {
     "BackendManager.authenticate": "authentication",
@@ -67,6 +72,16 @@ DUMP_ENTRIES = {
     "master_items": "master_items",
     "local_player_profile": "local_player_profile",
 }
+# Values the probe reads from game state a server sent over the network, not over HTTP. The hub
+# server syncs the hub circumstance (mechanism_hub.lua:43-47,399-409); FullSoloProbe records it as
+# {"circumstance_name": <name>} and the adapter answers GET /hub/config with it (issue #22).
+SYNC_ENTRIES = {
+    "MechanismHub.rpc_sync_mechanism_data_hub": "hub_circumstance",
+}
+CIRCUMSTANCE = re.compile(r"[a-z0-9_]+")
+# GET /data/<account>/havoc/status/<week> (backend/havoc.lua:164-184); the week id has the captured
+# havocStatus.id form "<year>W<week>". One file, the newest record: the probe reads the latest week's.
+HAVOC_STATUS = re.compile(r"/data/<id>/havoc/status/\d{4}W\d{2}")
 
 
 def character_id(url: SplitResult) -> str | None:
@@ -86,6 +101,12 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
     data = record.get("data")
     if kind == "dump" and label in DUMP_ENTRIES and isinstance(data, dict):
         return DUMP_ENTRIES[label], label, data
+    if kind == "sync" and label in SYNC_ENTRIES:
+        # Circumstance template names are lower-case identifiers (circumstance_templates.lua).
+        name = data.get("circumstance_name") if isinstance(data, dict) else None
+        if isinstance(name, str) and CIRCUMSTANCE.fullmatch(name):
+            return SYNC_ENTRIES[label], label, {"circumstance_name": name}
+        return None
     if not isinstance(data, dict) or data.get("ok") is not True:
         return None
     value = data.get("value")
@@ -123,6 +144,8 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
     storefront = STOREFRONT.fullmatch(url.path)
     if storefront:
         entry = "storefront_" + storefront.group(1)
+    if HAVOC_STATUS.fullmatch(path):
+        entry = "havoc_status"
     # GET /tracks/<id> and /data/<account>/trackstate/<id> (tracks.lua:18-52) end in a track id,
     # not an operative's: one file per track, <entry>_<track uuid>.json. An underscore, because the
     # adapter reads "<entry>.<uuid>" as a per-operative entry.

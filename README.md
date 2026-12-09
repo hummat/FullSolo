@@ -23,7 +23,7 @@ Automated runs with the game's network blocked and one played session have shown
 
 One mission has been played by hand offline so far; the others ran under an autopilot. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. A mission from the board also pays its circumstance and side-mission bonuses. These amounts and the Havoc ranks follow FullSolo's own rules, since Fatshark's aren't public.
 
-Still missing: a start with Steam in offline mode is untested ([#13](https://github.com/hummat/FullSolo/issues/13)), Havoc pays no weekly rewards, the Commissary sells nothing, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics ([#9](https://github.com/hummat/FullSolo/issues/9)). The game sometimes hangs when it quits ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process (in the Task Manager on Windows).
+Still missing: Havoc pays no weekly rewards, the Commissary sells nothing, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics ([#9](https://github.com/hummat/FullSolo/issues/9)). The game sometimes hangs when it quits ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process (in the Task Manager on Windows).
 
 ## Requirements
 
@@ -49,7 +49,7 @@ Both find Darktide in your Steam libraries. If they can't, the window says so: a
 1. Run `Play online.bat` (Linux: `online`). Since no offline data is installed yet, it installs the FullSoloProbe mod, which records your account on the next start, and puts it first in `mods/mod_load_order.txt`.
 2. Start Darktide from Steam as usual, online, and wait a few seconds once the operative selection has loaded. Besides recording what the game loads anyway, the probe asks Fatshark's servers, through the game's own code, for the data your operative views and the vendors show, such as weapon mastery and penances. It only reads. Then quit through the game's menu, and the probe writes your account data to a file in `mods/FullSoloProbe`.
 3. Run `Play offline.bat` (Linux: `offline`). It turns that recording into offline data, installs the FullSoloOffline mod with it, puts FullSoloOffline and Solo Play first in the load order and creates your local save in `mods/FullSoloSave`.
-4. Start Darktide from Steam. Keep Steam online, since a start with Steam in offline mode is untested; FullSolo answers the game's requests to Fatshark's servers.
+4. Start Darktide from Steam. Steam can be online or in its offline mode, since FullSolo answers the game's requests to Fatshark's servers itself. With Steam offline, the game asks you once to accept its EULA, and FullSolo keeps your answer. Steam's offline mode has been tested once, on Linux.
 
 If the game closed before the operative selection had loaded, the recording is incomplete and `offline` says so. Run `online` again and repeat step 2.
 

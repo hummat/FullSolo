@@ -248,7 +248,7 @@ entry("storefront_" .. bespoke .. "." .. veteran_id, "/store/storefront/" .. bes
 	.. "&accountId=" .. account_id, { name = bespoke, catalog = { id = "catalog-bespoke" }, personal = {}, public = {
 		bespoke_offer("shivs", "starter-random", 9200) } })
 
--- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed, name_input),
+-- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed; name_limits at 53cc427f),
 -- weapon_unlock_settings.lua:14-25, weapon template base_stats, rank_settings.lua:17-68,
 -- player_progression_unlocks.lua:10 and rarity_settings.lua (perk and trait counts, indices 0-6).
 -- body_builds as 53cc427f lists them (veteran_archetype.lua:50-52, dauntless_archetype.lua:55-58).
@@ -269,7 +269,7 @@ for index, counts in pairs({ [0] = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 1, 0, 0, 1 
 end
 local game_tables = {
 	["scripts/settings/archetype/archetypes"] = {
-		veteran = { breed = "human", name_input = { max_length = 8 }, body_builds = { "standard" } },
+		veteran = { breed = "human", name_limits = { max_length = 8 }, body_builds = { "standard" } },
 		dauntless = { body_builds = { "standard", "muscular" } },
 	},
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = unlocks,

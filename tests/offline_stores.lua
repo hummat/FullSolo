@@ -119,7 +119,7 @@ entry("storefront_" .. bespoke .. "." .. veteran_id, "/store/storefront/" .. bes
 	.. "&accountId=" .. account_id, { name = bespoke, catalog = { id = "catalog-bespoke" }, personal = {}, public = {
 		bespoke_offer("shivs", "starter-random", 9200), bespoke_offer("chainsword", "late-random", 11600) } })
 
--- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed, name_input),
+-- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed; name_limits at 53cc427f),
 -- weapon_unlock_settings.lua:14-25, weapon template base_stats, rank_settings.lua:17-68 and
 -- player_progression_unlocks.lua:10.
 local unlocks = { veteran = {} }
@@ -134,7 +134,7 @@ for rank, ratings in ipairs({ { 10, 10, 25, 25 }, { 15, 15, 35, 35 }, { 20, 20, 
 		trait_rating = { weapon = ratings[3], gadget = ratings[4] } }
 end
 local game_tables = {
-	["scripts/settings/archetype/archetypes"] = { veteran = { breed = "human", name_input = { max_length = 8 } } },
+	["scripts/settings/archetype/archetypes"] = { veteran = { breed = "human", name_limits = { max_length = 8 } } },
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = unlocks,
 	["scripts/settings/equipment/weapon_templates/weapon_templates"] = templates,
 	["scripts/settings/item/rank_settings"] = ranks,

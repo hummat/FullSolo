@@ -191,19 +191,19 @@ function Creation.new(require, new_id)
 	local creation = { check = Creation.check, decode_name = Creation.decode_name }
 
 	-- Settings of one archetype, or nil and a reason. archetypes.lua:6-21 keys archetypes by name;
-	-- each has breed and name_input.max_length (broker_archetype.lua:25,100-103) and requires_dlc
-	-- (broker_archetype.lua:41); companion_name_input.max_length only where the archetype has a companion
-	-- (adamant_archetype.lua:90-92; broker_archetype.lua:29 sets it nil). weapon_unlock_settings.lua:14-25
-	-- maps [archetype][level] to master ids.
+	-- each has breed and name_limits.max_length (broker_archetype.lua:26,109-112 at 53cc427f, which
+	-- renamed name_input) and requires_dlc (broker_archetype.lua:43); companion_name_limits.max_length
+	-- only where the archetype has a companion (adamant_archetype.lua:100-104; broker_archetype.lua:30
+	-- sets it nil). weapon_unlock_settings.lua:14-25 maps [archetype][level] to master ids.
 	function creation.archetype(name)
 		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
 		if not ok or type(archetypes) ~= "table" then return nil, "archetypes unavailable" end
 		local archetype = archetypes[name]
 		if type(archetype) ~= "table" then return nil, "unknown archetype" end
-		local input = archetype.name_input
+		local input = archetype.name_limits
 		local max_length = type(input) == "table" and input.max_length
 		if type(archetype.breed) ~= "string" or type(max_length) ~= "number" then return nil, "archetype settings malformed" end
-		local companion_input = archetype.companion_name_input
+		local companion_input = archetype.companion_name_limits
 		local max_companion_length = type(companion_input) == "table" and companion_input.max_length or nil
 		if companion_input ~= nil and type(max_companion_length) ~= "number" then return nil, "archetype settings malformed" end
 		local unlocks_ok, unlocks = pcall(require, "scripts/settings/weapon_unlock/weapon_unlock_settings")
@@ -250,14 +250,14 @@ function Creation.new(require, new_id)
 
 	-- The companion name check (profiles_service.lua:234-235 sends nameType=comp and no archetype), by
 	-- length alone like name_permitted. Without an archetype in the query, FullSolo's rule is the largest
-	-- companion_name_input.max_length among archetypes that have one; adamant is the only one at e46b8926c.
+	-- companion_name_limits.max_length among archetypes that have one; adamant is the only one at 53cc427f.
 	-- Returns permitted, or nil and a reason.
 	function creation.companion_name_permitted(name)
 		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
 		if not ok or type(archetypes) ~= "table" then return nil, "archetypes unavailable" end
 		local max_length
 		for _, archetype in pairs(archetypes) do
-			local input = type(archetype) == "table" and archetype.companion_name_input
+			local input = type(archetype) == "table" and archetype.companion_name_limits
 			if type(input) == "table" and type(input.max_length) == "number" then
 				max_length = math.max(max_length or input.max_length, input.max_length)
 			end

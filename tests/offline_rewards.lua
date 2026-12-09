@@ -100,7 +100,7 @@ catalogue["content/items/traits/gadget_inate_trait/trait_inate_gadget_toughness"
 	weapon_type_restriction = { "gadget_defensive" } }
 data.master_items_download = catalogue
 
--- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed, name_input),
+-- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed; name_limits at 53cc427f),
 -- weapon_unlock_settings.lua:14-25, weapon template base_stats, rank_settings.lua:17-68,
 -- player_progression_unlocks.lua:10 and rarity_settings.lua (perk and trait counts, indices 0-6).
 local unlocks = { veteran = {} }
@@ -119,7 +119,7 @@ for index, counts in pairs({ [0] = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 1, 0, 0, 1 
 	rarities[index] = { weapon = { num_perks = counts[1], num_traits = counts[2] }, gadget = { num_perks = counts[3], num_traits = counts[4] } }
 end
 local game_tables = {
-	["scripts/settings/archetype/archetypes"] = { veteran = { breed = "human", name_input = { max_length = 8 } } },
+	["scripts/settings/archetype/archetypes"] = { veteran = { breed = "human", name_limits = { max_length = 8 } } },
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = unlocks,
 	["scripts/settings/equipment/weapon_templates/weapon_templates"] = templates,
 	["scripts/settings/item/rank_settings"] = ranks,

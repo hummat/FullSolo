@@ -755,15 +755,16 @@ masters.ogryn_face = { slots = { "slot_body_face" }, always_owned = true, breeds
 masters.tattoo = { slots = { "slot_body_tattoo" } }
 masters.melee = { slots = { "slot_primary" }, weapon_template = "melee_template" }
 masters.ranged = { slots = { "slot_secondary" }, weapon_template = "ranged_template" }
--- The game tables creation reads through require: archetypes.lua:6-24 (breed, name_input.max_length,
--- requires_dlc, companion_name_input.max_length), weapon_unlock_settings.lua:14-31 ([archetype][level]
+-- The game tables creation reads through require: archetypes.lua:6-24 (breed, name_limits.max_length,
+-- requires_dlc, companion_name_limits.max_length), weapon_unlock_settings.lua:14-31 ([archetype][level]
 -- master ids), weapon template base_stats.
 local game_tables = {
 	["scripts/settings/archetype/archetypes"] = {
-		veteran = { breed = "human", name_input = { max_length = 6 } },
-		broker = { breed = "human", name_input = { max_length = 6 }, requires_dlc = "broker" },
-		-- adamant_archetype.lua:25 breed, :39 requires_dlc, :86-88 name_input, :90-92 companion_name_input.
-		adamant = { breed = "human", name_input = { max_length = 18 }, companion_name_input = { max_length = 15 },
+		veteran = { breed = "human", name_limits = { max_length = 6 } },
+		broker = { breed = "human", name_limits = { max_length = 6 }, requires_dlc = "broker" },
+		-- adamant_archetype.lua:26 breed, :41 requires_dlc, :96-99 name_limits, :100-104 companion_name_limits
+		-- (53cc427f).
+		adamant = { breed = "human", name_limits = { max_length = 18 }, companion_name_limits = { max_length = 15 },
 			requires_dlc = "adamant" },
 	},
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = {

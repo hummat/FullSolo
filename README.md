@@ -47,7 +47,7 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 
 ## After a game update or more online play
 
-Run `capture`, start the game online once more, then run `build`. If you have a local save, `build` takes the game data (the item catalogue, store offers, crafting costs, settings and level curves) from the new capture and keeps your offline operatives and progress. `build --new-save` starts over from the new capture with your current online operatives instead, and moves the old save to a dated folder next to it. FullSolo has no rule yet for an item that a game update removes or renames, so offline gear holding such an item is untested after that update ([#4](https://github.com/hummat/FullSolo/issues/4)).
+Run `capture`, start the game online once more, then run `build`. Until then an offline start after a game update ends at a sign-in error, because FullSolo answers the game's version check only for the version it captured. If you have a local save, `build` takes the game data (the item catalogue, store offers, crafting costs, settings and level curves) from the new capture and keeps your offline operatives and progress. `build --new-save` starts over from the new capture with your current online operatives instead, and moves the old save to a dated folder next to it. FullSolo has no rule yet for an item that a game update removes or renames, so offline gear holding such an item is untested after that update ([#4](https://github.com/hummat/FullSolo/issues/4)).
 
 For a new FullSolo release, unpack it and run `build` from the new folder. It reinstalls the mods and keeps the installed data and your save.
 

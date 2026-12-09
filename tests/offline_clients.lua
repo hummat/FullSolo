@@ -68,7 +68,7 @@ end
 -- Synthetic dataset, built as tests/offline_crafting.lua, offline_rewards.lua, offline_stores.lua and
 -- offline_penances.lua build theirs.
 local function id(n) return string.format("00000000-0000-0000-0000-%012x", n) end
-local account_id, veteran_id, template_id = id(1), id(2), id(3)
+local account_id, veteran_id, template_id, dauntless_id = id(1), id(2), id(3), id(4)
 -- Gear ids in version 4 form, as the game mints them; Router.migrate_gear_ids rewrites other forms on load.
 local function gear_id(n) return string.format("00000000-0000-4000-8000-%012x", n) end
 local axe_gear, lasgun_gear, small_gear = gear_id(0x101), gear_id(0x102), gear_id(0x103)
@@ -96,7 +96,10 @@ data.account_migrations = { status = {} }
 entry("characters", "/data/" .. account_id .. "/characters", { characters = {
 	{ id = veteran_id, archetype = "veteran", inventory = { slot_primary = axe_gear, slot_attachment_1 = gadget_gear },
 		name = "a", gender = "male", selected_voice = "v", character_height = 1, lore = {} },
-	{ id = template_id, archetype = "dauntless", body_build = "standard", inventory = { slot_insignia = insignia_gear }, name = "b", gender = "male",
+	{ id = template_id, archetype = "zealot", inventory = { slot_insignia = insignia_gear }, name = "b", gender = "male",
+		selected_voice = "v", character_height = 1, lore = {} },
+	-- dauntless_archetype.lua:52-58 at 53cc427f: female only, the one archetype with a second body build.
+	{ id = dauntless_id, archetype = "dauntless", body_build = "standard", inventory = {}, name = "c", gender = "female",
 		selected_voice = "v", character_height = 1, lore = {} },
 } })
 local curve = {}
@@ -277,6 +280,8 @@ local game_tables = {
 	["scripts/settings/item/rank_settings"] = ranks,
 	["scripts/settings/item/rarity_settings"] = rarities,
 	["scripts/settings/player/player_progression_unlocks"] = { gadget_slot_1 = 8 },
+	-- grudge_marks_configs.lua:5-56 at 53cc427f keys the bundled configs.
+	["scripts/settings/boss/grudge_marks/grudge_marks_configs"] = { maelstrom_5 = {}, havoc_40 = {} },
 }
 local function game_require(path) return assert(game_tables[path], path) end
 local issued = 0
@@ -347,7 +352,7 @@ local function open()
 		function(state) return Router.migrate_gear_ids(data, state, Stores.gear_id) end)
 	if not store then error("save refused: " .. table.concat(logs, "; ", first)) end
 	check(store.enabled, "save enabled")
-	router = assert(Router.new(data, manifest, Promise, log, caller_state, store, creation, stores))
+	router = assert(Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require))
 	Router.install(backend, router)
 	-- early.lua:199: the selection write is the router's, not account.lua:38-42's PUT.
 	clients.account.set_selected_character = router.select_character
@@ -422,22 +427,33 @@ check(rejected(backend:url_request("https://remote.example" .. grudge_path)), "r
 check(rejected(backend:title_request(grudge_path .. "?other=1")), "unexpected grudge settings query accepted")
 check(rejected(backend:title_request("/data/grudge-marks/settings/unknown")), "unknown grudge settings key accepted")
 
--- Appearance: profile_utils builds the loaded profile from the backend character's body_build.
-check(resolved(characters:set_character_body_build(template_id, "muscular"), "body build") ~= nil,
+-- Appearance: profile_utils builds the loaded profile from the backend character's body_build and
+-- character_height; the Barber writes both (character_appearance_view.lua:2973-2994).
+check(resolved(characters:set_character_body_build(dauntless_id, "muscular"), "body build") ~= nil,
 	"body build write refused")
-check((profile(template_id).character or {}).body_build == "muscular", "body build not served in fresh profile")
-check((profile(veteran_id).character or {}).body_build == nil, "body build affected another operative")
-local before_body_build_rejections = store.generation
+check(resolved(characters:set_character_height(dauntless_id, 1.05), "height") ~= nil, "height write refused")
+local barbered = profile(dauntless_id).character or {}
+check(barbered.body_build == "muscular" and barbered.character_height == 1.05,
+	"body build or height not served in fresh profile")
+local untouched = profile(veteran_id).character or {}
+check(untouched.body_build == nil and untouched.character_height == 1, "appearance affected another operative")
+local before_appearance_rejections = store.generation
 check(rejected(characters:set_character_body_build(id(99), "standard")), "unknown operative body build accepted")
-check(rejected(characters:set_character_body_build(template_id, "not-a-body-build")), "invalid body build accepted")
+check(rejected(characters:set_character_body_build(dauntless_id, "not-a-body-build")), "invalid body build accepted")
 check(rejected(characters:set_character_body_build(veteran_id, "muscular")), "unsupported archetype body build accepted")
-check(rejected(backend:title_request("/data/" .. id(98) .. "/characters/" .. template_id .. "/bodybuild", {
+check(rejected(backend:title_request("/data/" .. id(98) .. "/characters/" .. dauntless_id .. "/bodybuild", {
 	method = "PUT", body = { body_build = "standard" },
 })), "body build request for another account accepted")
 check(rejected(backend:title_request(character_path .. veteran_id .. "/bodybuild", {
 	method = "PUT", body = { body_build = "standard", unexpected = true },
 })), "body build write with unexpected field accepted")
-check(store.generation == before_body_build_rejections, "rejected requests changed the save")
+for _, values in ipairs({ { character_height = 0 }, { character_height = -1 }, { character_height = "1" },
+	{ character_height = math.huge }, { character_height = 1, unexpected = true } }) do
+	check(rejected(backend:title_request(character_path .. veteran_id .. "/data/personal", {
+		method = "PUT", body = { data = values },
+	})), "invalid height write accepted")
+end
+check(store.generation == before_appearance_rejections, "rejected requests changed the save")
 
 -- Crafting (crafting.lua:10-32,128-213). crafting_service.lua:54-61,120-127,142-149,271-275 read results.items[i].gear
 -- and crafting_mechanicus views the item instance; :319-320 reads details.amounts[track_id].
@@ -625,7 +641,8 @@ check(narrative.stories and narrative.stories.story_a == 2, "narrative lost on r
 fetched = profile(veteran_id)
 check(fetched.character and fetched.character.inventory.slot_secondary == small_gear
 	and fetched.character.vocation.talents == "talent_a,talent_b", "inventory or talents lost on reload")
-check((profile(template_id).character or {}).body_build == "muscular", "body build lost on reload")
+barbered = profile(dauntless_id).character or {}
+check(barbered.body_build == "muscular" and barbered.character_height == 1.05, "body build or height lost on reload")
 check(Router.validate_state(data, store.state, creation), "saved state refused")
 
 if failures > 0 then

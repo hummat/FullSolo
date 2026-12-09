@@ -189,7 +189,7 @@ if Router.validate(data, manifest) then
 	end
 end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
-local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores)
+local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
 	return

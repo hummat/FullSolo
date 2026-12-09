@@ -616,6 +616,12 @@ local function only_fields(entry, allowed)
 	return true
 end
 
+-- A character height as creation.lua accepts one: a finite positive number. The client keeps it within
+-- the breed's range (character_create.lua:583-594,763); the server's own check is unknown.
+local function valid_height(value)
+	return type(value) == "number" and value == value and value > 0 and value ~= math.huge
+end
+
 -- Served inventories by operative: captured or created inventory with saved slot changes.
 local function inventories(data, state, created)
 	local result = {}
@@ -1042,6 +1048,9 @@ function Router.validate_state(data, state, creation)
 					-- the /bodybuild write checked the value against the operative's archetype.
 					if type(value) ~= "string" then return false, "wrong-body-build" end
 					return true
+				elseif field == "character_height" then
+					if not valid_height(value) then return false, "invalid-height" end
+					return true
 				elseif field == "vocation" then
 					return check_map(value, function(name, packed)
 						if name ~= "talents" and name ~= "expertise" then return false, "unknown-field" end
@@ -1291,7 +1300,8 @@ end
 -- store: the save.lua contract (enabled, state, commit). A disabled store denies every write except
 -- the in-memory selection. creation: creation.lua's object, or nil to deny operative creation.
 -- stores: stores.lua's object, or nil to deny created operatives' stores and armoury purchases.
-function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores)
+-- game_require: the game's require, for its bundled Grudge Marks configs; nil denies their settings.
+function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require)
 	local valid, errors, _, captured = Router.validate(data, manifest)
 	if not valid then
 		for _, issue in ipairs(errors) do log("DATA refused " .. issue) end
@@ -1555,6 +1565,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if saved then
 					for slot, gear_id in pairs(saved.inventory or {}) do character.inventory[slot] = gear_id end
 					if saved.body_build then character.body_build = saved.body_build end
+					if saved.character_height then character.character_height = saved.character_height end
 					if saved.vocation then
 						character.vocation = character.vocation or {}
 						for field, packed in pairs(saved.vocation) do character.vocation[field] = packed end
@@ -1840,6 +1851,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			local body_build = body.body_build
 			return function(draft) section(draft, "characters", id).body_build = body_build end
+		end
+		-- characters.lua:182-186,273-302,363-367 PUT <characters>/<char>/data/personal {data={character_height}}:
+		-- the Barber's height (character_appearance_view.lua:2973-2978), read back by profile_utils on load.
+		if rest == "/data/personal" then
+			local values = type(body) == "table" and only_fields(body, { data = true }) and body.data
+			if type(values) ~= "table" or not only_fields(values, { character_height = true })
+				or not valid_height(values.character_height) then
+				return nil
+			end
+			local height = values.character_height
+			return function(draft) section(draft, "characters", id).character_height = height end
 		end
 		if rest == "/inventory/" then return equip(id, body) end
 		if rest == "/data/vocation" then return talents(id, body) end
@@ -2640,12 +2662,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	local function derived_route(path)
 		-- grudge_marks.lua:6-16 returns the response body. PacingManager's poll
 		-- (pacing_manager.lua:1338-1357) honors use_local and keeps the bundled rules
-		-- and templates; no live service configuration is reproduced here.
+		-- and templates; no live service configuration is reproduced here. It only asks
+		-- for a key of the bundled configs (grudge_marks_utils.lua:41-60 at 53cc427f).
 		local prefix = "/data/grudge-marks/settings/"
 		if path:sub(1, #prefix) == prefix then
 			local key = path:sub(#prefix + 1)
 			key = key:match("^([%w_]+)%?version=[%w._%%-]+$") or key
-			if key == "maelstrom_4" or key == "maelstrom_5" or key == "havoc_16" or key == "havoc_30" or key == "havoc_40" then
+			local ok, configs = false, nil
+			if game_require then
+				ok, configs = pcall(game_require, "scripts/settings/boss/grudge_marks/grudge_marks_configs")
+			end
+			if ok and type(configs) == "table" and type(configs[key]) == "table" then
 				return { status = 200, body = { use_local = true } }
 			end
 		end

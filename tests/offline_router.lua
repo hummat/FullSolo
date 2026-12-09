@@ -317,7 +317,7 @@ check(data["character_narrative." .. character_id].data[2] == nil, "narrative me
 generation = store.generation
 rejected(put(saved_backend, account_path .. "/data/core", { data = { selected_character = other_id } }), "core PUT accepted")
 rejected(saved_backend:title_request(vocation_path, { method = "POST", body = { data = { talents = "x" } } }), "POST accepted")
-rejected(put(saved_backend, character_path .. character_id .. "/data/personal", { data = { character_height = 1 } }),
+rejected(put(saved_backend, character_path .. character_id .. "/data/statistics", { data = { kills = 1 } }),
 	"unlisted character data accepted")
 rejected(saved_backend:url_request(catalogue, { method = "PUT", body = {} }), "URL write accepted")
 check(store.generation == generation, "denied write changed the save")

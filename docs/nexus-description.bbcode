@@ -4,7 +4,7 @@ FullSolo can't send that progress to your Fatshark account: Fatshark's servers n
 
 Since the game no longer talks to Fatshark's servers, FullSolo also keeps it playable while they are down for maintenance or an outage, and after Fatshark switches them off for good. Without FullSolo, Darktide stops at the title screen whenever it can't reach them, even if you only want to play alone.
 
-FullSolo needs your own copy of the game and your own account. It unlocks no premium content: the Commissary and the cosmetics vendor sell nothing offline, and you can create an operative of a DLC class only if your account already has one. The download contains no game files and no account data.
+FullSolo needs your own copy of the game and your own account. It unlocks no premium content: the Commissary sells nothing offline, the cosmetics vendor sells only its offers for credits, and you can create an operative of a DLC class only if your account already has one. The download contains no game files and no account data.
 
 FullSolo is early work. Every offline run so far was on Linux with Proton, and the Windows launchers have only run under Wine. If you play on Windows, please report what worked and what didn't (see [b]Bug reports[/b] below).
 
@@ -15,13 +15,15 @@ Automated runs with the game's network blocked and one played session have shown
 [list]
 [*]a start to the main menu with your operatives, and new operatives of all six archetypes (the prologue is skipped);
 [*]the Mourningstar with the facilities you had unlocked online;
-[*]Solo Play missions that pay experience, credits, plasteel and diamantine and sometimes a weapon, with levels up to 30 and weapon mastery;
+[*]Solo Play missions and missions from the Mourningstar's mission board that pay experience, credits, materials and sometimes a weapon, with levels up to 30 and weapon mastery;
+[*]Havoc orders from the Havoc terminal for operatives of level 30, with ranks that rise as you win;
 [*]the credits store, the armoury, the marks store's pre-rolled offers and crafting at Hadron;
-[*]Melk's contract tasks for won missions and collected materials;
-[*]penance progress and penance claims.
+[*]the cosmetics vendor's outfits, weapon skins and trinkets for credits;
+[*]Melk's contracts, from won missions and collected materials up to the marks for the whole contract;
+[*]penance progress, penance rewards and the penance track.
 [/list]
 
-A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. These amounts are FullSolo's own, since Fatshark's formulas aren't public.
+One mission has been played by hand offline so far; the others ran under an autopilot. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. A mission from the board also pays its circumstance and side-mission bonuses. These amounts and the Havoc ranks follow FullSolo's own rules, since Fatshark's aren't public.
 
 While it runs, FullSolo shows short notices in the game: after sign-in, when it saves a purchase, crafting, a new operative or a mission reward, and when something fails.
 
@@ -49,7 +51,7 @@ The Windows Python is the official embeddable package from python.org, under its
 [*]Run [font=Courier New]Play online[/font]. It installs the FullSoloProbe mod, which records your account on the next start.
 [*]Start Darktide from Steam as usual, online. Once the operative selection has loaded, wait a few seconds, then quit through the game's menu. Besides recording what the game loads anyway, the probe asks Fatshark's servers, through the game's own code, for the data your operative views and the vendors show. It only reads, and it removes login tokens before it saves anything.
 [*]Run [font=Courier New]Play offline[/font]. It turns the recording into offline data, installs the FullSoloOffline mod and creates your local save.
-[*]Start Darktide from Steam. Steam itself has to be online.
+[*]Start Darktide from Steam. Steam can be online or in its offline mode. With Steam offline, the game asks you once to accept its EULA, and FullSolo keeps your answer.
 [/list]
 
 If the game closed before the operative selection had loaded, [font=Courier New]Play offline[/font] says the recording is incomplete; repeat steps 1 and 2.
@@ -60,16 +62,17 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 
 [font=Courier New]Play online[/font] switches FullSolo off, and the next start is a normal online start. Your local save stays, and [font=Courier New]Play offline[/font] picks it up again.
 
-After a game update, an offline start ends at a sign-in error, and a FullSolo notice beside it says what to do: run [font=Courier New]Play online[/font], start the game online once and quit through the menu, then run [font=Courier New]Play offline[/font]. FullSolo takes the new game data from that recording and keeps your offline operatives and progress.
+After a game update, an offline start ends at a sign-in error, and a FullSolo notice beside it says what to do: run [font=Courier New]Play online[/font], start the game online once and quit through the menu, then run [font=Courier New]Play offline[/font]. FullSolo takes the new game data from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
+
+For a new FullSolo version, unpack it and run [font=Courier New]Play offline[/font] from the new folder. It reinstalls the mods and keeps your offline data and your save.
 
 [size=3][b]Known limits[/b][/size]
 
 [list]
-[*]Steam has to be online.
-[*]The mission board stays closed, so missions start through Solo Play. Only one mission has been played offline so far.
 [*]There is no co-op.
-[*]Contracts have no tasks for kills or other statistics, and no run has completed a whole contract yet.
-[*]Gear holding an item that a later game update removes or renames is untested.
+[*]Havoc pays no weekly rewards.
+[*]Contracts have no tasks for kills or other statistics.
+[*]Steam's offline mode has been tested once, on Linux.
 [*]The game sometimes hangs when it quits. It has saved by then, so end the process in the Task Manager.
 [/list]
 

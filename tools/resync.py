@@ -3,6 +3,8 @@
 
 game-data: merge the new capture's game data into a base dataset; account and operative data stay
 from the base, so the local save, bound to the base's capture_sha256, keeps its progress.
+hub: take only the hub circumstance from a capture or a FullSoloProbe record of an online session that
+entered the Mourningstar (issue #22); everything else stays the base's.
 full: extract the new capture alone; the old save stays in its run's evidence directory.
 """
 
@@ -16,8 +18,9 @@ import shutil
 import sys
 import tempfile
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
-from extract_local_data import LOCAL, REPOSITORY, extract, local_path
+from extract_local_data import LOCAL, REPOSITORY, UUID, extract, local_path
 
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
@@ -37,7 +40,9 @@ GAME_DATA = {
 # circumstance comes from the hub server's sync (mechanism_hub.lua:399-409), and the player tool's online
 # capture quits at the operative selection, before the hub.
 OPTIONAL_GAME_DATA = {"hub_circumstance"}
+HUB_CIRCUMSTANCE = "hub_circumstance.json"
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
+ACCOUNT_PATH = re.compile(rf"/data/({UUID.pattern})/account")
 
 
 def entry_name(filename: str) -> str:
@@ -59,23 +64,47 @@ def described(name: str) -> str:
     return re.sub(r"\.[0-9a-f-]{36}$", ".<operative>", name)
 
 
-def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
-    """Write <base hash>+<new hash>/ under `out`: the base with the new capture's game data."""
+def dataset_account(dataset: Path, manifest: dict) -> str:
+    """The account an extracted capture belongs to: the signed-in subject, or for a FullSoloProbe record,
+    which keeps no promise results and so no sign-in (early.lua PROMISE_SAMPLES), the id in the path of
+    GET /data/<account>/account."""
+    authentication = dataset / "authentication.json"
+    if authentication.is_file():
+        return read_json(authentication)["sub"].lower()
+    entry = manifest["files"].get("account.json")
+    match = entry and ACCOUNT_PATH.fullmatch(urlsplit(entry["request_path"]).path)
+    if not match:
+        raise ValueError("the new capture names no account")
+    return match.group(1).lower()
+
+
+def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False) -> Path:
+    """Write <base hash>+<new hash>/ under `out`: the base with the new capture's game data, or with
+    `hub_only` with just its hub circumstance."""
     out = local_path(out)
     manifest_path = base / "manifest.json"
     if not manifest_path.is_file():
         raise ValueError("base has no manifest.json")
     base_manifest = read_json(manifest_path)
-    account = read_json(base / "authentication.json")["sub"]
+    account = dataset_account(base, base_manifest)
     operatives = {character["id"].lower() for character in read_json(base / "characters.json")["characters"]}
     LOCAL.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=LOCAL) as scratch:
         extract(capture, Path(scratch))
         (new,) = Path(scratch).iterdir()
         new_manifest = read_json(new / "manifest.json")
-        if read_json(new / "authentication.json")["sub"] != account:
+        if dataset_account(new, new_manifest) != account:
             raise ValueError("the new capture belongs to another account")
         new_files = {name: entry for name, entry in new_manifest["files"].items() if is_game_data(name)}
+        base_game_data = {name for name in base_manifest["files"] if is_game_data(name)}
+        if hub_only:
+            if HUB_CIRCUMSTANCE not in new_files:
+                raise ValueError("the new capture holds no hub sync: its session never entered the Mourningstar, "
+                                 "or its FullSoloProbe predates the hub record")
+            # The entry names its source, since the manifest's game-data source stays the base's.
+            new_files = {HUB_CIRCUMSTANCE: dict(new_files[HUB_CIRCUMSTANCE],
+                                                source_capture=new_manifest["source_capture"])}
+            base_game_data &= {HUB_CIRCUMSTANCE}
         # Storefronts of operatives the base lacks (created online after it) have no character,
         # wallet or gear offline; Router.validate refuses entries keyed by an unknown operative.
         dropped = sorted(
@@ -83,7 +112,6 @@ def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
             if (match := STOREFRONT.fullmatch(entry_name(name))) and match.group(1) not in operatives)
         for name in dropped:
             del new_files[name]
-        base_game_data = {name for name in base_manifest["files"] if is_game_data(name)}
         # Optional entries the new capture lacks stay the base's, like account and operative files.
         kept = {name for name in base_game_data - new_files.keys() if entry_name(name) in OPTIONAL_GAME_DATA}
         base_game_data -= kept
@@ -93,6 +121,13 @@ def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
         files = {name: entry for name, entry in base_manifest["files"].items() if name not in base_game_data}
         files.update(new_files)
         base_hash, new_hash = base_manifest["capture_sha256"], new_manifest["capture_sha256"]
+        if hub_only:
+            game_data = {key: base_manifest[key] for key in ("game_version", "game_data_source_capture",
+                                                             "game_data_capture_sha256") if key in base_manifest}
+        else:
+            game_data = {"game_version": new_manifest["game_version"],
+                         "game_data_source_capture": new_manifest["source_capture"],
+                         "game_data_capture_sha256": new_hash}
         destination = local_path(out / f"{base_hash[:12]}+{new_hash[:12]}")
         if destination.exists():
             raise ValueError(f"{destination} exists; remove it to merge again")
@@ -106,10 +141,8 @@ def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
             "base_manifest_sha256": base_manifest["manifest_sha256"],
             "extracted_at": base_manifest["extracted_at"],
             "merged_at": datetime.now(timezone.utc).isoformat(),
-            "game_version": new_manifest["game_version"],
             "records_read": base_manifest["records_read"],
-            "game_data_source_capture": new_manifest["source_capture"],
-            "game_data_capture_sha256": new_hash,
+            **game_data,
             "files": files,
         }
         # The extractor's fingerprint: canonical manifest content before adding its own digest.
@@ -121,6 +154,10 @@ def merge_game_data(base: Path, capture: Path, out: Path) -> Path:
         with local_path(destination / "manifest.json").open("w", encoding="utf-8") as output:
             json.dump(manifest, output, ensure_ascii=False, indent=2)
             output.write("\n")
+    if hub_only:
+        print(f"Took the hub circumstance {read_json(destination / HUB_CIRCUMSTANCE)['circumstance_name']} "
+              f"from {capture.name}; kept every other file: {destination}")
+        return destination
     replaced = len(base_game_data)
     print(f"Replaced {replaced} game-data files, added {len(new_files) - replaced}, "
           f"kept {len(files) - len(new_files)} account and operative files, "
@@ -205,10 +242,14 @@ def main() -> int:
     everything = modes.add_parser("full", help="extract the new capture alone")
     everything.add_argument("capture", type=Path)
     everything.add_argument("--out", type=Path, default=LOCAL / "data")
+    hub = modes.add_parser("hub", help="take only the hub circumstance from a capture or a FullSoloProbe record")
+    hub.add_argument("--base", type=Path, required=True, help="dataset directory the save is bound to")
+    hub.add_argument("capture", type=Path)
+    hub.add_argument("--out", type=Path, default=LOCAL / "data")
     args = parser.parse_args()
     try:
-        if args.mode == "game-data":
-            destination = merge_game_data(args.base, args.capture, args.out)
+        if args.mode in ("game-data", "hub"):
+            destination = merge_game_data(args.base, args.capture, args.out, hub_only=args.mode == "hub")
             report_unavailable(destination)
             print(f"Package: make package-offline OFFLINE_DATA='{destination.relative_to(REPOSITORY)}'")
         else:

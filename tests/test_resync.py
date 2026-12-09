@@ -26,6 +26,12 @@ def http(seq: int, path: str, body: object, label: str = "BackendManager.title_r
     })
 
 
+def hub_sync(seq: int, name: str) -> str:
+    """The hub circumstance FullSoloProbe records from the hub server's sync (mechanism_hub.lua:399-409)."""
+    return json.dumps({"seq": seq, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
+                       "data": {"circumstance_name": name}})
+
+
 def capture_lines(tag: str, account: str = ACCOUNT, operatives: tuple[str, ...] = (FIRST,),
                   game_data: bool = True) -> list[str]:
     """One capture: account and operative entries plus, if asked, game data; bodies carry `tag`."""
@@ -75,9 +81,7 @@ class ResyncGameData(unittest.TestCase):
                       http(22, f"/data/{ACCOUNT}/trackstate", {"tag": "new"}),
                       http(23, f"/tracks/{TRACK}", {"tag": "new"}),
                       http(24, f"/data/{ACCOUNT}/trackstate/{TRACK}?errorOnEmpty=false", {"tag": "new"})]
-        # The hub circumstance FullSoloProbe recorded from the hub server's sync (mechanism_hub.lua:399-409).
-        new_lines.append(json.dumps({"seq": 25, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
-                                     "data": {"circumstance_name": "hub_skulls"}}))
+        new_lines.append(hub_sync(25, "hub_skulls"))
         capture = self.write_capture("new.jsonl", new_lines)
         merged = resync.merge_game_data(self.base, capture, self.out)
         base_manifest, manifest = self.read(self.base, "manifest.json"), self.read(merged, "manifest.json")
@@ -106,10 +110,10 @@ class ResyncGameData(unittest.TestCase):
         canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         self.assertEqual(fingerprint, hashlib.sha256(canonical.encode("utf-8")).hexdigest())
 
-    def assert_refused(self, base: Path, capture: Path, out: Path, message: str) -> None:
+    def assert_refused(self, base: Path, capture: Path, out: Path, message: str, hub_only: bool = False) -> None:
         before = sorted(self.local.rglob("*"))
         with self.assertRaisesRegex(ValueError, message):
-            resync.merge_game_data(base, capture, out)
+            resync.merge_game_data(base, capture, out, hub_only=hub_only)
         self.assertEqual(sorted(self.local.rglob("*")), before)
 
     def test_refuses_another_account(self):
@@ -130,9 +134,6 @@ class ResyncGameData(unittest.TestCase):
     def test_hub_circumstance_kept_without_hub_sync_and_replaced_with_one(self):
         # fullsolo.py online captures quit at the operative selection, before the hub server's sync
         # (mechanism_hub.lua:399-409), so a merge without one keeps the base's hub circumstance.
-        def hub_sync(seq: int, name: str) -> str:
-            return json.dumps({"seq": seq, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
-                               "data": {"circumstance_name": name}})
         hub_base = self.local / "hub_base"
         extractor.extract(self.write_capture("hub_base.jsonl", [*capture_lines("old"), hub_sync(20, "hub_skulls")]),
                           hub_base)
@@ -145,6 +146,29 @@ class ResyncGameData(unittest.TestCase):
         replaced = resync.merge_game_data(
             base, self.write_capture("hub.jsonl", [*capture_lines("newer"), hub_sync(20, "hub_anniversary")]), self.out)
         self.assertEqual(self.read(replaced, "hub_circumstance.json"), {"circumstance_name": "hub_anniversary"})
+
+    def test_hub_merge_takes_only_a_records_hub_circumstance(self):
+        # FullSoloProbe's record mode keeps HTTP responses and syncs but no promise results (early.lua
+        # PROMISE_SAMPLES), so a record of an online session has no sign-in, a partial set of game data and
+        # its account only in request paths.
+        def record(account: str, *hub: str) -> list[str]:
+            return [http(1, f"/data/{account}/account", {"tag": "record"}),
+                    http(2, "/game-settings", {"tag": "record"}), *hub]
+        capture = self.write_capture("record.jsonl", record(ACCOUNT, hub_sync(3, "hub_skulls")))
+        merged = resync.merge_game_data(self.base, capture, self.out, hub_only=True)
+        base_manifest, manifest = self.read(self.base, "manifest.json"), self.read(merged, "manifest.json")
+        self.assertEqual(self.read(merged, "hub_circumstance.json"), {"circumstance_name": "hub_skulls"})
+        self.assertEqual(manifest["files"].pop("hub_circumstance.json")["source_capture"], "record.jsonl")
+        self.assertEqual(manifest["files"], base_manifest["files"], "a hub merge changed another file's entry")
+        for name in base_manifest["files"]:
+            self.assertEqual(self.read(merged, name), self.read(self.base, name), name)
+        self.assertEqual(manifest["capture_sha256"], base_manifest["capture_sha256"], "the save binding moved")
+        self.assertNotIn("game_data_capture_sha256", manifest, "the record became the game-data source")
+        self.assert_refused(self.base, self.write_capture("no_hub.jsonl", record(ACCOUNT)), self.out,
+                            "no hub sync", hub_only=True)
+        other = "99999999-9999-9999-9999-999999999999"
+        self.assert_refused(self.base, self.write_capture("other.jsonl", record(other, hub_sync(3, "hub_skulls"))),
+                            self.out, "another account", hub_only=True)
 
     def test_refuses_output_outside_local(self):
         target = self.outside / "out"

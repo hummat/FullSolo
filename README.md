@@ -2,7 +2,7 @@
 
 FullSolo lets you play Warhammer 40,000: Darktide without Fatshark's servers. It copies your account once from an online start, answers the game's backend requests from that copy, and keeps your offline progress in a local save. Missions run through [SoloPlay](https://www.nexusmods.com/warhammer40kdarktide/mods/176) with bots, and the Mourningstar with its vendors and Hadron works offline.
 
-FullSolo is an alpha. Every offline run so far was on Linux (Steam with Proton). Native Windows uses the same game files and mods but has not been tried yet, so reports from Windows players are welcome as [issues](https://github.com/hummat/FullSolo/issues).
+FullSolo is early work. Every offline run so far was on Linux (Steam with Proton). Native Windows uses the same game files and mods but has not been tried yet. If you play on Windows, please report what worked and what didn't as an [issue](https://github.com/hummat/FullSolo/issues), with the log lines described under [Troubleshooting](#troubleshooting).
 
 ## What works
 
@@ -59,7 +59,7 @@ To back up the save, copy `mods/FullSoloSave` while the game is closed. To unins
 
 ## Blocking the game's network
 
-FullSolo never sends offline progress to Fatshark. To make sure the game process reaches no server at all, block it in the firewall. On Windows, run `tools/darktide-firewall.ps1 -Action Block` from an administrator PowerShell, and `-Action Unblock` to undo it; it leaves Steam alone, and so far it has only run with the probe, not with FullSoloOffline. On Linux, `tools/darktide-netblock.sh` blocks the game in its own systemd slice ([Linux workstation block](docs/validation.md#linux-workstation-block)).
+FullSolo never sends offline progress to Fatshark. To make sure the game process reaches no server at all, block it in the firewall. On Windows, open a terminal as administrator, change to the FullSolo folder, run `powershell -ExecutionPolicy Bypass -File tools\darktide-firewall.ps1 -Action Block`, and run the same command with `-Action Unblock` to undo it. `-ExecutionPolicy Bypass` lets this one downloaded script run without changing the system's policy. If Darktide is not in Steam's default library, add `-GameDir "<Darktide folder>"`. The script leaves Steam alone, and so far it has only run with the probe, not with FullSoloOffline. On Linux, `tools/darktide-netblock.sh` blocks the game in its own systemd slice ([Linux workstation block](docs/validation.md#linux-workstation-block)).
 
 ## Troubleshooting
 

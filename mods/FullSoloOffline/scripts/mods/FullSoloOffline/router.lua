@@ -1593,6 +1593,11 @@ end
 -- offered no challenge 1 mission, so challenge 1 repeats challenge 2.
 local REWARD_CREDITS = { 4180, 4180, 7440, 14820, 19950 }
 local REWARD_XP = { 2000, 2000, 3100, 4250, 5450 }
+-- Weapon mastery xp a won mission adds to each equipped weapon's track. Four online wins at challenge 3
+-- (record of 2026-12-09) each paid 19200 per weapon whatever their circumstance, play time or kills. Other
+-- challenges are unobserved: FullSolo scales 19200 by the challenge's xp against challenge 3's.
+local MASTERY_XP = {}
+for level, xp in ipairs(REWARD_XP) do MASTERY_XP[level] = math.floor(19200 * xp / REWARD_XP[3] + 0.5) end
 
 local function section(state, name, id)
 	state[name] = state[name] or {}
@@ -3667,9 +3672,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			local xp = board and board.xp or REWARD_XP[level]
 			local amounts = { credits = board and board.credits or REWARD_CREDITS[level], plasteel = materials.plasteel,
 				diamantine = materials.diamantine }
-			-- FullSolo's mastery rule, not the server's (its mastery xp per mission is unobserved): the mastery
-			-- track of each weapon the operative holds in slot_primary and slot_secondary gains the operative's
-			-- mission xp, up to the track's last tier. Claimed tiers stay; early.lua claims the tiers reached.
+			-- FullSolo's mastery rule (MASTERY_XP): the mastery track of each weapon the operative holds in
+			-- slot_primary and slot_secondary gains the challenge's mastery xp, up to the track's last tier.
+			-- Claimed tiers stay; early.lua claims the tiers reached.
+			local mastery_xp = MASTERY_XP[level]
 			-- `mastery` lists each credited track as progression_manager.lua:493-529 reads a track reward card
 			-- (weapon_slot, gainedXp, startXp, trackId, masteryId = the weapon's trait category).
 			local raised, mastery = {}, {}
@@ -3681,7 +3687,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if track and not raised[track.id] then
 					local track_xp, claimed = progress(track.id)
 					local limit = math.max(track_xp, track.tiers[#track.tiers].xpLimit)
-					raised[track.id] = { xp = math.min(track_xp + xp, limit), rewarded = claimed }
+					raised[track.id] = { xp = math.min(track_xp + mastery_xp, limit), rewarded = claimed }
 					mastery[#mastery + 1] = { weapon_slot = slot, gainedXp = raised[track.id].xp - track_xp, startXp = track_xp,
 						trackId = track.id, masteryId = master.trait_category }
 				end
@@ -3770,7 +3776,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			log("REWARD won challenge=" .. tostring(challenge) .. " credits=+" .. granted.credits .. " xp=+" .. xp
 				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine
 				.. (board and " board " .. board.label or ""))
-			if #mastery > 0 then log("REWARD mastery tracks=" .. #mastery .. " xp=+" .. xp) end
+			if #mastery > 0 then log("REWARD mastery tracks=" .. #mastery .. " xp=+" .. mastery_xp) end
 			local result_drop
 			if drop then
 				local overrides = drop.item.masterDataInstance.overrides

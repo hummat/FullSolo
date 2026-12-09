@@ -1,12 +1,12 @@
 # FullSolo
 
-FullSolo adds progression to Darktide's solo missions. [Solo Play](https://www.nexusmods.com/warhammer40kdarktide/mods/176) already lets you play any mission alone with bots, but those missions pay nothing: your operative earns no experience, credits or loot. With FullSolo they pay experience, credits, materials and sometimes a weapon, your operatives level up to 30, and you spend what they earn at the Mourningstar's vendors and at Hadron.
+FullSolo adds progression to [Darktide](https://store.steampowered.com/app/1361210/)'s solo missions. [Solo Play](https://www.nexusmods.com/warhammer40kdarktide/mods/176) already lets you play any mission alone with bots, but those missions pay nothing: your operative earns no experience, credits or loot. With FullSolo they pay experience, credits, materials and sometimes a weapon, your operatives level up to 30, and you spend what they earn at the Mourningstar's vendors and at Hadron.
 
-FullSolo can't send that progress to your Fatshark account: Fatshark's servers never granted those rewards, and submitting them would put the account at risk. So it keeps your progress in a local save on your PC. You start the game online once, and FullSolo records your account. From then on it answers the game's requests to Fatshark's servers itself, from that copy. Your online account stays as it was, and progress you make online later doesn't reach the local save. If you played Vermintide 2, this will sound familiar: in November 2026 Fatshark [announced](https://www.vermintide.com/news/mod-tools-out-now) local, offline progression for Vermintide 2's Modded Realm. It [copies your official save](https://forums.fatsharkgames.com/t/mod-tools-out-now/127983/28) the first time you enter it, and the loot and experience you earn there stay apart from the Official Realm. Darktide has no such mode, so FullSolo builds one from your own account.
+FullSolo can't send that progress to your [Fatshark](https://www.fatsharkgames.com/) account: Fatshark's servers never granted those rewards, and submitting them would put the account at risk. So it keeps your progress in a local save on your PC. You start the game online once, and FullSolo records your account. From then on it answers the game's requests to Fatshark's servers itself, from that copy. Your online account stays as it was, and progress you make online later doesn't reach the local save. If you played [Vermintide 2](https://store.steampowered.com/app/552500/), this will sound familiar: in November 2026 Fatshark [announced](https://www.vermintide.com/news/mod-tools-out-now) local, offline progression for Vermintide 2's Modded Realm. It [copies your official save](https://forums.fatsharkgames.com/t/mod-tools-out-now/127983/28) the first time you enter it, and the loot and experience you earn there stay apart from the Official Realm. Darktide has no such mode, so FullSolo builds one from your own account.
 
 Since the game no longer talks to Fatshark's servers, FullSolo also keeps it playable while they are down for maintenance or an outage, and after Fatshark switches them off for good. Without FullSolo, Darktide stops at the title screen whenever it can't reach them, even if you only want to play alone.
 
-FullSolo is early work. Every offline run so far was on Linux (Steam with Proton). Windows uses the same game files and mods, but nobody has tried FullSolo there yet. If you play on Windows, please report what worked and what didn't as an [issue](https://github.com/hummat/FullSolo/issues), with the log lines described under [Troubleshooting](#troubleshooting).
+FullSolo is early work. Every offline run so far was on Linux ([Steam](https://store.steampowered.com/about/) with [Proton](https://github.com/ValveSoftware/Proton)). Windows uses the same game files and mods, but nobody has tried FullSolo there yet. If you play on Windows, please report what worked and what didn't as an [issue](https://github.com/hummat/FullSolo/issues), with the log lines described under [Troubleshooting](#troubleshooting).
 
 ## What works
 
@@ -28,7 +28,7 @@ Still missing: Steam has to be online ([#13](https://github.com/hummat/FullSolo/
 - Darktide on Steam, on Windows or on Linux with Proton.
 - [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8), with mods switched on.
 - [Solo Play](https://www.nexusmods.com/warhammer40kdarktide/mods/176).
-- On Linux, Python 3.11 or newer. The Windows download brings its own Python.
+- On Linux, [Python](https://www.python.org/downloads/) 3.11 or newer. The Windows download brings its own Python.
 
 [BetterBots](https://www.nexusmods.com/warhammer40kdarktide/mods/745), which makes the bots use their abilities, works with FullSolo but isn't required.
 
@@ -73,7 +73,7 @@ To back up the save, copy `mods/FullSoloSave` while the game is closed. To unins
 
 ## Blocking the game's network
 
-FullSolo never sends offline progress to Fatshark. To make sure the game reaches no server at all, block it in the firewall. On Windows, open a terminal as administrator, change to the FullSolo folder, run `powershell -ExecutionPolicy Bypass -File tools\darktide-firewall.ps1 -Action Block`, and run the same command with `-Action Unblock` to undo it. `-ExecutionPolicy Bypass` lets this one downloaded script run without changing the system's policy. If Darktide is not in Steam's default library, add `-GameDir "<Darktide folder>"`. The script leaves Steam alone, and so far it has only run with the probe, not with FullSoloOffline. On Linux, `tools/darktide-netblock.sh` blocks the game in its own systemd slice ([Linux workstation block](docs/validation.md#linux-workstation-block)).
+FullSolo never sends offline progress to Fatshark. To make sure the game reaches no server at all, block it in the firewall. On Windows, open a terminal as administrator, change to the FullSolo folder, run `powershell -ExecutionPolicy Bypass -File tools\darktide-firewall.ps1 -Action Block`, and run the same command with `-Action Unblock` to undo it. `-ExecutionPolicy Bypass` lets this one downloaded script run without changing the system's policy. If Darktide is not in Steam's default library, add `-GameDir "<Darktide folder>"`. The script leaves Steam alone, and so far it has only run with the probe, not with FullSoloOffline. On Linux, `tools/darktide-netblock.sh` blocks the game in its own [systemd](https://systemd.io/) slice ([Linux workstation block](docs/validation.md#linux-workstation-block)).
 
 ## Troubleshooting
 

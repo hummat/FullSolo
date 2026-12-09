@@ -7,7 +7,8 @@
 #                                 [--select-archetype ARCHETYPE[:K]] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
-#                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--havoc-mission]
+#                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--board-circumstance]
+#                                 [--havoc-mission] [--soloplay-mode normal|expedition]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #
@@ -47,7 +48,7 @@ die() {
 }
 
 usage() {
-	sed -n '4,12s/^# \{0,1\}//p' "$0" >&2
+	sed -n '4,13s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 }
 
@@ -219,13 +220,13 @@ blocked_run() {
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-archetype | --buy-offer | \
-				--buy-kind | --create-operative | --missions | --craft | --contract-reroll)
+				--buy-kind | --create-operative | --missions | --craft | --contract-reroll | --soloplay-mode)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;
 			--invulnerable | --equip-bought | --buy-blessing | --talents | --claim-penances | --contracts | --buy-cosmetic | \
-				--board-mission | --havoc-mission)
+				--board-mission | --board-circumstance | --havoc-mission)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
 				shift

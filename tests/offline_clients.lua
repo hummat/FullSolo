@@ -251,6 +251,7 @@ entry("storefront_" .. bespoke .. "." .. veteran_id, "/store/storefront/" .. bes
 -- Game tables read through require, as verified at e46b8926c: archetypes.lua (breed, name_input),
 -- weapon_unlock_settings.lua:14-25, weapon template base_stats, rank_settings.lua:17-68,
 -- player_progression_unlocks.lua:10 and rarity_settings.lua (perk and trait counts, indices 0-6).
+-- body_builds as 53cc427f lists them (veteran_archetype.lua:50-52, dauntless_archetype.lua:55-58).
 local unlocks = { veteran = {} }
 for short, level in pairs(unlock_level) do
 	unlocks.veteran[level] = unlocks.veteran[level] or {}
@@ -267,7 +268,10 @@ for index, counts in pairs({ [0] = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 1, 0, 0, 1 
 	rarities[index] = { weapon = { num_perks = counts[1], num_traits = counts[2] }, gadget = { num_perks = counts[3], num_traits = counts[4] } }
 end
 local game_tables = {
-	["scripts/settings/archetype/archetypes"] = { veteran = { breed = "human", name_input = { max_length = 8 } } },
+	["scripts/settings/archetype/archetypes"] = {
+		veteran = { breed = "human", name_input = { max_length = 8 }, body_builds = { "standard" } },
+		dauntless = { body_builds = { "standard", "muscular" } },
+	},
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = unlocks,
 	["scripts/settings/equipment/weapon_templates/weapon_templates"] = templates,
 	["scripts/settings/item/rank_settings"] = ranks,
@@ -533,14 +537,22 @@ local penance_state = resolved(tracks:get_track_state(penance_track), "penance t
 check(penance_state and penance_state.state.rewarded == 1, "claimed penance tier not served")
 
 -- Character creation (characters.lua:87-108): character_create.lua:1452-1453 and profiles_service.lua:90-96
--- need the created character with its id.
-local created = resolved(characters:create({ archetype = "veteran", name = "New", gender = "male", selected_voice = "v",
-	character_height = 1, breed = "human", lore = { backstory = {} }, inventory = { slot_body_face = { id = "face" } } }), "create")
+-- need the created character with its id. At 53cc427f newCharacter is the creator's whole profile
+-- (character_create.lua:1449-1492), so it also carries body_build and runtime_talents (:211-227).
+local function new_character(body_build)
+	return { archetype = "veteran", name = "New", gender = "male", selected_voice = "v", character_height = 1,
+		breed = "human", lore = { backstory = {} }, inventory = { slot_body_face = { id = "face" } },
+		body_build = body_build, runtime_talents = {} }
+end
+check(rejected(characters:create(new_character("muscular"))), "body build of another archetype accepted at creation")
+local created = resolved(characters:create(new_character("standard")), "create")
 local created_id = created and created.id
 check(created_id and created.archetype == "veteran", "created character not returned")
-local found = false
-for _, character in ipairs(resolved(characters:fetch(), "characters") or {}) do found = found or character.id == created_id end
-check(found, "created character not listed")
+local found
+for _, character in ipairs(resolved(characters:fetch(), "characters") or {}) do
+	if character.id == created_id then found = character end
+end
+check(found and found.body_build == "standard", "created character not listed with its body build")
 
 -- Store purchases (offer.lua:54-95 through store.lua:185-206 and store_front.lua:6-19). vendor_view_base.lua:749,
 -- 811-816 reads result.offer.state and items[].uuid; store_service.lua:253-276 turns each item into gear.

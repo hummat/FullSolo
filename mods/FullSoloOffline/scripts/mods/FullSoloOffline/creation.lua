@@ -17,20 +17,28 @@ local UUID = string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-"
 -- server-only and no client code reads it (profile_utils.lua:102,676,723 read companion.name), so
 -- FullSolo stores the name alone. cryptic voice_effects (character_create.lua:106-112) are refused: the
 -- record lacks them, so what the server stores for them is unknown.
+-- Darktide 53cc427f (1.14.1) adds two fields, because _generate_backend_profile copies the creator's whole
+-- profile (character_create.lua:1449-1492 at 53cc427f): body_build, which set_archetype draws from the
+-- archetype's body_builds (:512-523,894-899,915-927) and character_to_profile reads back
+-- (profile_utils.lua:661-692), and runtime_talents, always {} in the creator (:163,227). FullSolo keeps
+-- body_build and drops runtime_talents, which the client fills only in a mission
+-- (profile_synchronizer_host.lua:290) and character_to_profile starts empty.
 local REQUEST_FIELDS = {
 	id = "string", archetype = "string", name = "string", gender = "string", selected_voice = "string",
 	character_height = "number", career = "table", abilities = "table", breed = "string", lore = "table",
-	inventory = "table", companion = "table",
+	inventory = "table", companion = "table", body_build = "string", runtime_talents = "table",
 }
 local REQUIRED = { "archetype", "name", "gender", "selected_voice", "character_height", "breed", "lore", "inventory" }
 -- The character entry as GET /characters serves a new operative, minus server-only fields the client
--- never reads (prison_number, personal, statistics, memberships, body_build, abilities, _links).
+-- never reads (prison_number, personal, statistics, memberships, abilities, _links).
 local CHARACTER_FIELDS = {
 	id = "string", archetype = "string", name = "string", gender = "string", selected_voice = "string",
 	character_height = "number", breed = "string", lore = "table", inventory = "table", companion = "table",
+	body_build = "string",
 }
--- Only an operative of a companion archetype has one.
-local OPTIONAL_FIELDS = { companion = true }
+-- Only an operative of a companion archetype has a companion; operatives created before 1.14.1 have no
+-- body_build, which the client reads as standard (player_character_body.lua:96).
+local OPTIONAL_FIELDS = { companion = true, body_build = true }
 -- Starter weapons hold these slots; the server fills them, the client never sends them.
 local WEAPON_SLOTS = { "slot_primary", "slot_secondary" }
 -- Starter overrides as the record shows them for both broker starters.
@@ -207,6 +215,14 @@ function Creation.new(require, new_id)
 		}
 	end
 
+	-- Whether an archetype offers a body build: the creator and the Barber offer archetype.body_builds
+	-- (character_create.lua:1077-1081 at 53cc427f; dauntless_archetype.lua:55-58 lists standard and muscular).
+	function creation.body_build_permitted(archetype_name, body_build)
+		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
+		local archetype = ok and type(archetypes) == "table" and archetypes[archetype_name]
+		return type(archetype) == "table" and contains(archetype.body_builds, body_build)
+	end
+
 	-- Base stat names of a weapon template (dual_shivs_p1_m1.lua:1194-1460 weapon_template.base_stats;
 	-- weapon_stats.lua:94-95 matches item base_stats to them by name), sorted, or nil.
 	local function stat_names(template_name)
@@ -270,6 +286,9 @@ function Creation.new(require, new_id)
 			return nil, "archetype ownership not captured"
 		end
 		if request.breed ~= rules.breed then return nil, "breed mismatch" end
+		if request.body_build ~= nil and not creation.body_build_permitted(request.archetype, request.body_build) then
+			return nil, "body build not permitted"
+		end
 		if not creation.name_permitted(request.name, request.archetype) then return nil, "name not permitted" end
 		local companion = request.companion
 		if companion ~= nil then
@@ -288,6 +307,7 @@ function Creation.new(require, new_id)
 			id = id, archetype = request.archetype, name = request.name, gender = request.gender,
 			selected_voice = request.selected_voice, character_height = height, breed = request.breed,
 			lore = copy(request.lore), inventory = {}, companion = companion and { name = companion.name },
+			body_build = request.body_build,
 		}
 		local gear, used = {}, { [id] = true }
 		local function add(slot, master_id, overrides)

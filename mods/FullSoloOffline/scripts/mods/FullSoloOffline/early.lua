@@ -11,6 +11,24 @@ local function log(message)
 	print((("[FullSoloOffline] " .. message):gsub("%%", "%%%%")))
 end
 
+-- Notices tell the player in game what FullSolo did. The notification feed shows a "default" message as
+-- plain text (constant_element_notification_feed.lua:361-381,500-507). A notice waits until the feed has
+-- registered for the event (event_manager.lua:10-20,60-67), so one from startup shows at the title screen.
+local notices = {}
+local function notify(text)
+	log("NOTICE " .. text)
+	if notices[#notices] ~= text then notices[#notices + 1] = text end
+end
+local function show_notices()
+	local events = Managers.event and Managers.event._events
+	if not (events and events.event_add_notification_message) then return end
+	local pending = notices
+	notices = {}
+	for i = 1, #pending do
+		pcall(Managers.event.trigger, Managers.event, "event_add_notification_message", "default", pending[i])
+	end
+end
+
 local function caller_state()
 	local probe = rawget(_G, "FULLSOLO_PROBE")
 	local current = probe and probe.current_state or state.current
@@ -44,7 +62,9 @@ rawset(_G, "FULLSOLO_OFFLINE", true)
 BackendManager.authenticated = function() return state.authenticated end
 BackendManager.account_id = function() return state.account_id end
 -- backend_manager.lua:73-207 includes native update/retries; :493-523 starts native time sync.
+-- state_game.lua:446 calls update every frame, which also shows waiting notices.
 BackendManager.update = function(_, _, t)
+	if notices[1] then show_notices() end
 	if state.phase ~= "not-started" and state.phase ~= "resolved" and state.phase ~= "rejected"
 		and (not state.last_wait or t - state.last_wait >= 5) then
 		state.last_wait = t
@@ -185,13 +205,15 @@ if Router.validate(data, manifest) then
 		function(saved_state) return Router.migrate_gear_ids(data, saved_state, Stores.gear_id) end)
 	if not store then
 		log("STARTUP refused: local save unavailable; native auth remains inactive")
+		notify("FullSolo is not running: it refused the local save. The [FullSoloOffline] lines in the game log say why.")
 		return
 	end
 end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
-local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require)
+local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require, notify)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
+	notify("FullSolo is not running: its offline data is incomplete. The [FullSoloOffline] lines in the game log say why.")
 	return
 end
 Router.install(BackendManager, router)
@@ -470,6 +492,9 @@ AccountService.signin = function(self)
 				Managers.data_service.crafting:warm_trait_sticker_book_cache()
 				state.phase = "resolved"
 				log("SIGNIN resolved local-only; title synchronization pending")
+				local count = type(profiles.profiles) == "table" and #profiles.profiles or 0
+				notify("FullSolo is running offline with " .. count .. " operatives" .. (store.enabled
+					and "; your progress goes to the local save" or ", but the local save is off: changes are not kept"))
 				return {
 					profiles = profiles.profiles, selected_profile = profiles.selected_profile, gear = profiles.gear,
 					has_created_first_character = profile_results[2], account_id = auth.sub,
@@ -479,6 +504,8 @@ AccountService.signin = function(self)
 		end)
 	end):catch(function(error_data)
 		log("SIGNIN rejected phase=" .. state.phase .. "; inspect first denial/unmet dependency")
+		notify("FullSolo could not sign in offline. After a game update, run Play online, start the game once and quit, "
+			.. "then run Play offline.")
 		state.phase = "rejected"
 		-- Stock catch reports and resolves nil (account_service.lua:176-201); state_title.lua:595 expects nil.
 		Managers.error:report_error(require("scripts/managers/error/errors/sign_in_error"):new(error_data))

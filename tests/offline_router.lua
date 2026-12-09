@@ -239,7 +239,9 @@ check(logs[#logs] == "REQUEST POST /store/<id>/wallets/<id>/purchases denied (sa
 
 -- Enabled store: each listed write goes through commit and shows in served reads.
 local store = mock_store(true)
-local saving = Router.new(data, manifest, Promise, log, caller_state, store)
+local notices = {}
+local saving = Router.new(data, manifest, Promise, log, caller_state, store, nil, nil, nil,
+	function(text) notices[#notices + 1] = text end)
 assert(saving)
 local saved_backend = {}
 Router.install(saved_backend, saving)
@@ -260,6 +262,8 @@ check(served_selection() == other_id and store.generation == 1, "failed commit c
 rejected(put(saved_backend, inventory_path, { { instanceId = "gear-2", slotId = "slot_primary" } }),
 	"failed equip commit resolved the promise")
 check(served_operative(1).inventory.slot_primary == "gear-1", "failed equip changed the served inventory")
+check(#notices == 2 and notices[2] == "FullSolo could not write the local save; the change was not kept",
+	"failed writes not shown in game")
 store.fail = false
 check(saving.select_character(nil, character_id).state == "fulfilled", "reselection rejected")
 -- characters.lua:32-55: equip by instanceId; masterId and unknown or unfitting gear are denied.
@@ -331,6 +335,9 @@ end
 local mission = {}
 saving.mission_complete(mission, "won", 3, { plasteel = 25, diamantine = 10 })
 check(has_log("REWARD won challenge=3 credits=+7440 xp=+3100 plasteel=+25 diamantine=+10"), "reward not logged")
+local shown = #notices
+check(notices[shown] == "FullSolo saved the mission reward: +3100 XP, +7440 credits, +25 plasteel, +10 diamantine",
+	"reward not shown in game")
 local function wallet(body, currency)
 	for _, entry in ipairs(body.wallets) do
 		if entry.balance.type == currency then return entry end
@@ -357,6 +364,8 @@ rewarded_state(8440, 60, 35, 3200, "lost mission rewarded")
 store.fail = true
 saving.mission_complete({}, "won", 1, { plasteel = 0, diamantine = 0 })
 check(logs[#logs] == "REWARD failed (save write failed)", "failed reward not logged")
+check(#notices == shown + 1 and notices[#notices] == "FullSolo could not save the mission reward",
+	"repeated, lost or failed mission shown wrongly in game")
 rewarded_state(8440, 60, 35, 3200, "failed reward commit changed the save")
 store.fail = false
 saving.mission_complete({}, "won", 9, { plasteel = 0, diamantine = 0 })
@@ -1105,8 +1114,9 @@ check(original_calls == 0, "early hooks called original transport")
 -- A refused local save (binding mismatch, both slots damaged) stops startup like a damaged dataset.
 save_refused = true
 dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/early.lua")
-check(logs[#logs] == "[FullSoloOffline] STARTUP refused: local save unavailable; native auth remains inactive",
-	"save refusal not logged")
+check(logs[#logs - 1] == "[FullSoloOffline] STARTUP refused: local save unavailable; native auth remains inactive"
+	and logs[#logs]:find("NOTICE FullSolo is not running: it refused the local save", 1, true),
+	"save refusal not logged or not shown in game")
 rejected(backend_class:authenticate(), "refused save retained authentication")
 rejected(backend_class:title_request(account_path), "refused save retained title transport")
 check(not backend_class:authenticated(), "refused save retained identity")

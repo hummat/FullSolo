@@ -1301,12 +1301,14 @@ end
 -- the in-memory selection. creation: creation.lua's object, or nil to deny operative creation.
 -- stores: stores.lua's object, or nil to deny created operatives' stores and armoury purchases.
 -- game_require: the game's require, for its bundled Grudge Marks configs; nil denies their settings.
-function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require)
+-- notify: shows a short text to the player in game (early.lua), or nil to show nothing.
+function Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, game_require, notify)
 	local valid, errors, _, captured = Router.validate(data, manifest)
 	if not valid then
 		for _, issue in ipairs(errors) do log("DATA refused " .. issue) end
 		return nil
 	end
+	notify = notify or function() end
 	local account = data.authentication.sub
 	local operatives, operative_index = index_operatives(data)
 	local gear = index_gear(data)
@@ -1536,15 +1538,18 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		return Promise.rejected({ code = 400, description = "FullSoloOffline denied " .. method .. " " .. safe })
 	end
 	-- The game's promise settles only after store:commit; save.lua logs SAVE wrote/write failed. `details`
-	-- are lines logged after the commit.
-	local function save(label, mutate, value, details)
+	-- are lines logged after the commit; `notice` tells the player in game that a change of theirs was saved.
+	-- A failed write always gets a notice.
+	local function save(label, mutate, value, details, notice)
 		local state = select(1, caller_state())
 		if not store:commit(mutate) then
 			log(label .. " rejected (save write failed) state=" .. state)
+			notify("FullSolo could not write the local save; the change was not kept")
 			return Promise.rejected({ code = 400, description = "FullSoloOffline save write failed" })
 		end
 		log(label .. " saved state=" .. state)
 		for _, line in ipairs(details or {}) do log(line) end
+		if notice then notify(notice) end
 		return Promise.resolved(value)
 	end
 
@@ -2801,19 +2806,21 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			if not url and method == "POST" and path == purchase_path then
 				local mutate, response = purchase(options.body)
 				if not mutate then return denied(method, path, response) end
-				return save("REQUEST POST " .. Router.display_path(path), mutate, response)
+				return save("REQUEST POST " .. Router.display_path(path), mutate, response, nil, "FullSolo saved your purchase")
 			end
 			local contract_owner, contract_rest
 			if not url then contract_owner, contract_rest = contract_path(path) end
 			if contract_owner then
 				local mutate, response, label = contract_write(method, contract_owner, contract_rest)
 				if not mutate then return denied(method, path, response) end
-				return save(label, mutate, response)
+				return save(label, mutate, response, nil, method == "POST" and "FullSolo saved your contract reward"
+					or "FullSolo saved your new contract task")
 			end
 			if not url and method == "POST" and path == characters_path then
 				local mutate, response = create(options.body)
 				if not mutate then return denied(method, path, response) end
-				return save("CREATE operative index=" .. (#data.characters.characters + #created_ids() + 1), mutate, response)
+				return save("CREATE operative index=" .. (#data.characters.characters + #created_ids() + 1), mutate, response, nil,
+					"FullSolo saved your new operative")
 			end
 			-- mission_board.lua:294-316 POST <characters>/<char>/campaigns/player-journey/skip; the record
 			-- answered 202 with an empty body. A created operative already has the post-skip template
@@ -2828,7 +2835,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			if not url and method == "POST" and path == crafting_path then
 				local mutate, response, op = craft(options.body)
 				if not mutate then return denied(method, path, response) end
-				return save("REQUEST POST " .. Router.display_path(path) .. " op=" .. op, mutate, response)
+				return save("REQUEST POST " .. Router.display_path(path) .. " op=" .. op, mutate, response, nil,
+					"FullSolo saved your crafting")
 			end
 			-- Penance progress and reward claims (issue #11).
 			if not url and method == "PATCH" and path == "/commendations" then
@@ -2845,7 +2853,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					log("PENANCE claim refused " .. (details and details .. " " or "") .. "(" .. response .. ")")
 					return denied(method, path, response)
 				end
-				return save("REQUEST PUT " .. Router.display_path(path), mutate, response, details)
+				return save("REQUEST PUT " .. Router.display_path(path), mutate, response, details, "FullSolo saved your penance reward")
 			end
 			local claim_tier = not url and method == "POST" and type(path) == "string" and path:sub(1, #tracks_prefix) == tracks_prefix
 			local blessing = not url and method == "PUT" and type(path) == "string" and path:sub(1, #traits_prefix) == traits_prefix
@@ -2853,7 +2861,8 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				local mutate, response, details
 				if claim_tier then mutate, response, details = claim(path) else mutate, response = buy_blessing(path) end
 				if not mutate then return denied(method, path, response) end
-				return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, response, details)
+				return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, response, details,
+					blessing and "FullSolo saved your blessing purchase" or nil)
 			end
 			local mutate = not url and store.enabled and write(method, path, options.body)
 			if not mutate then return denied(method, path) end
@@ -3104,6 +3113,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end)
 			if not ok then
 				log("REWARD failed (save write failed)")
+				notify("FullSolo could not save the mission reward")
 				return
 			end
 			log("REWARD won challenge=" .. tostring(challenge) .. " credits=+" .. granted.credits .. " xp=+" .. xp
@@ -3127,6 +3137,13 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			elseif contract.fulfilled then
 				log("CONTRACT progress none (contract fulfilled)")
 			end
+			local gains = { "+" .. xp .. " XP" }
+			for _, currency in ipairs({ "credits", "plasteel", "diamantine" }) do
+				if granted[currency] > 0 then gains[#gains + 1] = "+" .. granted[currency] .. " " .. currency end
+			end
+			if updated and paid > 0 then gains[#gains + 1] = "+" .. paid .. " marks" end
+			if drop then gains[#gains + 1] = "a weapon" end
+			notify("FullSolo saved the mission reward: " .. table.concat(gains, ", "))
 			return { drop = result_drop, mastery = mastery }
 		end,
 	}

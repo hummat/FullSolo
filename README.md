@@ -71,7 +71,7 @@ FullSolo never sends offline progress to Fatshark. To make sure the game process
 
 ## Troubleshooting
 
-The game writes its log to `%APPDATA%\Fatshark\Darktide\console_logs` on Windows. On Linux it sits inside the Proton prefix, under `steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs`. Lines starting with `[FullSoloOffline]` show what the adapter answered, denied or refused. When you open an issue, include those lines, with ids and names removed.
+While FullSolo runs offline, it shows short notices in the game: after sign-in, when it saves a purchase, crafting, a new operative or a mission reward, and when something fails. If the title screen shows a sign-in error, the FullSolo notice beside it says what to do. The game writes its log to `%APPDATA%\Fatshark\Darktide\console_logs` on Windows. On Linux it sits inside the Proton prefix, under `steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs`. Lines starting with `[FullSoloOffline]` show what the adapter answered, denied or refused. When you open an issue, include those lines, with ids and names removed.
 
 ## Goal and scope
 

@@ -4,13 +4,16 @@
 hooks:    every engine member the mods replace or hook still exists in the source.
 paths:    every "scripts/..." module named in mods/ and tests/ still exists.
 requests: the backend requests the game's client code builds match tests/backend_requests.txt,
-          the reviewed inventory FullSolo's router was checked against.
+          the reviewed inventory FullSolo's router was checked against at the source revision
+          pinned in darktide-source.json.
 
-Errors print as "ERROR: ..." lines (tools/engine-drift-report.sh copies them into the drift issue).
-After reviewing a request change against the router, --update rewrites the inventory.
+Errors print as "ERROR: ..." lines (the engine-drift workflow copies them into the drift issue).
+After reviewing a request change against the router, --update rewrites the inventory and moves the
+pin to the source HEAD, with the game version taken from its commit subject.
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -19,7 +22,8 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 INVENTORY = REPOSITORY / "tests" / "backend_requests.txt"
-HEADER = "# Darktide-Source-Code "
+PIN = REPOSITORY / "darktide-source.json"
+GAME_VERSION = re.compile(r"\bVersion (\d+(?:\.\d+)+)\b")
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 # Hook sites in the mods. early.lua: guard("Class", "method") and Receiver.member = ...;
@@ -218,9 +222,9 @@ def request_inventory(source):
     return lines
 
 
-def revision(root):
-    result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True)
-    return result.stdout.strip() if result.returncode == 0 else "unknown"
+def git(root, *arguments):
+    result = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def check(root, update):
@@ -251,16 +255,21 @@ def check(root, update):
                 errors.append(f"{path.relative_to(REPOSITORY).as_posix()}: module {module} not found")
 
     current = request_inventory(source)
-    head = revision(root)
+    head = git(root, "rev-parse", "HEAD") or "unknown"
+    game_version = ""
     if not current:
         errors.append("no backend requests found in the source; the extraction patterns no longer match it")
     elif update:
-        INVENTORY.write_text(HEADER + head + "\n" + "\n".join(current) + "\n", encoding="utf-8")
-        print(f"engine check: wrote {len(current)} request functions at {head[:8]} to {INVENTORY.relative_to(REPOSITORY)}")
+        subject = git(root, "log", "-1", "--format=%s")
+        version = GAME_VERSION.search(subject)
+        game_version = version.group(1) if version else ""
+        if head == "unknown":
+            errors.append(f"{root} is not a git checkout; --update needs its revision")
+        elif not game_version:
+            errors.append(f"no game version in the source HEAD subject {subject!r}; --update needs one")
     else:
-        lines = read(INVENTORY).splitlines()
-        reviewed = lines[0][len(HEADER):][:8] if lines and lines[0].startswith(HEADER) else "unknown"
-        expected = [line for line in lines if line and not line.startswith("#")]
+        reviewed = json.loads(read(PIN))["git_revision"][:8]
+        expected = [line for line in read(INVENTORY).splitlines() if line]
         removed = [line for line in expected if line not in current]
         added = [line for line in current if line not in expected]
         errors.extend(f"request removed or changed since {reviewed}: {line}" for line in removed)
@@ -272,6 +281,13 @@ def check(root, update):
         print("ERROR: " + error)
     if errors:
         return 1
+    if update:
+        INVENTORY.write_text("\n".join(current) + "\n", encoding="utf-8")
+        PIN.write_text(json.dumps({"git_revision": head, "game_version": game_version}, indent=2) + "\n",
+                       encoding="utf-8")
+        print(f"engine check: wrote {len(current)} request functions to {INVENTORY.relative_to(REPOSITORY)} and "
+              f"pinned {PIN.relative_to(REPOSITORY)} to {head[:8]} ({game_version})")
+        return 0
     print(f"engine check: {targets} hook targets, {len(paths)} module paths and {len(current)} request functions "
           f"match the source at {head[:8]}")
     return 0
@@ -281,7 +297,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Check FullSolo's engine contracts against the decompiled source.")
     parser.add_argument("--source", type=Path, default=REPOSITORY.parent / "Darktide-Source-Code",
                         help="decompiled source checkout (default: ../Darktide-Source-Code)")
-    parser.add_argument("--update", action="store_true", help="rewrite tests/backend_requests.txt from the source")
+    parser.add_argument("--update", action="store_true",
+                        help="rewrite tests/backend_requests.txt and darktide-source.json from the source")
     args = parser.parse_args(argv)
     return check(args.source.resolve(), args.update)
 

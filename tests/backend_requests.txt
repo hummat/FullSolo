@@ -1,4 +1,3 @@
-# Darktide-Source-Code 53cc427fa92779b64077ca05d04fcd2b0ff092f5
 scripts/backend/account Account.get_boon_inventory: account(account) url(boons)
 scripts/backend/account Account.get: account(account) url()
 scripts/backend/account Account.set_data: account(account) url(/data/) path({}) method=PUT body data

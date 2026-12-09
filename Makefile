@@ -10,7 +10,7 @@ DARKTIDE_SOURCE ?= ../Darktide-Source-Code
 check:
 	@for f in $(PROBE_FILES) $(OFFLINE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
 	$(LUACHECK) --config .luacheckrc $(filter %.lua,$(PROBE_FILES) $(OFFLINE_FILES)) tests/capture_redaction.lua tests/offline_router.lua tests/offline_stores.lua tests/offline_save.lua tests/offline_crafting.lua tests/offline_rewards.lua tests/offline_penances.lua tests/offline_clients.lua
-	shellcheck tools/darktide-netblock.sh tools/darktide-launch.sh tools/install-netblock-root.sh tools/fullsolo-run.sh tools/engine-drift-report.sh tests/test_netblock.sh tests/test_run_tools.sh
+	shellcheck tools/darktide-netblock.sh tools/darktide-launch.sh tools/install-netblock-root.sh tools/fullsolo-run.sh tests/test_netblock.sh tests/test_run_tools.sh
 	luajit tests/capture_redaction.lua
 	luajit tests/offline_router.lua
 	luajit tests/offline_stores.lua
@@ -18,7 +18,7 @@ check:
 	luajit tests/offline_crafting.lua
 	luajit tests/offline_rewards.lua
 	luajit tests/offline_penances.lua
-	python3 -m unittest tests/test_extract_local_data.py tests/test_records.py tests/test_resync.py tests/test_fullsolo.py
+	python3 -m unittest tests/test_extract_local_data.py tests/test_records.py tests/test_resync.py tests/test_fullsolo.py tests/test_engine_check.py
 	@$(MAKE) --no-print-directory engine-check
 
 # Engine contracts against the decompiled source in DARKTIDE_SOURCE: hook targets, module paths and the reviewed

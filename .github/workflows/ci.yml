@@ -17,13 +17,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # The revision tests/backend_requests.txt was reviewed against. engine-drift.yml checks the newest one.
-      - name: Checkout reviewed decompiled Darktide source
-        run: |
-          sha=$(awk '/^# Darktide-Source-Code /{print $3; exit}' tests/backend_requests.txt)
-          git init -q ../Darktide-Source-Code
-          git -C ../Darktide-Source-Code fetch -q --depth 1 https://github.com/Aussiemon/Darktide-Source-Code.git "$sha"
-          git -C ../Darktide-Source-Code checkout -q FETCH_HEAD
+      # The revision in darktide-source.json. engine-drift.yml checks the newest one.
+      - name: Checkout pinned decompiled Darktide source
+        uses: hummat/darktide-devkit/.github/actions/darktide-source@main
 
       - name: Install tools
         run: |

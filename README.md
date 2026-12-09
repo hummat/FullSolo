@@ -14,14 +14,16 @@ Automated runs with the game's network blocked and one played session have shown
 
 - a start to the main menu with your operatives, and new operatives of all six archetypes (the prologue is skipped);
 - the Mourningstar with the facilities you had unlocked online;
-- Solo Play missions that pay experience, credits, materials and sometimes a weapon, with levels up to 30 and weapon mastery;
+- Solo Play missions and missions from the Mourningstar's mission board that pay experience, credits, materials and sometimes a weapon, with levels up to 30 and weapon mastery;
+- Havoc orders from the Havoc terminal for operatives of level 30, with ranks that rise as you win;
 - the credits store, the armoury, the marks store's pre-rolled offers and crafting at Hadron;
-- Melk's contract tasks for won missions and collected materials;
-- penance progress and penance claims.
+- the cosmetics vendor's outfits, weapon skins and trinkets for credits;
+- Melk's contracts, from won missions and collected materials up to the marks for the whole contract;
+- penance progress, penance rewards and the penance track.
 
-Only one mission has been played offline so far. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. These amounts are FullSolo's own, since Fatshark's formulas aren't public.
+One mission has been played by hand offline so far; the others ran under an autopilot. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. A mission from the board also pays its circumstance and side-mission bonuses. These amounts and the Havoc ranks follow FullSolo's own rules, since Fatshark's aren't public.
 
-Still missing: Steam has to be online ([#13](https://github.com/hummat/FullSolo/issues/13)), the mission board stays closed and missions start through Solo Play ([#12](https://github.com/hummat/FullSolo/issues/12)), the cosmetics vendor sells nothing ([#14](https://github.com/hummat/FullSolo/issues/14)) and neither does the Commissary, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics, and no run has completed a whole contract yet ([#9](https://github.com/hummat/FullSolo/issues/9)). The game sometimes hangs when it quits ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process (in the Task Manager on Windows).
+Still missing: a start with Steam in offline mode is untested ([#13](https://github.com/hummat/FullSolo/issues/13)), Havoc pays no weekly rewards, the Commissary sells nothing, and there is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)). Contracts have no tasks for kills or other statistics ([#9](https://github.com/hummat/FullSolo/issues/9)). The game sometimes hangs when it quits ([#10](https://github.com/hummat/FullSolo/issues/10)). It has saved by then, so end the process (in the Task Manager on Windows).
 
 ## Requirements
 
@@ -47,7 +49,7 @@ Both find Darktide in your Steam libraries. If they can't, the window says so: a
 1. Run `Play online.bat` (Linux: `online`). Since no offline data is installed yet, it installs the FullSoloProbe mod, which records your account on the next start, and puts it first in `mods/mod_load_order.txt`.
 2. Start Darktide from Steam as usual, online, and wait a few seconds once the operative selection has loaded. Besides recording what the game loads anyway, the probe asks Fatshark's servers, through the game's own code, for the data your operative views and the vendors show, such as weapon mastery and penances. It only reads. Then quit through the game's menu, and the probe writes your account data to a file in `mods/FullSoloProbe`.
 3. Run `Play offline.bat` (Linux: `offline`). It turns that recording into offline data, installs the FullSoloOffline mod with it, puts FullSoloOffline and Solo Play first in the load order and creates your local save in `mods/FullSoloSave`.
-4. Start Darktide from Steam. Steam itself has to be online; FullSolo answers the game's requests to Fatshark's servers.
+4. Start Darktide from Steam. Keep Steam online, since a start with Steam in offline mode is untested; FullSolo answers the game's requests to Fatshark's servers.
 
 If the game closed before the operative selection had loaded, the recording is incomplete and `offline` says so. Run `online` again and repeat step 2.
 
@@ -59,7 +61,7 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 
 ## After a game update
 
-An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. `online` compares the game's Steam build with the one your offline data came from and loads the probe again when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. FullSolo has no rule yet for an item that a game update removes or renames, so offline gear holding such an item is untested after that update ([#4](https://github.com/hummat/FullSolo/issues/4)).
+An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. `online` compares the game's Steam build with the one your offline data came from and loads the probe again when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
 
 To start over with your current online operatives instead, run `python3 tools/fullsolo.py build --new-save` after the recording (on Windows, `.\python\python.exe tools\fullsolo.py build --new-save` in a terminal in the FullSolo folder), then `offline`. It moves the old save to a dated folder next to it.
 
@@ -83,7 +85,7 @@ While FullSolo runs offline, it shows short notices in the game: after sign-in, 
 
 Fatshark's [modding policy](https://forums.fatsharkgames.com/t/darktide-modding-policy/75407) allows mods that leave other players, the servers and paid content alone, and FullSolo does. Darktide's [EULA](https://store.steampowered.com/eula/1361210_eula_0) also forbids programs that "intercept, emulate, or redirect" the game's communication with Fatshark's services, which is what FullSolo does for your own game. Fatshark hasn't commented on FullSolo, so use it at your own risk.
 
-FullSolo needs your own copy of the game and your own account, and it unlocks no premium content: the Commissary and the cosmetics vendor sell nothing offline, and you can create an operative of a DLC class only if your account already has one. The download contains no game files or account data. Store prices and mission rewards follow FullSolo's own rules, fitted to the prices and rewards seen in recordings. FullSolo is a fan project and not affiliated with Fatshark.
+FullSolo needs your own copy of the game and your own account, and it unlocks no premium content: the Commissary sells nothing offline, the cosmetics vendor sells only its offers for credits, and you can create an operative of a DLC class only if your account already has one. The download contains no game files or account data. Store prices and mission rewards follow FullSolo's own rules, fitted to the prices and rewards seen in recordings. FullSolo is a fan project and not affiliated with Fatshark.
 
 ## Development
 

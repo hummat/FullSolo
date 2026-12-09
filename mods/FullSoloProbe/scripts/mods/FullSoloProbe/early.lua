@@ -272,10 +272,21 @@ local PATH_METHODS = {
 
 -- Record mode: the user's own online sessions, kept as the basis for FullSolo's economy rules
 -- (GitHub issue #3). Test runs load autopilot (fullsolo-run.sh capture and offline) or
--- FullSoloOffline (offline and play); every other load order is recorded. DML lists every mod
--- before it runs the first descriptor (mods/base/mod_manager.lua _build_mod_table, _load_mod).
--- An unreadable list keeps the test behaviour.
+-- FullSoloOffline (offline and play), and the player tool's online command asks for a capture
+-- with the marker file FULLSOLO_CAPTURE (tools/fullsolo.py); every other load order is recorded.
+-- DML lists every mod before it runs the first descriptor (mods/base/mod_manager.lua
+-- _build_mod_table, _load_mod). An unreadable list keeps the test behaviour.
+local CAPTURE_MARKER = "./../mods/FullSoloProbe/FULLSOLO_CAPTURE"
+
 local function is_record_mode()
+	local marker = Mods.lua.io.open(CAPTURE_MARKER, "r")
+
+	if marker then
+		marker:close()
+
+		return false
+	end
+
 	local managers = rawget(_G, "Managers")
 	local mod_manager = type(managers) == "table" and rawget(managers, "mod")
 	local entries = type(mod_manager) == "table" and rawget(mod_manager, "_mods")

@@ -63,7 +63,7 @@ A missing `DESCRIPTOR` line means the mod did not load or was not listed first. 
 
 ### Recording online sessions
 
-The probe can record normal online play as the basis for FullSolo's own economy rules ([#3](https://github.com/hummat/FullSolo/issues/3)). Install it as in steps 1 and 2 above and keep the rest of your load order. When neither `autopilot` nor `FullSoloOffline` is listed, the probe runs in record mode: the `DESCRIPTOR` line shows `mode=record`, and every launch writes `mods/FullSoloProbe/record-<UTC launch time>-1.jsonl`. Runs through `tools/fullsolo-run.sh` always list one of the two and keep the capture behaviour above.
+The probe can record normal online play as the basis for FullSolo's own economy rules ([#3](https://github.com/hummat/FullSolo/issues/3)). Install it as in steps 1 and 2 above and keep the rest of your load order. When neither `autopilot` nor `FullSoloOffline` is listed and `mods/FullSoloProbe/FULLSOLO_CAPTURE` does not exist, the probe runs in record mode: the `DESCRIPTOR` line shows `mode=record`, and every launch writes `mods/FullSoloProbe/record-<UTC launch time>-1.jsonl`. Runs through `tools/fullsolo-run.sh` always list one of the two and keep the capture behaviour above. The player tool's `online` command writes the marker when it needs a capture, so that start writes a capture instead, and its `offline` command removes the marker after a successful build.
 
 Record mode differs from a capture in five ways:
 

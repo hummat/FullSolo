@@ -176,10 +176,6 @@ if type(Stores) ~= "table" then error("FullSoloOffline stores unavailable; start
 -- (backend_manager.lua:554-562; sync_time is disabled above). Settings are read while a store is served.
 local stores = Stores.new(require, function() return Application.guid() end,
 	function() return Managers.backend:get_server_time() end)
--- The hub's mission board (issue #12): boards generated per rotation of the same clock.
-local Missions = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/missions")
-if type(Missions) ~= "table" then error("FullSoloOffline missions unavailable; startup refused") end
-local missions = Missions.new(require, Stores.generator, function() return Managers.backend:get_server_time() end)
 local function read_json(filename)
 	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
 	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
@@ -198,6 +194,12 @@ local function read_json(filename)
 	return value
 end
 local data, manifest = Router.load(read_json)
+-- The hub's mission board (issue #12): boards generated per rotation of the same clock, with story entries
+-- from the captured campaigns list.
+local Missions = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/missions")
+if type(Missions) ~= "table" then error("FullSoloOffline missions unavailable; startup refused") end
+local missions = Missions.new(require, Stores.generator, function() return Managers.backend:get_server_time() end,
+	type(data) == "table" and data.campaigns or nil)
 -- Havoc (issue #12): orders on the captured settings' rank system, each carrying the data string the game's
 -- own generator writes (utilities/havoc.lua:16-135), read while an order is made in the hub. The account's
 -- captured online Havoc state seeds the first order (havoc.lua Havoc.seed). It is read here, not by
@@ -354,7 +356,11 @@ local function retime_summary()
 		and report.eor.team.participants
 	if type(character) ~= "table" or character.local_session_report ~= true or type(participants) ~= "table" then return end
 	local cards = {}
-	for _, card in ipairs(character.rewards or {}) do cards[#cards + 1] = { kind = card.kind } end
+	for _, card in ipairs(character.rewards or {}) do
+		-- _get_level_up_card_time reads level and rewards of the backend's levelUp card (progression_manager.lua:
+		-- 1224-1248); the backend card's rewards are empty, the weapon unlocks are counted from the level.
+		cards[#cards + 1] = card.kind == "levelUp" and { kind = "levelUp", level = card.level, rewards = {} } or { kind = card.kind }
+	end
 	for _ = 1, #(character.mastery_rewards or {}) do cards[#cards + 1] = { kind = "track" } end
 	local account_id = Managers.player:local_player(1):account_id()
 	for _, participant in ipairs(participants) do
@@ -369,7 +375,10 @@ end
 -- card as _parse_reward_cards leaves it (end_player_view_blueprints.lua:495-522 reads the details), the
 -- settings and totals _setup_progress_bar reads (end_player_view.lua:303-347), and the new level on the
 -- profile and on the player's participant entry. The start level stays SoloPlay's, the profile's level
--- when the mission ended.
+-- when the mission ended. Each level gained gets the record's level-up card, { kind = "levelUp", target =
+-- "character", level, rewards = {} }, after the xp card, with the archetype's weapon unlocks of that level
+-- that _parse_reward_cards adds (progression_manager.lua:913-915,950-971); the summary shows one card per
+-- unlock (end_player_view.lua:376-388).
 local function show_experience(experience)
 	local progression = Managers.progression
 	local report = progression and progression._session_report
@@ -383,6 +392,12 @@ local function show_experience(experience)
 		amount_gained = experience.gained, details = { from_circumstance = experience.from_circumstance,
 			from_side_mission = experience.from_side_mission, from_side_mission_bonus = 0, from_total_bonus = 0,
 			total = experience.gained } } } })
+	local start_level = character.start_character_level
+	for level = start_level + 1, experience.level do
+		local card = { kind = "levelUp", target = "character", level = level, rewards = {} }
+		progression:_add_level_up_unlocks_to_card(card)
+		table.insert(character.rewards, 1 + level - start_level, card)
+	end
 	local curve = experience.curve
 	character.experience_settings = { experience_table = curve, max_level = #curve, max_level_experience = curve[#curve] }
 	character.starting_experience = experience.start_xp
@@ -401,7 +416,7 @@ local function show_experience(experience)
 		end
 	end
 	show_experience_bar()
-	log("REWARD experience card added level=" .. tostring(character.start_character_level) .. "->" .. experience.level)
+	log("REWARD experience card added level=" .. start_level .. "->" .. experience.level)
 end
 -- Weapon mastery on the end-of-round card and its tier claims, as _parse_report does online with the
 -- report's track cards (progression_manager.lua:287-354), which the local report skips. `rewards` are

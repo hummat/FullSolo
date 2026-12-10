@@ -403,6 +403,18 @@ check(lasgun_entry and lasgun_entry.state.xpTracked == 300 and lasgun_entry.stat
 check(request(lasgun_tiers .. "2", { method = "POST" }) == nil and request(lasgun_tiers .. "1", { method = "POST" }) ~= nil
 	and request(lasgun_tiers .. "2", { method = "POST" }) ~= nil and request(lasgun_tiers .. "3", { method = "POST" }) == nil,
 	"claims continue from re-synced xp")
+-- A later re-sync whose mastery list lacks the lasgun track (its weapon left the game): the save, which
+-- holds lasgun progress and claims, still loads, and the track's captured state is served as captured.
+local lasgun_listing = table.remove(data.mastery_tracks.tracks, 2)
+local reopened, retired_router = pcall(open)
+check(reopened, "save with a retired track refused: " .. tostring(retired_router))
+if reopened then
+	router = retired_router
+	local retired = track_state(lasgun_track)
+	check(retired and retired.xpTracked == 300 and retired.rewarded == -1, "retired track not served as captured")
+end
+data.mastery_tracks.tracks[2] = lasgun_listing
+router = open()
 
 -- Router.validate_state refuses tampered crafting deltas.
 local function refused(state, problem)
@@ -421,7 +433,8 @@ refused({ mastery = { [axe_track] = { xp = 601, rewarded = 0 } } }, "mastery xp 
 refused({ mastery = { [axe_track] = { xp = -1, rewarded = 0 } } }, "mastery xp out-of-range")
 refused({ mastery = { [axe_track] = { xp = 150, rewarded = -2 } } }, "mastery rewarded out-of-range")
 refused({ mastery = { [axe_track] = { xp = 150, rewarded = 2 } } }, "mastery rewarded out-of-range")
-refused({ mastery = { [id(0x999)] = { xp = 1, rewarded = -1 } } }, "mastery unknown-track")
+refused({ mastery = { [id(0x999)] = { xp = -1, rewarded = -1 } } }, "mastery wrong-type")
+refused({ mastery = { invented = { xp = 1, rewarded = -1 } } }, "mastery unknown-track")
 refused({ blessings = { bespoke_axe = { [blessing("axe", 3)] = 8 } } }, "blessings invalid-rank")
 refused({ blessings = { bespoke_axe = { [blessing("lasgun", 1)] = 1 } } }, "blessings unknown-blessing")
 check(Router.validate_state(data, { mastery = { [axe_track] = { xp = 600, rewarded = 3 } } }), "valid mastery accepted")

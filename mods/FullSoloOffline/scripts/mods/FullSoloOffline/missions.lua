@@ -2,11 +2,11 @@
 -- (mission_board.lua:188-196), its bonus multipliers from GET /mission-board/rewards (:217-223) and the
 -- current event from GET /mission-event (mission_happenings.lua:16-20), and starts the selected entry
 -- through MissionBoardService.start_mission (mission_board_service.lua:71-73; early.lua starts it locally).
--- The server's board generator is unknown. Every rule below is FullSolo's own, fitted to the three boards
--- of the online records (tools/records.py): only common entries of mission size 1, their credits and xp
--- by danger level, circumstance and side mission, and how entries group. Each rule names its evidence.
--- Pure Lua: game settings are read through the `require` given to Missions.new while a board is built,
--- when the main menu has loaded them.
+-- The server's board generator is unknown. Every rule below is FullSolo's own, fitted to the boards of the
+-- online records (tools/records.py): common entries of mission size 1, their credits and xp by danger
+-- level, circumstance and side mission, how entries group, and the story entries of the campaigns list.
+-- Each rule names its evidence. Pure Lua: game settings are read through the `require` given to
+-- Missions.new while a board is built, when the main menu has loaded them.
 local Missions = {}
 
 local MISSION_TEMPLATES = "scripts/settings/mission/mission_templates"
@@ -56,10 +56,28 @@ local SIDES = {
 	{ name = "side_mission_grimoire", weight = 5,
 		extra = { { 2510, 475 }, { 4465, 750 }, { 8890, 1040 }, { 11970, 1340 }, { 14700, 1365 } } },
 }
--- Maps left off the board. The operations maps (operations_mission_templates.lua) were recorded only at a
--- reduced mission size whose rewards FullSolo has not fitted; km_enforcer_twins needs SoloPlay's pacing
--- override (SoloPlaySettings.lua:112-123), which a board entry cannot carry.
+-- Maps left off the common entries. The operations maps (operations_mission_templates.lua) were recorded
+-- on common entries only at a reduced mission size whose rewards FullSolo has not fitted; km_enforcer_twins
+-- needs SoloPlay's pacing override (SoloPlaySettings.lua:112-123), which only a flagged story entry carries.
 local EXCLUDED = { op_train = true, op_no_mans_land = true, km_enforcer_twins = true }
+-- Story entries (issue #28). Each of the nine recorded boards listed every mission of the captured campaigns
+-- list (GET /data/campaigns), with each of its circumstances, at the five danger levels: category story,
+-- the list's first mission giver and its flags plus altered, requiredLevel 1, no side mission. Credits
+-- were the common BASE and xp 100 plus BASE less 100, both scaled by the mission size of the two
+-- operations maps (STORY_SIZE). The circumstance extras were a share per circumstance (STORY) of those
+-- credits and of that xp less 100. Rounded to 5, this reproduces 939 of the 975 recorded story entries;
+-- the other 36, the operations maps at danger 3 to 5, paid 5 xp less.
+local STORY_SIZE = { op_train = 0.45, op_no_mans_land = 0.75 }
+local STORY = {
+	player_journey_01 = { 0.25, 0 }, player_journey_02 = { 0.2, 0.1 }, player_journey_03 = { 0.15, 0.2 },
+	player_journey_04 = { 0.1, 0.3 }, player_journey_05 = { 0.05, 0.4 }, player_journey_06_A = { 0, 0.5 },
+	player_journey_06_B = { 0, 0.5 }, player_journey_07_A = { 0, 0.6 }, player_journey_07_B = { 0, 0.6 },
+	player_journey_08 = { 0, 0.8 }, player_journey_09 = { 0, 0.8 }, player_journey_010 = { 0, 0.8 },
+	player_journey_011_A = { 0, 0.8 }, player_journey_011_B = { 0, 0.8 }, player_journey_012_A = { 0, 0.8 },
+	player_journey_013_A = { 0, 0.8 }, player_journey_014 = { 0, 0.8 },
+	story_spillway_01 = { 0.25, 0.3 }, story_spillway_02 = { 0.25, 0.3 }, story_spillway_03 = { 0.25, 0.3 },
+	story_nomansland_01 = { 0, 0.2 }, story_nomansland_02 = { 0, 0.2 }, story_nomansland_03 = { 0, 0.2 },
+}
 
 local function copy(value)
 	if type(value) ~= "table" then return value end
@@ -82,16 +100,24 @@ local function pair(extra)
 	return extra and { credits = extra[1], xp = extra[2] } or nil
 end
 
+local function round5(value)
+	return 5 * math.floor(value / 5 + 0.5)
+end
+
 -- The mechanism context that starts a board entry, as SoloPlay builds one (SoloPlay.lua:110-136) and
--- mechanism_adventure.lua:60-109 reads it on a local host.
+-- mechanism_adventure.lua:60-112 reads it on a local host. The story entry of km_enforcer_twins carries
+-- the flag activate_twins-100 and gets the pacing control SoloPlay sets for that mission, which the twins
+-- mutator reads (SoloPlaySettings.lua:112-123; mutator_toxic_gas_twins.lua:115-126).
 function Missions.context(entry)
 	return { mission_name = entry.map, challenge = entry.challenge, resistance = entry.resistance,
 		circumstance_name = entry.circumstance, side_mission = entry.sideMission or "default",
-		mission_giver_vo_override = entry.missionGiver }
+		mission_giver_vo_override = entry.missionGiver,
+		pacing_control = entry.flags and entry.flags["activate_twins-100"] and { activate_twins = true } or nil }
 end
 
--- generator: stores.lua's Stores.generator; now_ms: the client's server time in ms.
-function Missions.new(require, generator, now_ms)
+-- generator: stores.lua's Stores.generator; now_ms: the client's server time in ms; campaigns: the captured
+-- campaigns list body, or nil for a board without story entries.
+function Missions.new(require, generator, now_ms, campaigns)
 	local missions = {}
 	missions.now = now_ms
 	local function setting(path)
@@ -168,6 +194,32 @@ function Missions.new(require, generator, now_ms)
 			add(maps[i], weighted(rng, low), { 1 }, side)
 			local circumstance = high[rng.integer(1, #high)]
 			add(maps[i], circumstance, circumstance.dangers, side)
+		end
+		-- Story entries for every campaign mission and circumstance the game knows (STORY).
+		local campaign_list = type(campaigns) == "table" and type(campaigns.campaigns) == "table" and campaigns.campaigns or {}
+		for _, campaign in ipairs(campaign_list) do
+			for _, mission in ipairs(type(campaign) == "table" and type(campaign.missions) == "table" and campaign.missions or {}) do
+				local map = type(mission) == "table" and mission.mission
+				if type(map) == "string" and type(templates[map]) == "table" and type(mission.circumstance) == "table" then
+					local size = STORY_SIZE[map] or 1
+					local flags = { altered = {} }
+					for _, flag in ipairs(type(mission.flags) == "table" and mission.flags or {}) do flags[flag] = {} end
+					local giver = type(mission.missionGiver) == "table" and mission.missionGiver[1] or "sergeant_a"
+					for _, circumstance in ipairs(mission.circumstance) do
+						local share = STORY[circumstance]
+						for danger, levels in ipairs(circumstances[circumstance] and DANGERS or {}) do
+							local credits, xp = BASE[danger][1] * size, (BASE[danger][2] - 100) * size
+							entries[#entries + 1] = {
+								id = rng.uuid(), map = map, challenge = levels[1], resistance = levels[2],
+								circumstance = circumstance, category = "story", credits = round5(credits), xp = round5(100 + xp),
+								start = string.format("%d", start), expiry = string.format("%d", expiry), requiredLevel = 1,
+								missionGiver = giver, missionSize = size, displayIndex = #entries + 1, flags = copy(flags),
+								extraRewards = { circumstance = share and { credits = round5(share[1] * credits), xp = round5(share[2] * xp) } },
+							}
+						end
+					end
+				end
+			end
 		end
 		local board = {
 			_links = { self = { href = "/mission-board" }, mission = { templated = true, href = "/{missionId}" } },

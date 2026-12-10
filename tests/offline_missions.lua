@@ -99,6 +99,50 @@ check(context.mission_name == board.missions[1].map and context.challenge == boa
 	and context.circumstance_name == board.missions[1].circumstance
 	and context.side_mission == (board.missions[1].sideMission or "default"), "mission context")
 
+-- Story entries (issue #28): every mission and known circumstance of the campaigns list at the five danger
+-- levels, with the amounts of the recorded boards. op_train's entries scale by its mission size, and the
+-- twins mission's flag starts it with SoloPlay's pacing control.
+templates.km_enforcer_twins = { mechanism_name = "adventure", game_mode_name = "coop_complete_objective" }
+circumstances.story_spillway_01, circumstances.story_nomansland_01, circumstances.player_journey_010 = {}, {}, {}
+local campaigns = { campaigns = {
+	{ id = "spillway", missions = { { mission = "map_01", circumstance = { "story_spillway_01" },
+		missionGiver = { "contract_vendor_a" }, flags = { "noqp_start", "campaign:spillway" } } } },
+	{ id = "no-mans-land", missions = {
+		{ mission = "op_train", circumstance = { "story_nomansland_01", "unknown_story" }, missionGiver = { "sergeant_a" },
+			flags = { "noqp_start", "campaign:no-mans-land" } },
+		{ mission = "unknown_map", circumstance = { "story_nomansland_01" } } } },
+	{ id = "player-journey", missions = { { mission = "km_enforcer_twins", circumstance = { "player_journey_010" },
+		missionGiver = { "explicator_a" }, flags = { "noqp_start", "campaign:player-journey", "activate_twins-100" } } } },
+} }
+local story_missions = Missions.new(game_require, Stores.generator, function() return now end, campaigns)
+local stories, story_count, common_count = {}, 0, 0
+for _, story in ipairs(story_missions.board().missions) do
+	if story.category == "story" then
+		stories[story.map .. "|" .. story.circumstance .. "|" .. story.challenge .. "," .. story.resistance] = story
+		story_count = story_count + 1
+	else
+		common_count = common_count + 1
+	end
+end
+local function amounts(key)
+	local story = stories[key]
+	return story and string.format("%d/%d/%d/%d", story.credits, story.xp, story.extraRewards.circumstance.credits,
+		story.extraRewards.circumstance.xp)
+end
+check(story_count == 15 and common_count == #board.missions, "story entries: one per mission, known circumstance and danger")
+check(amounts("map_01|story_spillway_01|4,4") == "14820/4250/3705/1245"
+	and amounts("op_train|story_nomansland_01|2,2") == "1880/955/0/170"
+	and amounts("op_train|story_nomansland_01|5,5") == "11025/2555/0/490"
+	and amounts("km_enforcer_twins|player_journey_010|5,4") == "19950/5450/0/4280", "story amounts differ from the record")
+local cargo = stories["map_01|story_spillway_01|4,4"] or {}
+check(cargo.missionGiver == "contract_vendor_a" and cargo.flags and cargo.flags["campaign:spillway"] and cargo.flags.altered
+	and cargo.flags.noqp_start and cargo.requiredLevel == 1 and cargo.sideMission == nil and cargo.missionSize == 1,
+	"story entry shape")
+check(cargo.id and story_missions.entry(cargo.id) ~= nil, "story entry not startable")
+local twins = stories["km_enforcer_twins|player_journey_010|5,4"]
+check(twins and Missions.context(twins).pacing_control and Missions.context(twins).pacing_control.activate_twins == true
+	and cargo.map and Missions.context(cargo).pacing_control == nil, "twins pacing control")
+
 -- Router and save as offline_rewards.lua builds them.
 local Promise = {
 	resolved = function(value) return { state = "fulfilled", value = value } end,

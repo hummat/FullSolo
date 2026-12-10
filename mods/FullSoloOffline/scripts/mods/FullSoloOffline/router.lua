@@ -1565,10 +1565,19 @@ function Router.validate_state(data, state, creation, havoc)
 		-- Weapon mastery tracks only: xp up to the last tier's xpLimit (or the captured xp above it), claims up
 		-- to the last tier the served xp reaches. The router serves the higher of captured and saved progress,
 		-- so saved progress below the captured one is a save from before a game-data re-sync, not an error.
+		-- A track id the mastery list lacks is one a later re-sync retired with its weapon: its progress stays
+		-- saved with a shape check only and is not served.
 		mastery = function(id, entry)
-			local track = tracks[id]
-			if not track then return false, "unknown-track" end
 			if type(entry) ~= "table" or not only_fields(entry, { xp = true, rewarded = true }) then return false, "wrong-type" end
+			local track = tracks[id]
+			if not track then
+				if type(id) ~= "string" or not id:match("^" .. UUID .. "$") then return false, "unknown-track" end
+				local claimed = entry.rewarded
+				if natural(entry.xp) and type(claimed) == "number" and claimed == math.floor(claimed) and claimed >= -1 then
+					return true
+				end
+				return false, "wrong-type"
+			end
 			local xp, rewarded = track_progress(track_states[id])
 			if not natural(entry.xp) or entry.xp > math.max(xp, track.tiers[#track.tiers].xpLimit) then
 				return false, "xp out-of-range"
@@ -1908,7 +1917,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	-- (mastery_service.lua:180-192), so it never claims their rewards separately.
 	local function served_track_state(id, entry)
 		if id == PENANCE_TRACK then return served_penance_track(entry) end
-		if not (store.state.mastery and store.state.mastery[id]) then return entry end
+		if not (store.state.mastery and store.state.mastery[id] and mastery_tracks[id]) then return entry end
 		entry = entry or { id = id, characters = {}, claims = {}, state = { rewardedNodes = {} } }
 		if type(entry.state) ~= "table" then entry.state = {} end
 		if type(entry.claims) ~= "table" then entry.claims = {} end
@@ -2147,7 +2156,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				end
 			end
 			for id in pairs(state.mastery or {}) do
-				if not listed[id] then ids[#ids + 1] = id end
+				if not listed[id] and mastery_tracks[id] then ids[#ids + 1] = id end
 			end
 			table.sort(ids)
 			for _, id in ipairs(ids) do body.tracks[#body.tracks + 1] = served_track_state(id, nil) end

@@ -913,8 +913,107 @@ local state_fields = {
 	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
 	gear_crafted = true, gear_removed = true, mastery = true, blessings = true, contracts = true,
 	penances = true, cosmetics = true, legal = true, weapon_skins = true, weapon_trinkets = true,
-	havoc = true,
+	havoc = true, campaigns = true,
 }
+
+-- Story missions (issue #28). GET /data/campaigns (mission_board.lua:225-234) lists each campaign's missions
+-- with the circumstance the mission is played with in it: km_station with player_journey_01, fm_cargo with
+-- player_journey_06_B in the player journey and with story_spillway_01 in Spillway. Returns
+-- { [campaign id] = { [mission] = circumstance names } }.
+local function index_story(data)
+	local index = {}
+	local campaigns = type(data.campaigns) == "table" and data.campaigns.campaigns
+	for _, campaign in ipairs(type(campaigns) == "table" and campaigns or {}) do
+		local missions = type(campaign) == "table" and type(campaign.id) == "string" and campaign.missions
+		for _, mission in ipairs(type(missions) == "table" and missions or {}) do
+			if type(mission) == "table" and type(mission.mission) == "string" and type(mission.circumstance) == "table" then
+				index[campaign.id] = index[campaign.id] or {}
+				index[campaign.id][mission.mission] = mission.circumstance
+			end
+		end
+	end
+	return index
+end
+
+-- The campaign of a mission played with a circumstance, or nil when it is no story mission.
+local function story_campaign(index, mission_name, circumstance_name)
+	for campaign, missions in pairs(index) do
+		for _, name in ipairs(missions[mission_name] or {}) do
+			if name == circumstance_name then return campaign end
+		end
+	end
+end
+
+local function access_key(entry)
+	return tostring(entry.type) .. "|" .. tostring(entry.key) .. "|" .. tostring(entry.campaign)
+end
+
+-- An operative's access list (mission_board.lua:100-168 reads it; a hub facility opens only when its entry
+-- is unlocked, narrative_stories.lua:11-19) with the story missions FullSolo saved as completed,
+-- { [campaign] = { [mission] = true } }. In all eight access responses of the online record of 2026-12-09,
+-- around three won Spillway missions, a campaign was completed exactly when all its mission entries were,
+-- and an entry was unlocked exactly when every prerequisite (type, key, campaign) was completed. FullSolo
+-- applies these rules and never locks or uncompletes an entry. Changes `access` in place and returns it.
+local function progress_access(access, completed)
+	local listed, open = {}, {}
+	for _, entry in ipairs(access) do
+		if type(entry) == "table" and entry.type == "mission" and entry.campaign ~= nil then
+			if (completed[entry.campaign] or {})[entry.key] then entry.completed = true end
+			listed[entry.campaign] = true
+			if entry.completed ~= true then open[entry.campaign] = true end
+		end
+	end
+	local done = {}
+	for _, entry in ipairs(access) do
+		if type(entry) == "table" then
+			if entry.type == "campaign" and listed[entry.key] and not open[entry.key] then entry.completed = true end
+			if entry.completed == true then done[access_key(entry)] = true end
+		end
+	end
+	for _, entry in ipairs(access) do
+		if type(entry) == "table" and entry.unlocked ~= true then
+			-- No prerequisites: unlocked. A list of entries: unlocked once all are completed. Any other shape
+			-- stays locked.
+			local prerequisites, met = entry.prerequisites, true
+			if prerequisites ~= nil then
+				met = type(prerequisites) == "table"
+				local count = 0
+				for _ in pairs(met and prerequisites or {}) do count = count + 1 end
+				met = met and count == #prerequisites
+				for _, prerequisite in ipairs(met and prerequisites or {}) do
+					met = met and type(prerequisite) == "table" and done[access_key(prerequisite)] == true
+				end
+			end
+			if met then entry.unlocked = true end
+		end
+	end
+	return access
+end
+
+-- The access list of an operative created online with the player journey skipped, from any operative's
+-- list: the journey and its missions completed, other campaigns and their missions not, and each entry
+-- unlocked exactly when its prerequisites are completed. Applied to each of the five progressed operatives'
+-- lists of the capture that holds such a created operative, this gives that operative's captured list.
+local function skipped_journey_access(access)
+	local result = copy(access)
+	for _, entry in ipairs(result) do
+		if type(entry) == "table" then
+			if entry.type == "campaign" then
+				entry.completed = entry.key == "player-journey"
+			elseif entry.type == "mission" and entry.campaign ~= nil then
+				entry.completed = entry.campaign == "player-journey"
+			end
+			entry.unlocked = false
+		end
+	end
+	return progress_access(result, {})
+end
+
+-- The difficulty that created operative was served before its first mission.
+local CREATED_DIFFICULTY = { difficulty = {
+	current = { challenge = 2, resistance = 2, name = "uprising" },
+	next = { streak = 0, resistance = 3, challenge = 3, progress = 0, target = 100, name = "malice" },
+} }
 
 -- The title's legal acceptances (issue #13; state_title.lua:171-365 at 53cc427f): privacy policy, EULA and
 -- cross-play, each a version count the client writes as the served count + 1, or 1 (:236,295,343). FullSolo
@@ -1502,6 +1601,19 @@ function Router.validate_state(data, state, creation, havoc)
 			if problem then return false, problem end
 			return true
 		end,
+		-- Story missions completed offline (issue #28), by campaign and mission. A game-data re-sync replaces
+		-- the campaigns list, so names it no longer holds stay valid; served access lists apply only the
+		-- names they list, and mission_complete saves only listed ones.
+		campaigns = function(id, entry)
+			if not operative(id) then return false, "unknown-operative" end
+			return check_map(entry, function(campaign, missions)
+				if type(campaign) ~= "string" then return false, "wrong-type" end
+				return check_map(missions, function(mission, value)
+					if type(mission) ~= "string" or value ~= true then return false, "wrong-type" end
+					return true
+				end)
+			end)
+		end,
 	}
 	for name, check in pairs(checks) do
 		if state[name] ~= nil then
@@ -1670,41 +1782,42 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if cosmetics and cosmetics[uuid] then return cosmetic_item(data.master_items_download, cosmetics[uuid]) end
 		return store.state.penances and penance_gear(data.master_items_download, store.state.penances)[uuid]
 	end
-	-- FullSolo's creation template: the first captured operative without a progression entry (a new
-	-- one, profile_utils.lua:80-82) whose access, difficulty and journey-skip GETs (mission_board.lua:
-	-- 241-292) were captured. A created operative is served these bodies and gets the template's
-	-- server-filled cosmetics (creation.lua). Without a template, creation is denied.
-	local template_inventory, template_routes, template_access
+	-- FullSolo's creation template: the server-filled cosmetics of the first captured operative without a
+	-- progression entry (a new one, profile_utils.lua:80-82); without one the client shows its fallback items.
+	local template_inventory = {}
 	for _, character in ipairs(data.characters.characters) do
-		local id = character.id
-		local prefix = character_prefix .. id
-		local found, count = {}, 0
-		for _, name in ipairs(template_inventory == nil and not progressed[id] and { "character_access",
-			"character_difficulty", "character_journey_skip" } or {}) do
-			local source, body = manifest.files[name .. "." .. id .. ".json"], data[name .. "." .. id]
-			local path = type(source) == "table" and source.request_path
-			if type(body) == "table" and type(path) == "string" and path:sub(1, #prefix) == prefix then
-				local served = copy(body)
-				served._links = nil -- Names the template; the client reads only the payload (mission_board.lua:247,262,290).
-				found[path:sub(#prefix + 1)] = { status = source.envelope.status, response_time = source.envelope.response_time, body = served }
-				count = count + 1
-				if name == "character_access" then template_access = served.access end
-			end
-		end
-		if count == 3 then
-			template_routes, template_inventory = found, {}
+		if not progressed[character.id] then
 			for slot, uuid in pairs(character.inventory) do
 				if gear[uuid] then template_inventory[slot] = gear[uuid].masterDataInstance.id end
 			end
+			break
 		end
 	end
-	-- The record's access list after the journey skip marks the player-journey campaign completed
-	-- (before it, not). Only such a template makes the skip POST a no-op for a created operative.
-	local journey_skipped = false
-	for _, entry in ipairs(template_inventory and type(template_access) == "table" and template_access or {}) do
-		if type(entry) == "table" and entry.type == "campaign" and entry.key == "player-journey" and entry.completed == true then
-			journey_skipped = true
-		end
+	local function access_body(id)
+		local body = data["character_access." .. tostring(id)]
+		return type(body) == "table" and type(body.access) == "table" and body or nil
+	end
+	-- A created operative's journey GETs (mission_board.lua:241-292) follow the operative created online with
+	-- the journey skipped (issue #28): skipped_journey_access over a captured list, the selected operative's
+	-- first, and the difficulty and skip answers it was served. Without any captured list, creation is denied.
+	local created_journey
+	local journey_source = access_body(data.selected_character)
+	for _, character in ipairs(data.characters.characters) do journey_source = journey_source or access_body(character.id) end
+	if journey_source then
+		created_journey = {
+			["/access"] = { status = 200, body = { access = skipped_journey_access(journey_source.access) } },
+			["/difficulty"] = { status = 200, body = copy(CREATED_DIFFICULTY) },
+			["/campaigns/player-journey/skip"] = { status = 200, body = { skippable = true } },
+		}
+	end
+	local story_index = index_story(data)
+	-- An operative's access list as served, saved story progress included, or nil.
+	local function access_list(id)
+		local body = access_body(id)
+		if created(id) then body = created_journey and created_journey["/access"].body end
+		if not body then return nil end
+		local saved = store.state.campaigns and store.state.campaigns[id]
+		return progress_access(copy(body.access), saved or {})
 	end
 	-- Without a usable curve, saved XP only moves the captured entry and no level changes.
 	local curve, curve_problem = level_curve(data)
@@ -1982,6 +2095,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					for key, value in pairs(saved[kind]) do target[key] = value end
 				end
 			end
+		elseif name:match("^character_access%.") then
+			-- Story missions completed offline (issue #28).
+			local saved = state.campaigns and state.campaigns[name:match("%.(" .. UUID .. ")$")]
+			if saved and type(body.access) == "table" then progress_access(body.access, saved) end
 		elseif name:match("^storefront_") then
 			-- vendor_view_base.lua:749,774: a bought offer shows as state "owned".
 			for _, offer in ipairs(type(body.personal) == "table" and body.personal or {}) do
@@ -3209,7 +3326,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 	local function create(body)
 		if not store.enabled then return nil, "save disabled" end
 		if not creation then return nil, "creation unavailable" end
-		if not template_inventory then return nil, "no creation template" end
+		if not created_journey then return nil, "no captured access list" end
 		if type(body) ~= "table" or type(body.newCharacter) ~= "table" or next(body, next(body)) ~= nil then
 			return nil, "malformed body"
 		end
@@ -3252,13 +3369,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if permitted == nil then return nil, problem end
 		return { status = 200, body = { permitted = permitted } }
 	end
-	-- Per-operative GETs of a created operative: the creation template's access, difficulty and
-	-- journey skip; narrative and narrative|events empty as the record served them after creation,
+	-- Per-operative GETs of a created operative: the journey GETs (created_journey) with saved story
+	-- progress; narrative and narrative|events empty as the record served them after creation,
 	-- plus saved deltas; character wallets empty as the record served them (wallet.lua:14-20).
 	local function created_route(id, path)
 		local rest = path:sub(#character_prefix + #id + 1)
 		if path:sub(1, #character_prefix + #id) ~= character_prefix .. id then return nil end
-		if template_routes and template_routes[rest] then return copy(template_routes[rest]) end
+		if created_journey and created_journey[rest] then
+			local response = copy(created_journey[rest])
+			if rest == "/access" then overlay("character_access." .. id, response.body) end
+			return response
+		end
 		local body
 		if rest == "/data/narrative" then
 			body = { data = {} }
@@ -3416,14 +3537,30 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				return save("CREATE operative index=" .. (#data.characters.characters + #created_ids() + 1), mutate, response, nil,
 					"FullSolo saved your new operative")
 			end
-			-- mission_board.lua:294-316 POST <characters>/<char>/campaigns/player-journey/skip; the record
-			-- answered 202 with an empty body. A created operative already has the post-skip template
-			-- access, so FullSolo resolves it without a change; a captured operative's skip is denied.
+			-- mission_board.lua:279-316 POST <characters>/<char>/campaigns/player-journey/skip with
+			-- { player_journey_option_popup = true }, offered only when the skip GET answers skippable; the
+			-- record answered 202 with an empty body. A created operative already has the post-skip access, so
+			-- FullSolo resolves it without a change. A captured operative whose captured skip GET is skippable
+			-- saves every journey mission of the campaigns list as completed, which gives the access
+			-- skipped_journey_access derives; whether the server's skip changes more, such as the difficulty,
+			-- is unobserved.
 			local skip_id = not url and method == "POST" and type(path) == "string"
 				and path:match("^" .. character_prefix:gsub("%-", "%%-") .. "(" .. UUID .. ")/campaigns/player%-journey/skip$")
-			if skip_id and created(skip_id) and journey_skipped then
-				log("REQUEST POST " .. Router.display_path(path) .. " resolved (template skipped) state=" .. select(1, caller_state()))
+			if skip_id and created(skip_id) then
+				log("REQUEST POST " .. Router.display_path(path) .. " resolved (created skipped) state=" .. select(1, caller_state()))
 				return Promise.resolved({ status = 202, body = {} })
+			end
+			if skip_id and operatives[skip_id] then
+				local eligible, body = data["character_journey_skip." .. skip_id], options.body
+				if type(eligible) ~= "table" or eligible.skippable ~= true or not access_body(skip_id)
+					or not story_index["player-journey"] or type(body) ~= "table" or body.player_journey_option_popup ~= true then
+					return denied(method, path, "journey skip not offered")
+				end
+				return save("CAMPAIGN skipped player-journey index=" .. index_of(skip_id), function(draft)
+					local saved = section(draft, "campaigns", skip_id)
+					saved["player-journey"] = saved["player-journey"] or {}
+					for mission in pairs(story_index["player-journey"]) do saved["player-journey"][mission] = true end
+				end, { status = 202, body = {} })
 			end
 			-- Crafting, mastery tier claims and blessing purchases (issues #8, #9).
 			if not url and method == "POST" and path == crafting_path then
@@ -3649,11 +3786,14 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
-		-- board: missions.lua's reward of the board entry the mission was started from ({ credits, xp, label }),
-		-- paid instead of the challenge medians; nil for missions started elsewhere (SoloPlay's menu).
-		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides }, mastery = { ... } }
-		-- for the end-of-round cards and the tier claims (early.lua).
-		mission_complete = function(mission, result, challenge, materials, board)
+		-- board: missions.lua's reward of the board entry the mission was started from ({ credits, xp,
+		-- circumstance_xp, side_mission_xp, label }), paid instead of the challenge medians; nil for missions
+		-- started elsewhere (SoloPlay's menu).
+		-- played: { mission_name, circumstance_name } of the mission, for story progress; nil skips it.
+		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides }, mastery = { ... },
+		-- experience = nil | { gained, from_circumstance, from_side_mission, start_xp, current_xp, level, curve } }
+		-- for the end-of-round cards and the tier claims (early.lua); experience is nil without a leveling curve.
+		mission_complete = function(mission, result, challenge, materials, board, played)
 			if rewarded[mission] then
 				log("REWARD skipped (already applied)")
 				return
@@ -3748,6 +3888,26 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					updated = nil
 				end
 			end
+			-- Story progress (issue #28): a won story mission (index_story names it by mission and circumstance)
+			-- completes its entry in the operative's access list, as each won Spillway mission did in the online
+			-- record. FullSolo's rule: only an unlocked entry; one played out of order (Solo Play starts any) stays.
+			local story
+			local campaign = played and story_campaign(story_index, played.mission_name, played.circumstance_name)
+			if campaign then
+				local before = access_list(id)
+				for _, entry in ipairs(before or {}) do
+					if type(entry) == "table" and entry.type == "mission" and entry.key == played.mission_name
+						and entry.campaign == campaign then
+						story = entry.unlocked == true and entry.completed ~= true and { campaign = campaign, before = before }
+					end
+				end
+				if not story then
+					log("CAMPAIGN unchanged campaign=" .. campaign .. " mission=" .. played.mission_name
+						.. (before and " (locked, completed or unlisted)" or " (no access list)"))
+				end
+			end
+			local saved_progression = store.state.progression and store.state.progression[id]
+			local start_xp = saved_progression and saved_progression.currentXp or captured_xp[id] or 0
 			local granted
 			local ok = store:commit(function(draft)
 				granted = { credits = 0, plasteel = 0, diamantine = 0 }
@@ -3762,6 +3922,11 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				if drop then
 					draft.gear_added = draft.gear_added or {}
 					draft.gear_added[drop.uuid] = copy(drop.item)
+				end
+				if story then
+					local saved = section(draft, "campaigns", id)
+					saved[story.campaign] = saved[story.campaign] or {}
+					saved[story.campaign][played.mission_name] = true
 				end
 				if updated then
 					draft.contracts[id] = copy(updated)
@@ -3795,6 +3960,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			elseif contract.fulfilled then
 				log("CONTRACT progress none (contract fulfilled)")
 			end
+			if story then
+				local after, opened = access_list(id), {}
+				for index, entry in ipairs(after) do
+					local was = story.before[index]
+					if type(entry) == "table" and entry.unlocked == true and type(was) == "table" and was.unlocked ~= true then
+						opened[#opened + 1] = tostring(entry.type) .. ":" .. tostring(entry.key)
+					end
+				end
+				log("CAMPAIGN completed campaign=" .. story.campaign .. " mission=" .. played.mission_name
+					.. " unlocked=" .. (#opened > 0 and table.concat(opened, ",") or "none"))
+			end
 			local gains = { "+" .. xp .. " XP" }
 			for _, currency in ipairs({ "credits", "plasteel", "diamantine" }) do
 				if granted[currency] > 0 then gains[#gains + 1] = "+" .. granted[currency] .. " " .. currency end
@@ -3802,7 +3978,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			if updated and paid > 0 then gains[#gains + 1] = "+" .. paid .. " marks" end
 			if drop then gains[#gains + 1] = "a weapon" end
 			notify("FullSolo saved the mission reward: " .. table.concat(gains, ", "))
-			return { drop = result_drop, mastery = mastery }
+			local experience = curve and { gained = xp, start_xp = start_xp, current_xp = start_xp + xp,
+				from_circumstance = board and board.circumstance_xp or 0, from_side_mission = board and board.side_mission_xp or 0,
+				level = level_of(curve, start_xp + xp), curve = copy(curve) }
+			return { drop = result_drop, mastery = mastery, experience = experience }
 		end,
 		-- Havoc (issue #12): the mechanism context of the activated Havoc mission `mission_id`, or nil.
 		-- early.lua starts it locally when the play view hands the id to the party's matchmaking.

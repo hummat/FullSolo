@@ -208,13 +208,15 @@ function Missions.new(require, generator, now_ms)
 	-- FullSolo's payout of a won board entry: its credits and xp plus the circumstance's extra, as the view
 	-- totals them (view_element_mission_board_objectives_info.lua:368-374), plus the side mission's extra
 	-- only when the side objective was completed (`side_done`). Online the server receives the side result
-	-- (sideMissions[1].win, session_stat_events.lua:24-26); how it pays is unobserved.
+	-- (sideMissions[1].win, session_stat_events.lua:24-26); how it pays is unobserved. circumstance_xp and
+	-- side_mission_xp are the extras inside xp, for the end-of-round experience card.
 	function missions.reward(entry, side_done)
-		local credits, xp = entry.credits, entry.xp
+		local credits, xp, circumstance_xp, side_mission_xp = entry.credits, entry.xp, 0, 0
 		local extra = entry.extraRewards or {}
-		if extra.circumstance then credits, xp = credits + extra.circumstance.credits, xp + extra.circumstance.xp end
-		if side_done and extra.sideMission then credits, xp = credits + extra.sideMission.credits, xp + extra.sideMission.xp end
-		return { credits = credits, xp = xp, label = "index=" .. entry.displayIndex .. " map=" .. entry.map
+		if extra.circumstance then credits, circumstance_xp = credits + extra.circumstance.credits, extra.circumstance.xp end
+		if side_done and extra.sideMission then credits, side_mission_xp = credits + extra.sideMission.credits, extra.sideMission.xp end
+		return { credits = credits, xp = xp + circumstance_xp + side_mission_xp, circumstance_xp = circumstance_xp,
+			side_mission_xp = side_mission_xp, label = "index=" .. entry.displayIndex .. " map=" .. entry.map
 			.. " circumstance=" .. entry.circumstance .. " side=" .. (entry.sideMission and (side_done and "won" or "lost") or "none") }
 	end
 	return missions

@@ -845,7 +845,7 @@ local function leveled(target, id, level, xp, in_level, needed, message)
 	return entry
 end
 local function reward(target, challenge)
-	target.mission_complete({}, "won", challenge, { plasteel = 0, diamantine = 0 })
+	return target.mission_complete({}, "won", challenge, { plasteel = 0, diamantine = 0 })
 end
 local curve_data, curve_manifest = curve_dataset(1500)
 local leveling = Router.new(curve_data, curve_manifest, Promise, log, caller_state, mock_store(true))
@@ -853,7 +853,12 @@ check(leveling ~= nil and logs[#logs - 1] == "DATA leveling curve levels=6", "co
 assert(leveling)
 check(leveling:title_request("/data/experience-table/character").value.body.levelCurve[6] == 9000, "curve not served")
 leveled(leveling, character_id, 2, 1500, 500, 1500, "captured entry changed without a reward")
-reward(leveling, 1)
+do
+	local experience = reward(leveling, 1).experience
+	check(experience and experience.gained == 2000 and experience.start_xp == 1500 and experience.current_xp == 3500
+		and experience.level == 3 and experience.curve[6] == 9000 and experience.from_circumstance == 0,
+		"end-of-round experience not reported")
+end
 leveled(leveling, character_id, 3, 3500, 500, 500, "reward did not cross one level")
 reward(leveling, 5)
 leveled(leveling, character_id, 5, 8950, 2950, 50, "reward did not cross several levels")
@@ -873,7 +878,7 @@ local unleveled = Router.new(curve_data, curve_manifest, Promise, log, caller_st
 check(unleveled ~= nil and logs[#logs - 1] == "DATA leveling disabled (curve inconsistent with captured progression)",
 	"inconsistent curve refused startup or not logged")
 assert(unleveled)
-reward(unleveled, 1)
+check(reward(unleveled, 1).experience == nil, "experience reported without a usable curve")
 local kept = progression_entry(unleveled, character_id)
 check(kept.currentLevel == 2 and kept.currentXp == 3500 and kept.currentXpInLevel == 2500
 	and kept.neededXpForNextLevel == 400, "inconsistent curve leveled")
@@ -884,17 +889,42 @@ for _, line in ipairs(logs) do
 end
 
 -- Operative creation (issue #5): characters.lua:87-108 POST, characters.lua:402-419 name check. The
--- second operative has no progression entry and captured journey GETs, so it is the template.
+-- second operative has no progression entry, so its cosmetics are the template.
 local creating_data, creating_manifest = curve_dataset(1500)
-local function template_entry(name, suffix, body)
-	creating_data[name .. "." .. other_id] = body
-	creating_manifest.files[name .. "." .. other_id .. ".json"] = {
-		kind = "http", request_path = character_path .. other_id .. suffix, envelope = { status = 200 } }
+local function per_character(id, name, suffix, body)
+	creating_data[name .. "." .. id] = body
+	creating_manifest.files[name .. "." .. id .. ".json"] = {
+		kind = "http", request_path = character_path .. id .. suffix, envelope = { status = 200 } }
 end
-template_entry("character_access", "/access", { access = { { type = "campaign", key = "player-journey", completed = true } },
-	_links = { self = { href = "template" } } })
-template_entry("character_difficulty", "/difficulty", { difficulty = { current = { challenge = 2 } } })
-template_entry("character_journey_skip", "/campaigns/player-journey/skip", { skippable = true })
+-- Story progress (issue #28): access lists in the record's shape, both operatives early in the player journey.
+do
+	local km_station = { type = "mission", key = "km_station", campaign = "player-journey" }
+	for _, id in ipairs({ character_id, other_id }) do
+		per_character(id, "character_access", "/access", { access = {
+			{ type = "campaign", key = "player-journey", completed = false, unlocked = true },
+			{ type = "campaign", key = "spillway", completed = false, unlocked = true },
+			{ type = "mission", key = "km_station", campaign = "player-journey", completed = false, unlocked = true },
+			{ type = "mission", key = "dm_stockpile", campaign = "player-journey", completed = false, unlocked = false,
+				prerequisites = { km_station } },
+			{ type = "hub_facility", key = "armoury", unlocked = false, prerequisites = { km_station } },
+			-- Malformed prerequisites (a keyed object, a string) keep their entries locked.
+			{ type = "hub_facility", key = "barber", unlocked = false, prerequisites = { first = km_station } },
+			{ type = "hub_facility", key = "contracts", unlocked = false, prerequisites = "km_station" },
+			{ type = "mission", key = "fm_cargo", campaign = "spillway", completed = false, unlocked = true },
+			{ type = "mission", key = "cm_habs", unlocked = true },
+		}, _links = { self = { href = "captured" } } })
+	end
+end
+per_character(other_id, "character_difficulty", "/difficulty", { difficulty = { current = { challenge = 1 } } })
+per_character(other_id, "character_journey_skip", "/campaigns/player-journey/skip", { skippable = true })
+per_character(character_id, "character_journey_skip", "/campaigns/player-journey/skip", { skippable = false })
+-- The campaigns list (mission_board.lua:225-234): fm_cargo is a Spillway mission only with its circumstance.
+creating_data.campaigns = { campaigns = {
+	{ id = "player-journey", missions = { { mission = "km_station", circumstance = { "player_journey_01" } },
+		{ mission = "dm_stockpile", circumstance = { "player_journey_02" } } } },
+	{ id = "spillway", missions = { { mission = "fm_cargo", circumstance = { "story_spillway_01" } } } },
+} }
+creating_manifest.files["campaigns.json"] = { kind = "http", request_path = "/data/campaigns", envelope = { status = 200 } }
 creating_data.characters.characters[2].inventory.slot_insignia = "gear-5"
 -- The template operative is an Arbites, which shows the account owns the adamant DLC.
 creating_data.characters.characters[2].archetype = "adamant"
@@ -1003,19 +1033,28 @@ check(secondary and secondary.masterDataInstance.id == "ranged" and secondary.ma
 check(insignia and insignia.masterDataInstance.id == "insignia" and insignia.characterId == nil
 	and face and face.masterDataInstance.id == "face", "requested or template cosmetics not served")
 local created_path = character_path .. created_id
-local access = creating:title_request(created_path .. "/access").value.body
-check(access.access[1].completed == true and access._links == nil, "template access not served")
+local function access_entry(target, id, kind, key)
+	for _, entry in ipairs(target:title_request(character_path .. id .. "/access").value.body.access) do
+		if entry.type == kind and entry.key == key then return entry end
+	end
+end
+-- A created operative starts as one created online with the journey skipped, whatever the template's journey.
+check(creating:title_request(created_path .. "/access").value.body._links == nil
+	and access_entry(creating, created_id, "campaign", "player-journey").completed == true
+	and access_entry(creating, created_id, "mission", "dm_stockpile").completed == true
+	and access_entry(creating, created_id, "hub_facility", "armoury").unlocked == true
+	and access_entry(creating, created_id, "mission", "fm_cargo").completed == false
+	and access_entry(creating, created_id, "campaign", "spillway").completed == false,
+	"created access not the skipped journey's")
 check(creating:title_request(created_path .. "/difficulty").value.body.difficulty.current.challenge == 2
 	and creating:title_request(created_path .. "/campaigns/player-journey/skip").value.body.skippable == true,
-	"template journey GETs not served")
+	"created journey GETs not served")
 check(#creating:title_request(created_path .. "/wallets").value.body.wallets == 0
 	and #creating:title_request(created_path .. "/data/narrative").value.body.data == 0, "created defaults not served")
 rejected(creating:title_request(created_path .. "/unknown"), "uncaptured created route served")
 local skip = creating:title_request(created_path .. "/campaigns/player-journey/skip",
 	{ method = "POST", body = { player_journey_option_popup = true } })
 check(skip.state == "fulfilled" and skip.value.status == 202, "journey skip of a created operative refused")
-rejected(creating:title_request(character_path .. other_id .. "/campaigns/player-journey/skip",
-	{ method = "POST", body = { player_journey_option_popup = true } }), "journey skip of a captured operative accepted")
 -- Playing it: selection, equip, talents, narrative events and leveling all save over the created entry.
 check(creating.select_character(nil, created_id).state == "fulfilled", "created operative selection rejected")
 check(put(creating, created_path .. "/inventory/", { { instanceId = listed[3].inventory.slot_primary, slotId = "slot_primary" } })
@@ -1042,6 +1081,52 @@ for name, path in pairs(track_paths) do
 end
 reward(creating, 1)
 leveled(creating, created_id, 2, 2000, 1000, 1000, "created operative not leveled")
+-- Story progress (issue #28): a won story mission completes its unlocked entry, and what it gates unlocks.
+do
+	local function story(target, outcome, mission_name, circumstance_name)
+		target.mission_complete({}, outcome, 1, { plasteel = 0, diamantine = 0 }, nil,
+			{ mission_name = mission_name, circumstance_name = circumstance_name })
+	end
+	story(creating, "won", "fm_cargo", "story_spillway_01")
+	check(access_entry(creating, created_id, "mission", "fm_cargo").completed == true
+		and access_entry(creating, created_id, "campaign", "spillway").completed == true,
+		"created operative's story mission not completed")
+	check(creating.select_character(nil, character_id).state == "fulfilled", "captured operative selection rejected")
+	story(creating, "won", "dm_stockpile", "player_journey_02")
+	story(creating, "lost", "km_station", "player_journey_01")
+	story(creating, "won", "km_station", "default")
+	check(access_entry(creating, character_id, "mission", "dm_stockpile").completed == false
+		and access_entry(creating, character_id, "mission", "km_station").completed == false
+		and access_entry(creating, character_id, "hub_facility", "armoury").unlocked == false,
+		"story mission completed while locked, lost or without its circumstance")
+	story(creating, "won", "km_station", "player_journey_01")
+	check(access_entry(creating, character_id, "mission", "km_station").completed == true
+		and access_entry(creating, character_id, "hub_facility", "armoury").unlocked == true
+		and access_entry(creating, character_id, "mission", "dm_stockpile").unlocked == true
+		and access_entry(creating, character_id, "campaign", "player-journey").completed == false,
+		"won journey mission did not open the armoury")
+	check(access_entry(creating, character_id, "hub_facility", "barber").unlocked == false
+		and access_entry(creating, character_id, "hub_facility", "contracts").unlocked == false,
+		"entry with malformed prerequisites unlocked")
+	check(has_log("CAMPAIGN completed campaign=player-journey mission=km_station unlocked=mission:dm_stockpile,hub_facility:armoury"),
+		"story completion not logged")
+	-- A captured operative's journey skip saves the whole journey as completed, only when its captured skip
+	-- GET is skippable and the client's confirmation body comes with it (mission_board.lua:279-316).
+	local function skip_post(id, body)
+		return creating:title_request(character_path .. id .. "/campaigns/player-journey/skip", { method = "POST", body = body })
+	end
+	rejected(skip_post(other_id, nil), "journey skip without its confirmation accepted")
+	rejected(skip_post(character_id, { player_journey_option_popup = true }), "journey skip of an unskippable operative accepted")
+	check(access_entry(creating, other_id, "campaign", "player-journey").completed == false
+		and access_entry(creating, character_id, "mission", "dm_stockpile").completed == false,
+		"refused journey skip changed the save")
+	local captured_skip = skip_post(other_id, { player_journey_option_popup = true })
+	check(captured_skip.state == "fulfilled" and captured_skip.value.status == 202
+		and access_entry(creating, other_id, "campaign", "player-journey").completed == true
+		and access_entry(creating, other_id, "hub_facility", "armoury").unlocked == true,
+		"journey skip of a captured operative not saved")
+	check(creating.select_character(nil, created_id).state == "fulfilled", "created operative reselection rejected")
+end
 -- An Arbites keeps its companion's name; serial_number stays server-only.
 local arbites = create(creating, { archetype = "adamant", companion = { name = "Rex" } })
 check(arbites.state == "fulfilled" and arbites.value.body.character.companion.name == "Rex", "Arbites creation refused")
@@ -1062,6 +1147,8 @@ check(listed_by_id(restarted, created_id) and restarted:title_request("/fixture/
 local listed_arbites = listed_by_id(restarted, arbites_id)
 check(listed_arbites and listed_arbites.companion.name == "Rex" and listed_arbites.companion.serial_number == nil,
 	"created companion lost on restart")
+check(access_entry(restarted, character_id, "hub_facility", "armoury").unlocked == true
+	and access_entry(restarted, created_id, "campaign", "spillway").completed == true, "story progress lost on restart")
 -- Tampered saves: foreign gear in a created inventory, a taken id, or no creation rules.
 local tampered = Router.copy(creating_store.state)
 tampered.created[created_id].character.inventory.slot_primary = "gear-1"
@@ -1073,14 +1160,37 @@ check(not Router.validate_state(creating_data, tampered, creation), "created ope
 tampered = Router.copy(creating_store.state)
 tampered.created[arbites_id].character.companion.serial_number = 7
 check(not Router.validate_state(creating_data, tampered, creation), "created companion with extra fields accepted")
+tampered = Router.copy(creating_store.state)
+tampered.campaigns[character_id]["player-journey"].km_station = "yes"
+check(not Router.validate_state(creating_data, tampered, creation), "story progress of the wrong type accepted")
+-- A mission a game-data re-sync dropped from the campaigns list keeps the save valid.
+tampered = Router.copy(creating_store.state)
+tampered.campaigns[character_id]["player-journey"].retired = true
+check(Router.validate_state(creating_data, tampered, creation), "story progress for a retired mission refused")
+tampered = Router.copy(creating_store.state)
+tampered.campaigns[foreign_id] = { spillway = { fm_cargo = true } }
+check(not Router.validate_state(creating_data, tampered, creation), "story progress for an unknown operative accepted")
 check(not Router.validate_state(creating_data, creating_store.state), "created operatives accepted without creation rules")
 -- characterSlots caps the operatives (main_menu_view.lua:452-456).
 creating_data.account.characterSlots = 3
 rejected(create(creating), "creation beyond characterSlots accepted")
--- Without a template operative, creation stays denied.
+-- Without a new operative, creation goes on without template cosmetics.
+do
+	local untemplated_data = Router.copy(creating_data)
+	local fresh = Router.copy(untemplated_data.progression.progressionInfo[1])
+	fresh.id, fresh.currentLevel, fresh.currentXp, fresh.currentXpInLevel, fresh.neededXpForNextLevel = other_id, 1, 0, 0, 1000
+	untemplated_data.progression.progressionInfo[2] = fresh
+	local untemplated = Router.new(untemplated_data, creating_manifest, Promise, log, caller_state,
+		mock_store(true, untemplated_data, creation), creation)
+	assert(untemplated)
+	local made_without = create(untemplated)
+	check(made_without.state == "fulfilled" and made_without.value.body.character.inventory.slot_insignia == nil,
+		"creation without a new operative refused or given template cosmetics")
+end
+-- Without any captured access list, creation stays denied.
 local templateless = Router.new(curve_data, curve_manifest, Promise, log, caller_state, mock_store(true, curve_data, creation), creation)
 assert(templateless)
-rejected(create(templateless), "creation without a template accepted")
+rejected(create(templateless), "creation without a captured access list accepted")
 for _, line in ipairs(logs) do
 	for _, id in ipairs(issued) do check(not line:find(id, 1, true), "created id leaked into log") end
 end
@@ -1154,13 +1264,16 @@ local completed = {}
 local game_mode_class = { _gamemode_complete = function(_, mission_result) completed[#completed + 1] = mission_result end }
 package.loaded["scripts/managers/game_mode/game_modes/game_mode_coop_complete_objective"] = game_mode_class
 -- Engine members the reward hook reads: difficulty_manager.lua:68-70; hud_element_tactical_overlay.lua:2035-2044
--- (extension:system, pickup_system.lua:1215 get_collected_materials, backend_manager.lua:611 session_setting).
+-- (extension:system, pickup_system.lua:1215 get_collected_materials, backend_manager.lua:611 session_setting);
+-- mission_manager.lua:65 mission_name; circumstance_manager.lua:25 circumstance_name.
 local wallet_invalidations = 0
 local collected = { plasteel = { small = 2, large = 1 }, diamantine = { small = 1, large = 0 } }
 local material_values = { plasteel = { small = 5, large = 20 }, diamantine = { small = 3, large = 9 } }
 Managers = { -- luacheck: ignore 121
 	state = {
 		difficulty = { get_challenge = function() return 2 end },
+		mission = { mission_name = function() return "km_station" end },
+		circumstance = { circumstance_name = function() return "default" end },
 		extension = { system = function(_, name)
 			return name == "pickup_system" and { get_collected_materials = function() return collected end } or nil
 		end },

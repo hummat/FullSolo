@@ -311,6 +311,98 @@ local function show_drop(drop)
 	local data_service = Managers.data_service
 	if data_service and data_service.gear then data_service.gear:invalidate_gear_cache() end
 end
+-- SoloPlay hides every summary widget for its local report and skips the experience bar's setup (SoloPlay
+-- workarounds/session_report.lua:156-167). With FullSolo's experience in the report, the bar is set up as
+-- end_player_view.lua:336-346 does and its four widgets are shown again; the wallets stay hidden, since
+-- the local report has no salary card for them. The wrapper goes around on_enter, which runs that setup
+-- (:52-76): SoloPlay's hook on the setup is applied when the view is first created (dmf hooks.lua:548-562),
+-- which may be after this wrapper, so a wrapper on the setup itself could end up inside that hook.
+local experience_bar_installed = false
+local function show_experience_bar()
+	if experience_bar_installed then return end
+	experience_bar_installed = true
+	local EndPlayerView = require("scripts/ui/views/end_player_view/end_player_view")
+	local on_enter = EndPlayerView.on_enter
+	EndPlayerView.on_enter = function(self, ...)
+		on_enter(self, ...)
+		local report = self._session_report
+		local settings = type(report) == "table" and report.local_session_report and report.experience_settings
+		if not settings then return end
+		self._current_level = report.start_character_level
+		self._starting_experience = report.starting_experience
+		self._max_level = settings.max_level
+		self._max_level_experience = settings.max_level_experience
+		self._experience_table = settings.experience_table
+		local widgets = self._widgets_by_name
+		for _, name in ipairs({ "progress_bar", "current_level_text", "next_level_text", "character_progress_text" }) do
+			widgets[name].visible = true
+		end
+		self:_update_experience_bar(0)
+		widgets.experience_gain.visible = false
+	end
+end
+-- The summary closes once the host's game score end time passes (state_game_score.lua:84-100), which
+-- _calculate_game_score_end sums from the participants' reward cards plus fixed delays
+-- (progression_manager.lua:1132-1222). SoloPlay's participants carry no cards (workarounds/session_report.lua:
+-- 98-109,140), which leaves FullSolo's cards no time (run 28b: the summary closed 7 s after it opened). The
+-- local participant gets one card per card the summary shows, and the end time is calculated again.
+local function retime_summary()
+	local progression = Managers.progression
+	local report = progression and progression._session_report
+	local character = type(report) == "table" and report.character
+	local participants = type(report) == "table" and type(report.eor) == "table" and type(report.eor.team) == "table"
+		and report.eor.team.participants
+	if type(character) ~= "table" or character.local_session_report ~= true or type(participants) ~= "table" then return end
+	local cards = {}
+	for _, card in ipairs(character.rewards or {}) do cards[#cards + 1] = { kind = card.kind } end
+	for _ = 1, #(character.mastery_rewards or {}) do cards[#cards + 1] = { kind = "track" } end
+	local account_id = Managers.player:local_player(1):account_id()
+	for _, participant in ipairs(participants) do
+		if participant.accountId == account_id then participant.rewardCards = cards end
+	end
+	progression:_calculate_game_score_end()
+end
+-- The experience card and the new level (issue #28). Online _parse_report fills them from the report's
+-- xp card, which opens every report of the online record, and from the operative's progression
+-- (progression_manager.lua:95-108,439-445,789-798,857-917). SoloPlay's local report has neither, so the
+-- summary skipped the card and the end view kept the old level (end_view.lua:1075-1083). FullSolo adds the
+-- card as _parse_reward_cards leaves it (end_player_view_blueprints.lua:495-522 reads the details), the
+-- settings and totals _setup_progress_bar reads (end_player_view.lua:303-347), and the new level on the
+-- profile and on the player's participant entry. The start level stays SoloPlay's, the profile's level
+-- when the mission ended.
+local function show_experience(experience)
+	local progression = Managers.progression
+	local report = progression and progression._session_report
+	local character = type(report) == "table" and report.character
+	if type(character) ~= "table" or character.local_session_report ~= true or type(character.rewards) ~= "table" then
+		log("REWARD experience card skipped (no local session report)")
+		return
+	end
+	-- The record's xp cards: { kind = "xp", rewards = { { rewardType = "xp", source = "salary", amount, details } } }.
+	table.insert(character.rewards, 1, { kind = "xp", rewards = { { reward_type = "xp", source = "salary",
+		amount_gained = experience.gained, details = { from_circumstance = experience.from_circumstance,
+			from_side_mission = experience.from_side_mission, from_side_mission_bonus = 0, from_total_bonus = 0,
+			total = experience.gained } } } })
+	local curve = experience.curve
+	character.experience_settings = { experience_table = curve, max_level = #curve, max_level_experience = curve[#curve] }
+	character.starting_experience = experience.start_xp
+	character.current_experience = experience.current_xp
+	character.experience_gained = experience.gained
+	character.current_character_level = experience.level
+	local profile = progression:_get_profile()
+	if profile then profile.current_level = experience.level end
+	local account_id = Managers.player:local_player(1):account_id()
+	local participants = type(report.eor) == "table" and type(report.eor.team) == "table" and report.eor.team.participants
+	for _, participant in ipairs(type(participants) == "table" and participants or {}) do
+		for _, entry in ipairs(participant.accountId == account_id and participant.progression or {}) do
+			if entry.type == "character" then
+				entry.currentLevel, entry.startXp, entry.currentXp = experience.level, experience.start_xp, experience.current_xp
+			end
+		end
+	end
+	show_experience_bar()
+	log("REWARD experience card added level=" .. tostring(character.start_character_level) .. "->" .. experience.level)
+end
 -- Weapon mastery on the end-of-round card and its tier claims, as _parse_report does online with the
 -- report's track cards (progression_manager.lua:287-354), which the local report skips. `rewards` are
 -- the router's credited tracks in the shape _get_mastery_rewards builds (:493-529). The weapon slot
@@ -376,6 +468,7 @@ local function show_mastery(rewards)
 			if claimed[i] ~= nil then count = count + 1 end
 		end
 		log("REWARD mastery claims settled tracks=" .. claims .. " claimed=" .. count)
+		retime_summary()
 	end):catch(function()
 		log("REWARD mastery claims failed")
 	end)
@@ -505,9 +598,12 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	if result == "won" and store.enabled then
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
 	end
-	-- difficulty_manager.lua:68-70.
+	-- difficulty_manager.lua:68-70; the mission and its circumstance name a story mission (issue #28).
 	local board, havoc_mission = local_result(result)
-	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board)
+	local played = { mission_name = Managers.state.mission:mission_name(),
+		circumstance_name = Managers.state.circumstance:circumstance_name() }
+	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board,
+		played)
 	if havoc_mission then router.havoc_complete(havoc_mission, result) end
 	-- Online the hub refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that
 	-- path is skipped, so drop the store service's cached wallets (store_service.lua:384-401,421-429).
@@ -515,8 +611,10 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	local data_service = rewarded and Managers.data_service
 	if data_service and data_service.store then data_service.store:invalidate_wallets_cache() end
 	local value = gamemode_complete(self, result, reason)
+	if rewarded and rewarded.experience then show_experience(rewarded.experience) end
 	if rewarded and rewarded.drop then show_drop(rewarded.drop) end
 	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then show_mastery(rewarded.mastery) end
+	if rewarded then retime_summary() end
 	return value
 end
 log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")

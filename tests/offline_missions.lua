@@ -211,9 +211,14 @@ end
 check(board_logged, "board reward not logged")
 if extra.sideMission then
 	before_credits, before_xp = credits(), xp()
-	router.mission_complete({}, "won", chosen.challenge, materials, missions.reward(chosen, true))
+	local rewarded = router.mission_complete({}, "won", chosen.challenge, materials, missions.reward(chosen, true))
 	check(credits() == before_credits + base_credits + extra.sideMission.credits
 		and xp() == before_xp + base_xp + extra.sideMission.xp, "side mission extra not credited")
+	-- The end-of-round experience card shows the extras apart from the base (end_player_view_blueprints.lua:502-509).
+	local experience = rewarded and rewarded.experience
+	check(experience and experience.from_side_mission == extra.sideMission.xp
+		and experience.from_circumstance == (extra.circumstance and extra.circumstance.xp or 0)
+		and experience.gained == base_xp + extra.sideMission.xp, "board experience extras not reported")
 end
 -- A lost board mission pays nothing.
 before_credits = credits()

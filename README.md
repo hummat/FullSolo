@@ -6,7 +6,7 @@ FullSolo can't send that progress to your [Fatshark](https://www.fatsharkgames.c
 
 Since the game no longer talks to Fatshark's servers, FullSolo also keeps it playable while they are down for maintenance or an outage, and after Fatshark switches them off for good. Without FullSolo, Darktide stops at the title screen whenever it can't reach them, even if you only want to play alone.
 
-FullSolo is early work. Every offline run so far was on Linux ([Steam](https://store.steampowered.com/about/) with [Proton](https://github.com/ValveSoftware/Proton)). Windows uses the same game files and mods, but nobody has tried FullSolo there yet. If you play on Windows, please report what worked and what didn't as an [issue](https://github.com/hummat/FullSolo/issues), with the log lines described under [Troubleshooting](#troubleshooting).
+FullSolo is early work. All offline testing so far was on Linux ([Steam](https://store.steampowered.com/about/) with [Proton](https://github.com/ValveSoftware/Proton)), and one player has reported that v0.3.0 works on Windows ([#28](https://github.com/hummat/FullSolo/issues/28)). If you play on Windows, please report what worked and what didn't as an [issue](https://github.com/hummat/FullSolo/issues), with the log lines described under [Troubleshooting](#troubleshooting).
 
 ## What works
 

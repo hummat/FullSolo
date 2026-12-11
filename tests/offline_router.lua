@@ -915,7 +915,9 @@ do
 		}, _links = { self = { href = "captured" } } })
 	end
 end
-per_character(other_id, "character_difficulty", "/difficulty", { difficulty = { current = { challenge = 1 } } })
+per_character(other_id, "character_difficulty", "/difficulty", { difficulty = {
+	current = { challenge = 4, resistance = 4, name = "heresy" },
+	next = { challenge = 5, resistance = 4, name = "damnation", progress = 0, target = 100, streak = 0 } } })
 per_character(other_id, "character_journey_skip", "/campaigns/player-journey/skip", { skippable = true })
 per_character(character_id, "character_journey_skip", "/campaigns/player-journey/skip", { skippable = false })
 -- The campaigns list (mission_board.lua:225-234): fm_cargo is a Spillway mission only with its circumstance.
@@ -1127,6 +1129,32 @@ do
 		"journey skip of a captured operative not saved")
 	check(creating.select_character(nil, created_id).state == "fulfilled", "created operative reselection rejected")
 end
+-- Threat levels (issue #29): a mission at the current level or above counts. A win adds the next level's
+-- gain, 5 while other_id has that level (Heresy) and 5 from the third win in a row; a loss ends the streak
+-- and takes 5; 100 unlocks the level.
+local function served_threat(target, id)
+	local answer = target:title_request(character_path .. id .. "/difficulty").value.body.difficulty
+	return answer.current.name .. " " .. answer.next.name .. " " .. answer.next.progress .. " " .. answer.next.streak
+end
+do
+	local function play(outcome, challenge, resistance)
+		creating.mission_complete({}, outcome, challenge, { plasteel = 0, diamantine = 0 }, nil,
+			{ mission_name = "cm_habs", circumstance_name = "default", resistance = resistance })
+	end
+	play("won", 3, 3)
+	play("won", 2, 2)
+	play("lost", 3, 3)
+	play("won", 1, 1)
+	check(served_threat(creating, created_id) == "uprising malice 65 0",
+		"threat progress wrong after wins, a loss and a win below the current level")
+	play("won", 3, 3)
+	check(served_threat(creating, created_id) == "malice heresy 0 1", "threat level not unlocked at the target")
+	play("won", 3, 3)
+	play("won", 3, 3)
+	check(served_threat(creating, created_id) == "malice heresy 55 3"
+		and served_threat(creating, other_id) == "heresy damnation 0 0", "threat streak bonus wrong or progress shared")
+	check(has_log("THREAT current=malice next=heresy progress=55/100 streak=3"), "threat progress not logged")
+end
 -- An Arbites keeps its companion's name; serial_number stays server-only.
 local arbites = create(creating, { archetype = "adamant", companion = { name = "Rex" } })
 check(arbites.state == "fulfilled" and arbites.value.body.character.companion.name == "Rex", "Arbites creation refused")
@@ -1149,6 +1177,7 @@ check(listed_arbites and listed_arbites.companion.name == "Rex" and listed_arbit
 	"created companion lost on restart")
 check(access_entry(restarted, character_id, "hub_facility", "armoury").unlocked == true
 	and access_entry(restarted, created_id, "campaign", "spillway").completed == true, "story progress lost on restart")
+check(served_threat(restarted, created_id) == "malice heresy 55 3", "threat progress lost on restart")
 -- Tampered saves: foreign gear in a created inventory, a taken id, or no creation rules.
 local tampered = Router.copy(creating_store.state)
 tampered.created[created_id].character.inventory.slot_primary = "gear-1"
@@ -1170,6 +1199,9 @@ check(Router.validate_state(creating_data, tampered, creation), "story progress 
 tampered = Router.copy(creating_store.state)
 tampered.campaigns[foreign_id] = { spillway = { fm_cargo = true } }
 check(not Router.validate_state(creating_data, tampered, creation), "story progress for an unknown operative accepted")
+tampered = Router.copy(creating_store.state)
+tampered.difficulty[created_id].next.progress = 100
+check(not Router.validate_state(creating_data, tampered, creation), "threat progress at its target accepted")
 check(not Router.validate_state(creating_data, creating_store.state), "created operatives accepted without creation rules")
 -- characterSlots caps the operatives (main_menu_view.lua:452-456).
 creating_data.account.characterSlots = 3
@@ -1271,7 +1303,7 @@ local collected = { plasteel = { small = 2, large = 1 }, diamantine = { small = 
 local material_values = { plasteel = { small = 5, large = 20 }, diamantine = { small = 3, large = 9 } }
 Managers = { -- luacheck: ignore 121
 	state = {
-		difficulty = { get_challenge = function() return 2 end },
+		difficulty = { get_challenge = function() return 2 end, get_resistance = function() return 2 end },
 		mission = { mission_name = function() return "km_station" end },
 		circumstance = { circumstance_name = function() return "default" end },
 		extension = { system = function(_, name)

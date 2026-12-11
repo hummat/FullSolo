@@ -72,18 +72,34 @@ local MARKS_GADGET_PRICE, MARKS_GADGET_STEP = 3.25, (9.41 / 3.25) ^ (1 / 3)
 -- gives one weapon with chance DROP_CHANCE[challenge], rolled as a credits store weapon of the operative's
 -- level (pool, base stats, rarity odds, perks and blessings).
 local DROP_CHANCE = { 0.2, 0.25, 0.3, 0.35, 0.4 }
--- Melk's contracts (FullSolo's rules). Only task types the adapter observes at mission end: won missions
--- (CompleteMissions) and the plasteel or diamantine the tactical overlay counts (CollectResource, early.lua).
--- Five tasks of these complexities; no two tasks of one complexity share a kind. Counts, marks rewards
--- and the credits reroll cost (free first, then REROLL_STEP more per reroll) are FullSolo's own.
-local CONTRACT_COMPLEXITIES = { "easy", "easy", "medium", "medium", "hard" }
+-- Melk's contracts (issue #30). Each row is a task the record's 12 contracts (60 tasks) hold: its type, its
+-- resource, its complexity, count and marks, and how many recorded tasks had them (`weight`). A
+-- KillMinions task takes one of the record's enemy and weapon pairs; a CollectPickup task counts grimoires
+-- and tomes, as each recorded one. Every recorded contract paid 1000 marks and had five tasks, no two of
+-- one type and resource. FullSolo's rules: a task is drawn in proportion to `weight`, a reroll keeps the
+-- complexity, and the credits reroll cost (free first, then REROLL_STEP more per reroll).
+local CONTRACT_TASKS = 5
 local CONTRACT_KINDS = {
-	{ taskType = "CompleteMissions", count = { easy = 2, medium = 4, hard = 6 } },
-	{ taskType = "CollectResource", resource = "plasteel", count = { easy = 200, medium = 500, hard = 1000 } },
-	{ taskType = "CollectResource", resource = "diamantine", count = { easy = 100, medium = 250, hard = 500 } },
+	{ taskType = "CompleteMissions", complexity = "medium", count = 8, marks = 310, weight = 8 },
+	{ taskType = "CompleteMissionsNoDeath", complexity = "easy", count = 1, marks = 120, weight = 2 },
+	{ taskType = "CompleteMissionsNoDeath", complexity = "medium", count = 3, marks = 280, weight = 1 },
+	{ taskType = "CompleteMissionsNoDeath", complexity = "hard", count = 6, marks = 580, weight = 3 },
+	{ taskType = "KillBosses", complexity = "easy", count = 2, marks = 160, weight = 1 },
+	{ taskType = "KillBosses", complexity = "medium", count = 4, marks = 370, weight = 4 },
+	{ taskType = "KillBosses", complexity = "hard", count = 6, marks = 510, weight = 2 },
+	{ taskType = "KillMinions", complexity = "easy", count = 500, marks = 100, weight = 1 },
+	{ taskType = "KillMinions", complexity = "medium", count = 750, marks = 230, weight = 4 },
+	{ taskType = "KillMinions", complexity = "hard", count = 1000, marks = 530, weight = 8 },
+	{ taskType = "CollectPickup", complexity = "easy", count = 4, marks = 150, weight = 2 },
+	{ taskType = "CollectPickup", complexity = "hard", count = 16, marks = 700, weight = 8 },
+	{ taskType = "CollectResource", resource = "plasteel", complexity = "medium", count = 400, marks = 290, weight = 8 },
+	{ taskType = "CollectResource", resource = "plasteel", complexity = "hard", count = 750, marks = 600, weight = 2 },
+	{ taskType = "CollectResource", resource = "diamantine", complexity = "easy", count = 100, marks = 160, weight = 2 },
+	{ taskType = "CollectResource", resource = "diamantine", complexity = "medium", count = 200, marks = 370, weight = 1 },
+	{ taskType = "CollectResource", resource = "diamantine", complexity = "hard", count = 350, marks = 700, weight = 3 },
 }
-local TASK_REWARD = { easy = 100, medium = 200, hard = 300 }
-local CONTRACT_REWARD, REROLL_STEP = 500, 500
+local MINION_TARGETS = { { "cultist", "melee" }, { "cultist", "ranged" }, { "renegade", "melee" }, { "renegade", "ranged" } }
+local CONTRACT_REWARD, REROLL_STEP = 1000, 500
 
 local function copy(value)
 	if type(value) ~= "table" then return value end
@@ -487,19 +503,25 @@ function Stores.new(require, new_id, now_ms)
 	local function kind_key(criteria)
 		return criteria.taskType .. "|" .. tostring(type(criteria.resourceTypes) == "table" and criteria.resourceTypes[1] or "")
 	end
+	-- A task of a type and resource the contract's tasks do not hold, of `complexity` when given.
 	local function new_task(rng, tasks, complexity)
-		local held, free = {}, {}
-		for _, task in ipairs(tasks) do
-			if task.criteria.complexity == complexity then held[kind_key(task.criteria)] = true end
-		end
+		local held, pool = {}, {}
+		for _, task in ipairs(tasks) do held[kind_key(task.criteria)] = true end
 		for _, kind in ipairs(CONTRACT_KINDS) do
-			if not held[kind.taskType .. "|" .. (kind.resource or "")] then free[#free + 1] = kind end
+			if not held[kind.taskType .. "|" .. (kind.resource or "")] and (not complexity or kind.complexity == complexity) then
+				for _ = 1, kind.weight do pool[#pool + 1] = kind end
+			end
 		end
-		if #free == 0 then return nil end
-		local kind = rng.pick(free)
-		local criteria = { taskType = kind.taskType, count = kind.count[complexity], value = 0, complexity = complexity }
+		if #pool == 0 then return nil end
+		local kind = rng.pick(pool)
+		local criteria = { taskType = kind.taskType, count = kind.count, value = 0, complexity = kind.complexity }
 		if kind.resource then criteria.resourceTypes = { kind.resource } end
-		return { id = new_id(), fulfilled = false, rewarded = false, reward = { type = "marks", amount = TASK_REWARD[complexity] },
+		if kind.taskType == "CollectPickup" then criteria.pickupType, criteria.pickupTypes = "grimoire", { "grimoire", "tome" } end
+		if kind.taskType == "KillMinions" then
+			local target = rng.pick(MINION_TARGETS)
+			criteria.enemyType, criteria.weaponType = target[1], target[2]
+		end
+		return { id = new_id(), fulfilled = false, rewarded = false, reward = { type = "marks", amount = kind.marks },
 			criteria = criteria }
 	end
 	-- A new contract, or nil and a reason. Weekly rotation as the record's: refreshTime the last ms before
@@ -513,9 +535,7 @@ function Stores.new(require, new_id, now_ms)
 			refreshTime = string.format("%d", refresh), reward = { type = "marks", amount = CONTRACT_REWARD },
 			rerollCost = { type = "credits", amount = 0 }, fulfilled = false, rewarded = false, tasks = {} }
 		local rng = generator(tostring(contract.id))
-		for _, complexity in ipairs(CONTRACT_COMPLEXITIES) do
-			contract.tasks[#contract.tasks + 1] = new_task(rng, contract.tasks, complexity)
-		end
+		for _ = 1, CONTRACT_TASKS do contract.tasks[#contract.tasks + 1] = new_task(rng, contract.tasks) end
 		return contract
 	end
 	-- The contract with task `index` replaced by a task of another kind and the same complexity, the

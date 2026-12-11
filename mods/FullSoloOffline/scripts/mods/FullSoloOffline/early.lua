@@ -292,6 +292,21 @@ local function collected_material(material_type)
 	local large_count = collected_materials[material_type] and collected_materials[material_type].large or 0
 	return small_count * small_value + large_count * large_value
 end
+-- Contract task counts (issue #30; router contract_gain) from the stats session penances.lua hosts for the
+-- mission: the operative's stats the tactical overlay adds to kill tasks (contract_settings.lua:18-23,73-90;
+-- hud_element_tactical_overlay_blueprints.lua:462-471) and its deaths (stat_definitions.lua:1497-1510), and
+-- the team's carried grimoires and tomes (:3545-3606). nil without a tracked stats user 1.
+local CONTRACT_USER_STATS = { "team_cultist_killed_with_melee", "team_cultist_killed_with_ranged",
+	"team_renegade_killed_with_melee", "team_renegade_killed_with_ranged", "session_boss_kills", "session_deaths" }
+local CONTRACT_TEAM_STATS = { "grimoire_carried", "scriptures_carried" }
+local function contract_stats()
+	local stats = Managers.stats
+	if not (stats and stats:has_session() and stats:is_tracking_user(1)) then return nil end
+	local values = {}
+	for _, name in ipairs(CONTRACT_USER_STATS) do values[name] = stats:read_user_stat(1, name) end
+	for _, name in ipairs(CONTRACT_TEAM_STATS) do values[name] = stats:read_team_stat(name) end
+	return values
+end
 -- The end-of-round card of a mission item reward. end_player_view.lua:349-527,588-612 builds a weaponDrop
 -- card from rewards[1].master_id and its overrides (rarity, baseItemLevel), named as
 -- progression_manager.lua:857-917 renames the server's card. Offline the original's fetch_session_report
@@ -613,10 +628,12 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	if result == "won" and store.enabled then
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
 	end
-	-- difficulty_manager.lua:68-70; the mission and its circumstance name a story mission (issue #28).
+	-- difficulty_manager.lua:68-70,85-91; the mission and its circumstance name a story mission (issue #28),
+	-- challenge and resistance the threat level it counts for (issue #29); stats count contract tasks (#30).
 	local board, havoc_mission = local_result(result)
 	local played = { mission_name = Managers.state.mission:mission_name(),
-		circumstance_name = Managers.state.circumstance:circumstance_name() }
+		circumstance_name = Managers.state.circumstance:circumstance_name(),
+		resistance = Managers.state.difficulty:get_resistance(), stats = result == "won" and contract_stats() or nil }
 	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board,
 		played)
 	if havoc_mission then router.havoc_complete(havoc_mission, result) end

@@ -223,12 +223,15 @@ check(missing.state == "rejected" and missing.value.code == 404, "missing contra
 local contract = request(contract_path .. "?createIfMissing=true")
 check(contract and contract.contract and #contract.contract.tasks == 5 and contract.contract.refreshTime == string.format("%d", week_end)
 	and contract.contract.rerollCost.type == "credits" and contract.contract.rerollCost.amount == 0
-	and contract.contract.reward.type == "marks" and not contract.contract.fulfilled, "contract not created")
+	and contract.contract.reward.type == "marks" and contract.contract.reward.amount == 1000
+	and not contract.contract.fulfilled, "contract not created")
 contract = contract and contract.contract or { tasks = {} }
+local kinds = {}
 for _, task in ipairs(contract.tasks) do
 	local criteria = task.criteria
-	check(criteria.value == 0 and (criteria.taskType == "CompleteMissions" or criteria.taskType == "CollectResource")
-		and not task.fulfilled, "unobservable or progressed task created")
+	local kind = criteria.taskType .. tostring(criteria.resourceTypes and criteria.resourceTypes[1])
+	check(criteria.value == 0 and not task.fulfilled and not kinds[kind], "progressed or repeated task created")
+	kinds[kind] = true
 end
 check((request(contract_path .. "?createIfMissing=false") or {}).contract.id == contract.id, "created contract not served again")
 
@@ -258,49 +261,63 @@ contract = (request(contract_path .. "?createIfMissing=false") or {}).contract o
 check(left < contract.rerollCost.amount and not reroll(contract.tasks[3].id, last) and denied_with("insufficient balance")
 	and wallet("credits") == left, "unaffordable reroll accepted")
 
--- A won mission: CompleteMissions counts it, CollectResource the counted materials; fulfilled tasks pay
--- their marks at once. Completing before every task is fulfilled is refused.
+-- Task progress (issue #30) on a contract holding each task type: CompleteMissions counts a won mission,
+-- CollectResource the counted materials and the rest the mission's stats; a fulfilled task pays its marks
+-- at once. Completing before every task is fulfilled is refused.
+local function task(n, kind, count, fields)
+	local criteria = { taskType = kind, count = count, value = 0, complexity = "medium" }
+	for key, value in pairs(fields or {}) do criteria[key] = value end
+	return { id = id(0x100 + n), fulfilled = false, rewarded = false, reward = { type = "marks", amount = 10 * n },
+		criteria = criteria }
+end
+check(store:commit(function(draft)
+	draft.contracts[veteran_id] = { id = id(0x200), rotation = "week", creationTime = string.format("%d", now),
+		refreshTime = string.format("%d", week_end), reward = { type = "marks", amount = 1000 },
+		rerollCost = { type = "credits", amount = 0 }, fulfilled = false, rewarded = false, tasks = {
+			task(1, "CompleteMissions", 2), task(2, "CompleteMissionsNoDeath", 1), task(3, "KillBosses", 2),
+			task(4, "KillMinions", 10, { enemyType = "cultist", weaponType = "melee" }),
+			task(5, "KillMinions", 5, { enemyType = "renegade", weaponType = "ranged" }),
+			task(6, "CollectPickup", 3, { pickupType = "grimoire", pickupTypes = { "grimoire", "tome" } }),
+			task(7, "CollectResource", 1000, { resourceTypes = { "plasteel" } }),
+		} }
+end), "contract with every task type refused")
+local function play(outcome, stats)
+	return router.mission_complete({}, outcome, 5, { plasteel = 1000, diamantine = 500 }, nil, { stats = stats })
+end
+local function values()
+	local served = (request(contract_path .. "?createIfMissing=false") or {}).contract or { tasks = {} }
+	local list = {}
+	for index, held in ipairs(served.tasks) do list[index] = held.criteria.value end
+	return table.concat(list, " "), served
+end
 local marks = wallet("marks")
-local paid, missions_left = 0, 0
-for _, task in ipairs(contract.tasks) do
-	if task.criteria.taskType == "CollectResource" then paid = paid + task.reward.amount end
-	if task.criteria.taskType == "CompleteMissions" then missions_left = math.max(missions_left, task.criteria.count) end
-end
 logs = {}
-local outcome = won()
-local progressed = (request(contract_path .. "?createIfMissing=false") or {}).contract
-check(outcome and progressed and logged("CONTRACT progress tasks=5 "), "won mission did not progress the contract")
-for index, task in ipairs(progressed and progressed.tasks or {}) do
-	local criteria = task.criteria
-	if criteria.taskType == "CompleteMissions" then
-		check(criteria.value == 1 and not task.fulfilled, "won mission not counted")
-	else
-		check(criteria.value == criteria.count and task.fulfilled and task.rewarded, "collected materials not counted")
-	end
-	check(task.id == contract.tasks[index].id, "mission replaced a task")
-end
-check(wallet("marks") == marks + paid, "fulfilled tasks not paid exactly")
+play("won", { team_cultist_killed_with_melee = 4, team_renegade_killed_with_melee = 50, session_boss_kills = 1,
+	session_deaths = 1, grimoire_carried = 1, scriptures_carried = 1 })
+check(values() == "1 0 1 4 0 2 1000" and wallet("marks") == marks + 70
+	and logged("CONTRACT progress tasks=5 fulfilled=1/7 marks=+70"), "won mission's tasks not counted by their stats")
 local complete_path = contract_path .. "/complete"
 check(not request(complete_path, { method = "POST" }) and denied_with("contract unfulfilled"), "unfulfilled contract completed")
-
--- Missions until every task is fulfilled and a weapon dropped (stores.mission_drop at challenge 5).
-local drop
-for _ = 2, 40 do
-	if drop and missions_left <= 1 then break end
-	local result = won()
-	missions_left = missions_left - 1
-	drop = drop or result and result.drop
-end
-progressed = (request(contract_path .. "?createIfMissing=false") or {}).contract
-local task_rewards = 0
-for _, task in ipairs(progressed and progressed.tasks or {}) do task_rewards = task_rewards + task.reward.amount end
-check(progressed and progressed.fulfilled and not progressed.rewarded and wallet("marks") == marks + task_rewards,
-	"contract not fulfilled by missions")
+play("lost", { session_boss_kills = 5, session_deaths = 0 })
+play("won", nil)
+check(values() == "2 0 1 4 0 2 1000", "lost mission counted, or stat tasks counted without stats")
+play("won", { team_cultist_killed_with_melee = 20, team_renegade_killed_with_ranged = 5, session_boss_kills = 3,
+	session_deaths = 0, grimoire_carried = 2, scriptures_carried = 0 })
+local final, progressed = values()
+check(final == "2 1 2 10 5 3 1000" and progressed.fulfilled and not progressed.rewarded and wallet("marks") == marks + 280,
+	"contract not fulfilled by its tasks")
 marks = wallet("marks")
 local completed = request(complete_path, { method = "POST" })
-check(completed and completed.contract.rewarded and wallet("marks") == marks + progressed.reward.amount,
-	"contract reward not paid exactly")
+check(completed and completed.contract.rewarded and wallet("marks") == marks + 1000, "contract reward not paid exactly")
 check(not request(complete_path, { method = "POST" }) and denied_with("already rewarded"), "contract completed twice")
+
+-- Missions until a weapon dropped (stores.mission_drop at challenge 5).
+local drop
+for _ = 1, 40 do
+	local result = won()
+	drop = result and result.drop
+	if drop then break end
+end
 
 -- The drop: saved as gear of the operative, served on the gear page with the reported overrides.
 check(drop and logged("REWARD drop rarity="), "no mission drop")

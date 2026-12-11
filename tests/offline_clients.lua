@@ -610,10 +610,16 @@ local refreshed = resolved(contracts:reroll_task(veteran_id, contract.tasks[1].i
 check(refreshed and refreshed.tasks[1].id ~= contract.tasks[1].id and refreshed.rerollCost.amount > 0, "rerolled contract not read")
 check(account_wallet("credits").lastTransactionId == credits.lastTransactionId + 1, "reroll not saved")
 check(rejected(contracts:complete_contract(veteran_id)), "unfulfilled contract completed")
+-- Each mission counts enough kills, bosses and pickups for any recorded task, without a death.
+local played = { stats = { session_boss_kills = 6, session_deaths = 0, grimoire_carried = 16 } }
+for _, stat in ipairs({ "cultist_killed_with_melee", "cultist_killed_with_ranged", "renegade_killed_with_melee",
+	"renegade_killed_with_ranged" }) do
+	played.stats["team_" .. stat] = 1000
+end
 for mission = 1, 40 do
 	contract = resolved(contracts:get_current_contract(veteran_id, nil, false), "contract progress") or {}
 	if contract.fulfilled then break end
-	router.mission_complete({ mission }, "won", 5, { plasteel = 1000, diamantine = 500 })
+	router.mission_complete({ mission }, "won", 5, { plasteel = 1000, diamantine = 500 }, nil, played)
 end
 check(contract.fulfilled, "contract not fulfilled by missions")
 local marks = account_wallet("marks").balance.amount

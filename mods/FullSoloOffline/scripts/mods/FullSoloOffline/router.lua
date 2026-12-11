@@ -913,7 +913,7 @@ local state_fields = {
 	mission_seq = true, purchased_offers = true, gear_added = true, created = true,
 	gear_crafted = true, gear_removed = true, mastery = true, blessings = true, contracts = true,
 	penances = true, cosmetics = true, legal = true, weapon_skins = true, weapon_trinkets = true,
-	havoc = true, campaigns = true,
+	havoc = true, campaigns = true, difficulty = true,
 }
 
 -- Story missions (issue #28). GET /data/campaigns (mission_board.lua:225-234) lists each campaign's missions
@@ -1015,6 +1015,90 @@ local CREATED_DIFFICULTY = { difficulty = {
 	next = { streak = 0, resistance = 3, challenge = 3, progress = 0, target = 100, name = "malice" },
 } }
 
+-- Threat levels (issue #29). The client reads GET <characters>/<id>/difficulty as { current, next }
+-- (mission_board.lua:251-264): the board unlocks each page up to current (mission_board_view_logic.lua:
+-- 719-756) and shows next's progress toward the following level (:290-312). How the server moves it is
+-- unknown. FullSolo's rule, fitted to the progress answers of the 2026-12-09 record and the 1.8.0 and
+-- 1.10.0 patch notes: a mission counts when played at the current level or above. A win adds the next
+-- level's `gain` (4, 5, 7 and 10 wins, as community guides list), THREAT_BONUS for each other operative
+-- that has the next level unlocked (at most two; 1.10.0's "small bonus", "doubled" for two) and
+-- THREAT_BONUS from the third win in a row on (1.10.0's streak bonus). Reaching the target unlocks the
+-- level; the following one starts at 0 and the streak goes on. A loss ends the streak and takes
+-- THREAT_LOSS (1.8.0: "reduce your progress slightly"; the recorded loss came at 0). This reproduces each
+-- recorded step: 40 for each of the first two wins toward Malice, the unlock at the third, 35 for the
+-- fourth toward Heresy and 30 after two wins toward Auric, if the account's other operatives had the
+-- bonus levels. The split between base gain and bonuses is FullSolo's.
+local THREAT_LEVELS = {
+	{ challenge = 2, resistance = 2, name = "uprising" },
+	{ challenge = 3, resistance = 3, name = "malice", gain = 30 },
+	{ challenge = 4, resistance = 4, name = "heresy", gain = 20 },
+	{ challenge = 5, resistance = 4, name = "damnation", gain = 15 },
+	{ challenge = 5, resistance = 5, name = "auric", gain = 10 },
+}
+local THREAT_TARGET, THREAT_BONUS, THREAT_LOSS = 100, 5, 5
+
+local function threat_index(level)
+	if type(level) ~= "table" then return nil end
+	for index, entry in ipairs(THREAT_LEVELS) do
+		if entry.name == level.name and entry.challenge == level.challenge and entry.resistance == level.resistance then
+			return index
+		end
+	end
+end
+
+-- The difficulty answer after a mission at `challenge` and `resistance`; `others` counts the other
+-- operatives with the next level unlocked. nil when the mission changes nothing.
+local function threat_after(difficulty, result, challenge, resistance, others)
+	local index = threat_index(difficulty.current)
+	local level, following = THREAT_LEVELS[index], THREAT_LEVELS[index + 1]
+	if not following or challenge < level.challenge or resistance < level.resistance then return nil end
+	local previous = type(difficulty.next) == "table" and difficulty.next or {}
+	local progress = natural(previous.progress) and previous.progress or 0
+	local streak = natural(previous.streak) and previous.streak or 0
+	if result == "won" then
+		streak = streak + 1
+		progress = progress + following.gain + THREAT_BONUS * math.min(others, 2) + (streak >= 3 and THREAT_BONUS or 0)
+	elseif progress == 0 and streak == 0 then
+		return nil
+	else
+		progress, streak = math.max(progress - THREAT_LOSS, 0), 0
+	end
+	if progress >= THREAT_TARGET then
+		index, progress = index + 1, 0
+		level, following = THREAT_LEVELS[index], THREAT_LEVELS[index + 1]
+	end
+	return { current = { challenge = level.challenge, resistance = level.resistance, name = level.name },
+		next = following and { challenge = following.challenge, resistance = following.resistance, name = following.name,
+			progress = progress, target = THREAT_TARGET, streak = streak } or nil }
+end
+
+-- A saved answer as threat_after leaves it.
+local function threat_valid(difficulty)
+	if type(difficulty) ~= "table" or not only_fields(difficulty, { current = true, next = true }) then return false, "wrong-type" end
+	local index = threat_index(difficulty.current)
+	if not index or not only_fields(difficulty.current, { challenge = true, resistance = true, name = true }) then
+		return false, "unknown-level"
+	end
+	local next_level = difficulty.next
+	if not THREAT_LEVELS[index + 1] then
+		if next_level ~= nil then return false, "next-past-top" end
+		return true
+	end
+	if threat_index(next_level) ~= index + 1 or not only_fields(next_level, { challenge = true, resistance = true,
+			name = true, progress = true, target = true, streak = true })
+		or not natural(next_level.progress) or next_level.progress >= THREAT_TARGET or next_level.target ~= THREAT_TARGET
+		or not natural(next_level.streak) then
+		return false, "next-invalid"
+	end
+	return true
+end
+
+local function threat_log(difficulty)
+	local following = difficulty.next
+	return "THREAT current=" .. difficulty.current.name .. (following and (" next=" .. following.name .. " progress="
+		.. following.progress .. "/" .. following.target .. " streak=" .. following.streak) or "")
+end
+
 -- The title's legal acceptances (issue #13; state_title.lua:171-365 at 53cc427f): privacy policy, EULA and
 -- cross-play, each a version count the client writes as the served count + 1, or 1 (:236,295,343). FullSolo
 -- keeps any positive count; the server's own rule is unknown.
@@ -1027,30 +1111,80 @@ local function legal_acceptance(values)
 	return true
 end
 
--- Melk's contracts as stores.lua generates them (issue #9): the task types FullSolo observes, progress
--- within the count, a task fulfilled exactly at its count and paid then (so rewarded with it), the
+-- Melk's contracts as stores.lua generates them (issues #9 and #30): the task types FullSolo observes,
+-- progress within the count, a task fulfilled exactly at its count and paid then (so rewarded with it), the
 -- contract fulfilled exactly when every task is and rewarded only after. No captured data is involved,
 -- so a game-data re-sync never invalidates the saved contract of a known operative. Problems carry no ids.
 local CONTRACT_FIELDS = { id = true, rotation = true, creationTime = true, refreshTime = true, reward = true,
 	rerollCost = true, fulfilled = true, rewarded = true, tasks = true }
 local TASK_FIELDS = { id = true, fulfilled = true, rewarded = true, reward = true, criteria = true }
-local CRITERIA_FIELDS = { taskType = true, count = true, value = true, complexity = true, resourceTypes = true }
+local CRITERIA_FIELDS = { taskType = true, count = true, value = true, complexity = true }
 local COMPLEXITIES = { easy = true, medium = true, hard = true }
 local RESOURCES = { plasteel = true, diamantine = true }
+-- Pickups by the team stat that counts the ones carried (stat_definitions.lua:3545-3606); minion kill tasks
+-- name a sub-faction and attack type of the team_<enemy>_killed_with_<weapon> stats (:624-678).
+local PICKUP_STATS = { grimoire = "grimoire_carried", tome = "scriptures_carried" }
+local MINION_ENEMIES, MINION_WEAPONS = { cultist = true, renegade = true }, { melee = true, ranged = true }
 local function amount_of(value, currency)
 	return type(value) == "table" and only_fields(value, { type = true, amount = true }) and value.type == currency
 		and natural(value.amount)
 end
 local function epoch_ms(value) return type(value) == "string" and value:match("^%d+$") ~= nil end
-local function resource_list(list)
+local function name_list(list, allowed)
 	if type(list) ~= "table" or #list == 0 then return false end
 	local count = 0
 	for _ in pairs(list) do count = count + 1 end
 	if count ~= #list then return false end
 	for _, name in ipairs(list) do
-		if not RESOURCES[name] then return false end
+		if not allowed[name] then return false end
 	end
 	return true
+end
+-- Each task type's own criteria fields, as the record's contracts hold them, with their checks.
+local TASK_TYPES = {
+	CompleteMissions = {}, CompleteMissionsNoDeath = {}, KillBosses = {},
+	CollectResource = { resourceTypes = function(value) return name_list(value, RESOURCES) end },
+	CollectPickup = { pickupTypes = function(value) return name_list(value, PICKUP_STATS) end,
+		pickupType = function(value) return type(value) == "string" and PICKUP_STATS[value] ~= nil end },
+	KillMinions = { enemyType = function(value) return type(value) == "string" and MINION_ENEMIES[value] ~= nil end,
+		weaponType = function(value) return type(value) == "string" and MINION_WEAPONS[value] ~= nil end },
+}
+local function criteria_valid(criteria)
+	local fields = type(criteria) == "table" and TASK_TYPES[criteria.taskType]
+	if not fields then return false end
+	for key in pairs(criteria) do
+		if not CRITERIA_FIELDS[key] and not fields[key] then return false end
+	end
+	for key, check in pairs(fields) do
+		if not check(criteria[key]) then return false end
+	end
+	return true
+end
+local function stat_count(value)
+	return type(value) == "number" and value > 0 and value < math.huge and math.floor(value) or 0
+end
+-- A won mission's progress on a task (FullSolo's rule; the server's tracking is unobserved). CompleteMissions
+-- counts the mission, CollectResource the listed materials the tactical overlay counted (early.lua). The rest
+-- read `stats`, the mission's stats at its end (early.lua contract_stats; nil counts nothing): KillMinions
+-- and KillBosses the stats the tactical overlay adds to their progress (contract_settings.lua:18-23,73-90;
+-- hud_element_tactical_overlay_blueprints.lua:462-471), CollectPickup the listed pickups carried,
+-- CompleteMissionsNoDeath the mission when the operative never died (session_deaths,
+-- stat_definitions.lua:1497-1510).
+local function contract_gain(criteria, materials, stats)
+	local kind, gain = criteria.taskType, 0
+	if kind == "CompleteMissions" then return 1 end
+	if kind == "CollectResource" then
+		for _, resource in ipairs(criteria.resourceTypes) do gain = gain + stat_count(tonumber(materials[resource])) end
+		return gain
+	end
+	if type(stats) ~= "table" then return 0 end
+	if kind == "CompleteMissionsNoDeath" then return stats.session_deaths == 0 and 1 or 0 end
+	if kind == "KillBosses" then return stat_count(stats.session_boss_kills) end
+	if kind == "KillMinions" then
+		return stat_count(stats["team_" .. criteria.enemyType .. "_killed_with_" .. criteria.weaponType])
+	end
+	for _, pickup in ipairs(criteria.pickupTypes) do gain = gain + stat_count(stats[PICKUP_STATS[pickup]]) end
+	return gain
 end
 local function contract_problem(contract)
 	if type(contract) ~= "table" or not only_fields(contract, CONTRACT_FIELDS) then return "wrong-type" end
@@ -1069,12 +1203,7 @@ local function contract_problem(contract)
 		end
 		ids[task.id] = true
 		local criteria = task.criteria
-		if type(criteria) ~= "table" or not only_fields(criteria, CRITERIA_FIELDS) then return false end
-		if criteria.taskType == "CompleteMissions" then
-			if criteria.resourceTypes ~= nil then return false end
-		elseif criteria.taskType ~= "CollectResource" or not resource_list(criteria.resourceTypes) then
-			return false
-		end
+		if not criteria_valid(criteria) then return false end
 		if not COMPLEXITIES[criteria.complexity] or not natural(criteria.count) or criteria.count < 1
 			or not natural(criteria.value) or criteria.value > criteria.count then
 			return false
@@ -1623,6 +1752,11 @@ function Router.validate_state(data, state, creation, havoc)
 				end)
 			end)
 		end,
+		-- Threat level progress (issue #29) of a captured or created operative.
+		difficulty = function(id, entry)
+			if not operative(id) then return false, "unknown-operative" end
+			return threat_valid(entry)
+		end,
 	}
 	for name, check in pairs(checks) do
 		if state[name] ~= nil then
@@ -1827,6 +1961,32 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if not body then return nil end
 		local saved = store.state.campaigns and store.state.campaigns[id]
 		return progress_access(copy(body.access), saved or {})
+	end
+	-- Threat level progress (issue #29): the difficulty answer an operative is served (saved progress, else
+	-- the captured answer, else for a created operative the record's created one) and the answer after a
+	-- mission by threat_after.
+	local function served_difficulty(id)
+		local saved = store.state.difficulty and store.state.difficulty[id]
+		if saved then return saved end
+		local body = data["character_difficulty." .. tostring(id)]
+		if type(body) == "table" and type(body.difficulty) == "table" then return body.difficulty end
+		return created(id) and created_journey and created_journey["/difficulty"].body.difficulty or nil
+	end
+	local function threat_progress(id, result, challenge, resistance)
+		local difficulty = served_difficulty(id)
+		local index = difficulty and threat_index(difficulty.current)
+		if not index then
+			log("THREAT unchanged (no difficulty answer)")
+			return nil
+		end
+		local ids, others = created_ids(), 0
+		for _, character in ipairs(data.characters.characters) do ids[#ids + 1] = character.id end
+		for _, other in ipairs(ids) do
+			local answer = other ~= id and served_difficulty(other)
+			local level = answer and threat_index(answer.current)
+			if level and level > index then others = others + 1 end
+		end
+		return threat_after(difficulty, result, challenge, resistance, others)
 	end
 	-- Without a usable curve, saved XP only moves the captured entry and no level changes.
 	local curve, curve_problem = level_curve(data)
@@ -2180,6 +2340,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 			end
 			table.sort(names)
 			for _, stat in ipairs(names) do body.stats[#body.stats + 1] = { stat = stat, value = saved[stat] } end
+		elseif name:match("^character_difficulty%.") and type(body) == "table" then
+			-- mission_board.lua:251-264 reads body.difficulty; saved threat progress replaces the answer.
+			local saved = state.difficulty and state.difficulty[name:match("(" .. UUID .. ")$")]
+			if saved then body.difficulty = copy(saved) end
 		end
 	end
 	-- The operative's level as served: its progression entry after saved XP, else level 1
@@ -3387,6 +3551,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		if created_journey and created_journey[rest] then
 			local response = copy(created_journey[rest])
 			if rest == "/access" then overlay("character_access." .. id, response.body) end
+			if rest == "/difficulty" then overlay("character_difficulty." .. id, response.body) end
 			return response
 		end
 		local body
@@ -3798,7 +3963,9 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 		-- board: missions.lua's reward of the board entry the mission was started from ({ credits, xp,
 		-- circumstance_xp, side_mission_xp, label }), paid instead of the challenge medians; nil for missions
 		-- started elsewhere (SoloPlay's menu).
-		-- played: { mission_name, circumstance_name } of the mission, for story progress; nil skips it.
+		-- played: { mission_name, circumstance_name, resistance, stats } of the mission, for story, threat level
+		-- and contract progress (contract_gain); nil skips story and threat level progress, and threat level
+		-- progress also needs resistance.
 		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides }, mastery = { ... },
 		-- experience = nil | { gained, from_circumstance, from_side_mission, start_xp, current_xp, level, curve } }
 		-- for the end-of-round cards and the tier claims (early.lua); experience is nil without a leveling curve.
@@ -3812,12 +3979,20 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				log("REWARD skipped (save disabled)")
 				return
 			end
+			local id = selection()
+			local threat = played and played.resistance and threat_progress(id, result, challenge, played.resistance)
 			if result ~= "won" then
+				if threat then
+					local ok = store:commit(function(draft)
+						draft.difficulty = draft.difficulty or {}
+						draft.difficulty[id] = copy(threat)
+					end)
+					log(ok and threat_log(threat) or "THREAT failed (save write failed)")
+				end
 				log("REWARD none result=" .. tostring(result))
 				return
 			end
 			local level = math.min(math.max(math.floor(challenge), 1), #REWARD_CREDITS)
-			local id = selection()
 			local xp = board and board.xp or REWARD_XP[level]
 			local amounts = { credits = board and board.credits or REWARD_CREDITS[level], plasteel = materials.plasteel,
 				diamantine = materials.diamantine }
@@ -3863,24 +4038,17 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					end
 				end
 			end
-			-- Contract progress (FullSolo's rule; the server's tracking is unobserved): CompleteMissions counts
-			-- the won mission, CollectResource the listed materials the tactical overlay counted. A task reaching
-			-- its count is fulfilled and pays its marks at once; the contract is fulfilled with its last task
-			-- and pays its own reward on complete. A contract past its refreshTime gains nothing.
+			-- Contract progress (contract_gain): a task reaching its count is fulfilled and pays its marks at once;
+			-- the contract is fulfilled with its last task and pays its own reward on complete. A contract past its
+			-- refreshTime gains nothing.
 			local contract = current_contract(id)
 			local updated, advanced, paid = nil, 0, 0
 			if contract and not contract.fulfilled then
 				updated = copy(contract)
 				local all = true
 				for _, task in ipairs(updated.tasks) do
-					local criteria, gain = task.criteria, 0
-					if criteria.taskType == "CompleteMissions" then
-						gain = 1
-					else
-						for _, resource in ipairs(criteria.resourceTypes) do
-							gain = gain + math.floor(tonumber(materials[resource]) or 0)
-						end
-					end
+					local criteria = task.criteria
+					local gain = contract_gain(criteria, materials, played and played.stats)
 					if not task.fulfilled and gain > 0 then
 						advanced = advanced + 1
 						criteria.value = math.min(criteria.value + gain, criteria.count)
@@ -3937,6 +4105,10 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 					saved[story.campaign] = saved[story.campaign] or {}
 					saved[story.campaign][played.mission_name] = true
 				end
+				if threat then
+					draft.difficulty = draft.difficulty or {}
+					draft.difficulty[id] = copy(threat)
+				end
 				if updated then
 					draft.contracts[id] = copy(updated)
 					grant(draft, id, "marks", paid)
@@ -3951,6 +4123,7 @@ function Router.new(data, manifest, Promise, log, caller_state, store, creation,
 				.. " plasteel=+" .. granted.plasteel .. " diamantine=+" .. granted.diamantine
 				.. (board and " board " .. board.label or ""))
 			if #mastery > 0 then log("REWARD mastery tracks=" .. #mastery .. " xp=+" .. mastery_xp) end
+			if threat then log(threat_log(threat)) end
 			local result_drop
 			if drop then
 				local overrides = drop.item.masterDataInstance.overrides

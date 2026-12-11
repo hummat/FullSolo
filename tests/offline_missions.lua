@@ -143,6 +143,33 @@ local twins = stories["km_enforcer_twins|player_journey_010|5,4"]
 check(twins and Missions.context(twins).pacing_control and Missions.context(twins).pacing_control.activate_twins == true
 	and cargo.map and Missions.context(cargo).pacing_control == nil, "twins pacing control")
 
+-- Maelstrom entries (issue #31): one pair of a flash mission the game knows at both dangers, on a map no
+-- common entry uses, with the recorded amounts of flash_mission_07, started as a Maelstrom mission.
+local flash_tables, flash_circumstances = {}, { flash_mission_07 = {}, high_flash_mission_07 = {}, flash_mission_02 = {} }
+for name, value in pairs(circumstances) do flash_circumstances[name] = value end
+for path, value in pairs(game_tables) do flash_tables[path] = value end
+flash_tables["scripts/settings/circumstance/circumstance_templates"] = flash_circumstances
+local flash_board = Missions.new(function(path) return assert(flash_tables[path], path) end, Stores.generator,
+	function() return now end).board() or { missions = {} }
+local flashes, common_maps = {}, {}
+for _, item in ipairs(flash_board.missions) do
+	if item.category == "maelstrom" then flashes[#flashes + 1] = item else common_maps[item.map] = true end
+end
+local low_flash, high_flash = flashes[1] or { flags = {}, extraRewards = {} }, flashes[2] or { flags = {}, extraRewards = {} }
+check(#flashes == 2 and low_flash.map == high_flash.map and not common_maps[low_flash.map], "one Maelstrom pair on its own map")
+check(low_flash.circumstance == "flash_mission_07" and low_flash.challenge == 4 and low_flash.resistance == 4
+	and high_flash.circumstance == "high_flash_mission_07" and high_flash.challenge == 5 and high_flash.resistance == 5,
+	"Maelstrom circumstances and dangers")
+local function flash_amounts(item)
+	local extra = item.extraRewards.circumstance or {}
+	return string.format("%s/%s/%s/%s", tostring(item.credits), tostring(item.xp), tostring(extra.credits), tostring(extra.xp))
+end
+check(flash_amounts(low_flash) == "14820/4250/14820/2905" and flash_amounts(high_flash) == "24500/5550/31850/4905",
+	"Maelstrom amounts differ from the record")
+check(low_flash.flags.flash and low_flash.flags.altered and low_flash.sideMission == nil and low_flash.missionSize == 1
+	and Missions.context(low_flash).is_flash == true and Missions.context(board.missions[1]).is_flash == nil,
+	"Maelstrom entry shape and context")
+
 -- Router and save as offline_rewards.lua builds them.
 local Promise = {
 	resolved = function(value) return { state = "fulfilled", value = value } end,

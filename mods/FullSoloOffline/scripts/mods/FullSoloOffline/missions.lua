@@ -4,7 +4,8 @@
 -- through MissionBoardService.start_mission (mission_board_service.lua:71-73; early.lua starts it locally).
 -- The server's board generator is unknown. Every rule below is FullSolo's own, fitted to the boards of the
 -- online records (tools/records.py): common entries of mission size 1, their credits and xp by danger
--- level, circumstance and side mission, how entries group, and the story entries of the campaigns list.
+-- level, circumstance and side mission, how entries group, the Maelstrom pair and the story entries of the
+-- campaigns list.
 -- Each rule names its evidence. Pure Lua: game settings are read through the `require` given to
 -- Missions.new while a board is built, when the main menu has loaded them.
 local Missions = {}
@@ -78,6 +79,18 @@ local STORY = {
 	story_spillway_01 = { 0.25, 0.3 }, story_spillway_02 = { 0.25, 0.3 }, story_spillway_03 = { 0.25, 0.3 },
 	story_nomansland_01 = { 0, 0.2 }, story_nomansland_02 = { 0, 0.2 }, story_nomansland_03 = { 0, 0.2 },
 }
+-- Maelstrom entries (issue #31). Each of the six distinct recorded boards carried one Maelstrom pair on a
+-- map none of its common entries used: flash_mission_NN at danger 3 (4,4) and high_flash_mission_NN at
+-- danger 5 (5,5), category maelstrom, flags flash and altered, the map's briefing voice, no side mission,
+-- mission size 1, the common BASE credits and xp. The circumstance extras were a share of those credits
+-- and of that xp less 100, per flash mission (MAELSTROM: credit shares at danger 3 and 5, then xp shares).
+-- The records hold 3 of the game's 19 flash missions (flash_mission_circumstance_template.lua); FullSolo
+-- pays the other 16 the shares of flash_mission_03, the middle of the three.
+local MAELSTROM = {
+	["01"] = { { 2.0, 2.5 }, { 2.0, 2.5 } },
+	["03"] = { { 1.1, 1.4 }, { 0.8, 1.0 } },
+	["07"] = { { 1.0, 1.3 }, { 0.7, 0.9 } },
+}
 
 local function copy(value)
 	if type(value) ~= "table" then return value end
@@ -105,14 +118,16 @@ local function round5(value)
 end
 
 -- The mechanism context that starts a board entry, as SoloPlay builds one (SoloPlay.lua:110-136) and
--- mechanism_adventure.lua:60-112 reads it on a local host. The story entry of km_enforcer_twins carries
+-- mechanism_adventure.lua:60-114 reads it on a local host. The story entry of km_enforcer_twins carries
 -- the flag activate_twins-100 and gets the pacing control SoloPlay sets for that mission, which the twins
--- mutator reads (SoloPlaySettings.lua:112-123; mutator_toxic_gas_twins.lua:115-126).
+-- mutator reads (SoloPlaySettings.lua:112-123; mutator_toxic_gas_twins.lua:115-126). A Maelstrom entry
+-- (flag flash) starts as one, which selects the Maelstrom Grudge Marks (grudge_marks_utils.lua:27-60).
 function Missions.context(entry)
 	return { mission_name = entry.map, challenge = entry.challenge, resistance = entry.resistance,
 		circumstance_name = entry.circumstance, side_mission = entry.sideMission or "default",
 		mission_giver_vo_override = entry.missionGiver,
-		pacing_control = entry.flags and entry.flags["activate_twins-100"] and { activate_twins = true } or nil }
+		pacing_control = entry.flags and entry.flags["activate_twins-100"] and { activate_twins = true } or nil,
+		is_flash = entry.flags and entry.flags.flash and true or nil }
 end
 
 -- generator: stores.lua's Stores.generator; now_ms: the client's server time in ms; campaigns: the captured
@@ -168,13 +183,13 @@ function Missions.new(require, generator, now_ms, campaigns)
 		end
 		local start, expiry = index * Missions.ROTATION_MS, (index + 1) * Missions.ROTATION_MS - 1
 		local entries = {}
-		local function add(map, circumstance, dangers, side)
+		local function add(map, circumstance, dangers, side, category)
 			local brief = type(templates[map].mission_brief_vo) == "table" and templates[map].mission_brief_vo
 			for _, danger in ipairs(dangers) do
 				local altered = circumstance.name ~= "default"
 				local entry = {
 					id = rng.uuid(), map = map, challenge = DANGERS[danger][1], resistance = DANGERS[danger][2],
-					circumstance = circumstance.name, category = "common", credits = BASE[danger][1], xp = BASE[danger][2],
+					circumstance = circumstance.name, category = category or "common", credits = BASE[danger][1], xp = BASE[danger][2],
 					start = string.format("%d", start), expiry = string.format("%d", expiry), requiredLevel = 1,
 					-- The template's briefing voice, as SoloPlay picks it (SoloPlay.lua:98-108).
 					missionGiver = brief and brief.vo_profile or "sergeant_a", missionSize = 1,
@@ -186,6 +201,7 @@ function Missions.new(require, generator, now_ms, campaigns)
 				-- mission_board_view_blueprints.lua:1712-1718 reads flags.side; the records set altered too.
 				if altered then entry.flags.altered = {} end
 				if side.name then entry.flags.side = {} end
+				if category == "maelstrom" then entry.flags.flash = {} end
 				entries[#entries + 1] = entry
 			end
 		end
@@ -194,6 +210,23 @@ function Missions.new(require, generator, now_ms, campaigns)
 			add(maps[i], weighted(rng, low), { 1 }, side)
 			local circumstance = high[rng.integer(1, #high)]
 			add(maps[i], circumstance, circumstance.dangers, side)
+		end
+		-- One Maelstrom pair (MAELSTROM) on the next map of the shuffle, which no common entry uses.
+		local flashes = {}
+		for name in pairs(circumstances) do
+			local number = type(name) == "string" and name:match("^flash_mission_(%d+)$")
+			if number and circumstances["high_" .. name] then flashes[#flashes + 1] = number end
+		end
+		table.sort(flashes)
+		local flash_map = maps[MAPS_PER_BOARD + 1]
+		local number = flash_map and #flashes > 0 and flashes[rng.integer(1, #flashes)]
+		if number then
+			local share = MAELSTROM[number] or MAELSTROM["03"]
+			for i, danger in ipairs({ 3, 5 }) do
+				local extra = { round5(share[1][i] * BASE[danger][1]), round5(share[2][i] * (BASE[danger][2] - 100)) }
+				add(flash_map, { name = (i == 2 and "high_" or "") .. "flash_mission_" .. number, extra = { [danger] = extra } },
+					{ danger }, {}, "maelstrom")
+			end
 		end
 		-- Story entries for every campaign mission and circumstance the game knows (STORY).
 		local campaign_list = type(campaigns) == "table" and type(campaigns.campaigns) == "table" and campaigns.campaigns or {}

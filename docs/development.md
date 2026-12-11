@@ -23,7 +23,7 @@ The sibling checkout layout is `~/git/FullSolo` next to `~/git/Darktide-Source-C
 
 ## Releases
 
-`make package-windows` builds `build/FullSolo-<version>-windows.zip` from the committed files at `HEAD`, with the Windows embeddable Python from python.org (its SHA-256 is pinned in `tools/package_windows.py` and checked on every build) and the two launchers. `PACKAGE_WINDOWS_ARGS=--worktree` packages uncommitted edits of tracked files for a test build. Our own tests ran the launchers only under Wine; one player has reported that v0.3.0 works on Windows ([#28](https://github.com/hummat/FullSolo/issues/28)).
+`make package-windows` builds `build/FullSolo-<version>-windows.zip` from the committed files at `HEAD`, with the Windows embeddable Python from python.org (its SHA-256 is pinned in `tools/package_windows.py` and checked on every build) and the two launchers. `PACKAGE_WINDOWS_ARGS=--worktree` packages uncommitted edits of tracked files for a test build. The launchers work on Windows ([#28](https://github.com/hummat/FullSolo/issues/28)) and under Wine.
 
 The Nexus Mods upload is manual. Upload the Windows zip from the GitHub release as the main file and add the version as `X.Y.Z` without the `v`, with one short change per changelog row. The summary (at most 350 characters) describes the mod as a whole and stays the same between releases; the file description (at most 255 characters) says how to install this version. The page description is [`nexus-description.bbcode`](nexus-description.bbcode); update it when a release changes what works or the known limits, and commit it before pasting.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boundary tests for tools/darktide-launch.sh, tools/install-netblock-root.sh and the save
-# handling and runner arguments of tools/fullsolo-run.sh offline and play.
+# handling, player parking and runner arguments of tools/fullsolo-run.sh offline and play.
 # Needs no Steam, sudo or systemd: the launch prefix runs against stub commands,
 # the installer runs as root of an unprivileged user namespace under a
 # temporary prefix, and the run tool runs from a temporary checkout against a
@@ -120,33 +120,44 @@ printf '#!/bin/sh\n[ "$1" != status ] || echo "verdict: blocked"\n' >"$stubs/net
 cp "$stubs/netblock" "$repo/tools/darktide-netblock.sh"
 # shellcheck disable=SC2016 # "$@" belongs to the stub
 printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' >"$stubs/sudo"
-for name in systemctl journalctl unzip; do printf '#!/bin/sh\nexit 0\n' >"$stubs/$name"; done
-# The stub game records its arguments and the save directory it starts with, then writes a
-# slot as the adapter would.
-# shellcheck disable=SC2016 # expanded by the stub
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$STUB_ARGS"\ncp -R "$DARKTIDE_DIR/mods/FullSoloSave" "$STUB_SEEN"\nprintf %%s game >"$DARKTIDE_DIR/mods/FullSoloSave/slot-b.json"\nexit "$STUB_STATUS"\n' \
-	>"$tmp/darktide-devkit/tools/autopilot.sh"
+for name in systemctl journalctl; do printf '#!/bin/sh\nexit 0\n' >"$stubs/$name"; done
+# unzip -o -q ZIP -d DIR: the stub installs a mod folder named after the zip.
+cat >"$stubs/unzip" <<'EOF'
+#!/bin/sh
+mod=$5/$(basename "$3" .zip)
+mkdir -p "$mod" && : >"$mod/from-zip"
+EOF
+# The stub game records its arguments and the save and offline data it starts with, then writes a
+# slot and a probe capture as the adapter and the probe would. STUB_BREAK makes the run's evidence
+# directory unable to take the save.
+cat >"$tmp/darktide-devkit/tools/autopilot.sh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >"$STUB_ARGS"
+mods=$DARKTIDE_DIR/mods
+cp -R "$mods/FullSoloSave" "$STUB_SEEN"
+[ ! -e "$mods/FullSoloOffline" ] || cp -R "$mods/FullSoloOffline" "$STUB_SEEN.offline"
+printf game >"$mods/FullSoloSave/slot-b.json"
+mkdir -p "$mods/FullSoloProbe" && printf capture >"$mods/FullSoloProbe/capture-run.jsonl"
+if [ -n "$STUB_BREAK" ]; then
+	while [ $# -gt 0 ]; do
+		[ "$1" != --evidence-dir ] || : >"$2/save"
+		shift
+	done
+fi
+exit "$STUB_STATUS"
+EOF
 chmod +x "$stubs"/* "$tmp/darktide-devkit/tools/autopilot.sh"
 day=$(date +%F)
 # run_mode MODE STATUS LABEL [ARGS...]: STATUS is the stub runner's exit status.
 run_mode() {
 	local mode=$1 status=$2 label=$3
 	shift 3
-	rm -rf "$tmp/seen" "$tmp/args"
+	rm -rf "$tmp/seen" "$tmp/seen.offline" "$tmp/args"
 	env PATH="$stubs:$PATH" FULLSOLO_NETBLOCK_BIN="$stubs/netblock" DARKTIDE_DIR="$game_dir" \
-		STUB_SEEN="$tmp/seen" STUB_ARGS="$tmp/args" STUB_STATUS="$status" \
+		STUB_SEEN="$tmp/seen" STUB_ARGS="$tmp/args" STUB_STATUS="$status" STUB_BREAK="${STUB_BREAK:-}" \
 		"$repo/tools/fullsolo-run.sh" "$mode" --label "$label" "$@" >"$tmp/run.out" 2>&1
 }
 run_offline() { run_mode offline "$@"; }
-
-mkdir "$save"
-printf player >"$save/slot-a.json"
-cp -R "$save" "$tmp/player-save"
-run_offline 0 existing && fail "offline with an existing save directory was not refused"
-grep -q 'FullSoloSave exists' "$tmp/run.out" || fail "existing save refusal unclear: $(tail -n 3 "$tmp/run.out")"
-diff -r "$tmp/player-save" "$save" >/dev/null || fail "refused run changed the existing save"
-[[ ! -e $tmp/seen && ! -e $repo/evidence/$day-existing ]] || fail "refused run launched or kept evidence"
-rm -rf "$save"
 
 run_offline 0 fresh || fail "fresh run failed: $(tail -n 3 "$tmp/run.out")"
 [[ $(ls "$tmp/seen") == FULLSOLO_SAVE && $(cat "$tmp/seen/FULLSOLO_SAVE") == fullsolo-local-save ]] ||
@@ -185,6 +196,34 @@ run_mode play 0 play-mods --user-mods || fail "play --user-mods failed: $(tail -
 want='FullSoloOffline,FullSoloProbe,SoloPlay,Tertium4Or5,BetterBots,Lantern of the Omnissiah'
 [[ $(sed -n 3p "$tmp/args" 2>/dev/null) == "$want" ]] ||
 	fail "play --user-mods loaded '$(sed -n 3p "$tmp/args" 2>/dev/null)', not '$want'"
+
+# A player's save and offline data leave the run's way and come back unchanged, also after a
+# failing runner; the run's FullSoloOffline and probe capture do not stay behind.
+park=$game_dir/mods/FullSoloParked
+offline_dir=$game_dir/mods/FullSoloOffline
+mkdir -p "$save" "$offline_dir/data"
+printf player >"$save/slot-a.json"
+printf player >"$offline_dir/data/manifest.json"
+cp -R "$save" "$tmp/player-save"
+cp -R "$offline_dir" "$tmp/player-offline"
+run_offline 3 parked && fail "failing runner with a parked player reported success"
+[[ $(ls "$tmp/seen" 2>/dev/null) == FULLSOLO_SAVE ]] || fail "the run started with the player's save"
+[[ $(ls "$tmp/seen.offline" 2>/dev/null) == from-zip ]] || fail "the run started with the player's offline data"
+diff -r "$tmp/player-save" "$save" >/dev/null || fail "the player's save did not come back unchanged"
+diff -r "$tmp/player-offline" "$offline_dir" >/dev/null || fail "the player's offline data did not come back unchanged"
+[[ ! -e $park ]] || fail "the run left $park"
+[[ $(cat "$repo/evidence/$day-parked/save/slot-b.json" 2>/dev/null) == game ]] || fail "parked run's save not kept as evidence"
+[[ -f $repo/evidence/$day-parked/capture-run.jsonl && ! -e $game_dir/mods/FullSoloProbe/capture-run.jsonl ]] ||
+	fail "the run's probe capture was not moved into its evidence"
+
+# A failed copy leaves the run's save in place, so the player's save stays parked and the next run refuses.
+STUB_BREAK=1 run_offline 0 broken && fail "run whose save copy failed reported success"
+[[ $(cat "$save/slot-b.json" 2>/dev/null) == game ]] || fail "the run's save was not left in place after a failed copy"
+diff -r "$tmp/player-save" "$park/FullSoloSave" >/dev/null || fail "the player's save is not parked unchanged after a failed copy"
+run_offline 0 leftover && fail "offline with a parked player was not refused"
+grep -q 'FullSoloParked exists' "$tmp/run.out" || fail "parked-player refusal unclear: $(tail -n 3 "$tmp/run.out")"
+[[ ! -e $tmp/seen && ! -e $repo/evidence/$day-leftover ]] || fail "refused run launched or kept evidence"
+diff -r "$tmp/player-save" "$park/FullSoloSave" >/dev/null || fail "refused run changed the parked save"
 
 if ((failures)); then
 	echo "run tools: $failures failure(s)" >&2

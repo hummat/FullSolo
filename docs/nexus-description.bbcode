@@ -44,7 +44,7 @@ While it runs, FullSolo shows short notices in the game: after sign-in, when it 
 
 Download the zip by hand; no mod manager has been tried with it. Unpack it somewhere permanent outside Darktide's [font=Courier New]mods[/font] folder, such as your Documents folder. FullSolo installs its two mods into the game itself and keeps your offline data in its own [font=Courier New]local[/font] folder, so keep that folder after installing.
 
-On Windows, double-click [font=Courier New]Play online.bat[/font] or [font=Courier New]Play offline.bat[/font]. The window stays open until you press a key, so you can read what it did. On Linux, run [font=Courier New]python3 tools/fullsolo.py online[/font] or [font=Courier New]offline[/font] in a terminal in the unpacked folder. Both find Darktide in your Steam libraries, and if they can't, the window says what to add.
+On Windows, double-click [font=Courier New]Play online.bat[/font] or [font=Courier New]Play offline.bat[/font]. The window stays open until you press a key, so you can read what it did. On Linux, run [font=Courier New]python3 tools/fullsolo.py online[/font] or [font=Courier New]offline[/font] in a terminal in the unpacked folder; without a command, it shows what the next start does and what to run next. Both find Darktide in your Steam libraries, and if they can't, the window says what to add.
 
 The Windows Python is the official embeddable package from python.org, under its own license in [font=Courier New]python/LICENSE.txt[/font]. The build checks it against a pinned SHA-256.
 
@@ -66,6 +66,8 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 [font=Courier New]Play online[/font] switches FullSolo off, and the next start is a normal online start. Your local save stays, and [font=Courier New]Play offline[/font] picks it up again.
 
 After a game update, an offline start ends at a sign-in error, and a FullSolo notice beside it says what to do: run [font=Courier New]Play online[/font], start the game online once and quit through the menu, then run [font=Courier New]Play offline[/font]. FullSolo takes the new game data from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
+
+A game update also switches mods off, and [font=Courier New]Play online[/font] and [font=Courier New]Play offline[/font] switch them on again with the Mod Loader's dtkit-patch. On Linux, put the Linux dtkit-patch from its [url=https://github.com/manshanko/dtkit-patch/releases]releases[/url] into the game's [font=Courier New]tools[/font] folder once.
 
 For a new FullSolo version, unpack it and run [font=Courier New]Play offline[/font] from the new folder. It reinstalls the mods and keeps your offline data and your save.
 

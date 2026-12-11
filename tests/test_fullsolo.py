@@ -249,6 +249,50 @@ class GameFolder(unittest.TestCase):
         self.assertEqual(fullsolo.find_game([self.root / "missing", steam]),
                          library / "steamapps" / "common" / fullsolo.GAME_FOLDER)
 
+    def test_status_names_the_next_step(self):
+        database = self.mods.parent / "bundle" / "bundle_database.data"
+        database.parent.mkdir()
+        database.write_bytes(fullsolo.MOD_LOADER_BUNDLE)
+
+        def next_step() -> str:
+            self.out.seek(0)
+            self.out.truncate()
+            fullsolo.status(self.mods)
+            return self.out.getvalue().splitlines()[-1]
+
+        self.assertIn("run online", next_step(), "FullSoloOffline first in the load order, but no offline data")
+        self.online()
+        self.assertIn("while online", next_step(), "recording asked for, nothing recorded yet")
+        self.write_capture("old")
+        self.assertEqual(next_step(), "Next: run offline (Play offline)")
+        fullsolo.offline(self.mods)
+        self.assertEqual(next_step(), "Next: start Darktide from Steam")
+        self.set_build("101")
+        self.assertIn("Darktide was updated", next_step())
+        database.write_bytes(b"database")
+        self.assertEqual(next_step(), "Next: run offline (Play offline), which switches mods on again")
+
+    @unittest.skipIf(sys.platform == "win32", "a shell script stands in for dtkit-patch")
+    def test_switches_mods_on_with_the_mod_loaders_patcher(self):
+        game = self.mods.parent
+        database = game / "bundle" / "bundle_database.data"
+        database.parent.mkdir()
+        database.write_bytes(b"database")
+        with self.assertRaisesRegex(fullsolo.SetupError, "dtkit-patch/releases"):
+            fullsolo.switch_mods_on(game)
+        patcher = game / "tools" / "dtkit-patch"
+        patcher.parent.mkdir()
+        patcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        patcher.chmod(0o755)
+        with self.assertRaisesRegex(fullsolo.SetupError, "could not switch mods on"):
+            fullsolo.switch_mods_on(game)
+        patcher.write_text('#!/bin/sh\n[ "$1" = --patch ] && printf %s 9ba626afa44a3aa3.patch_999 '
+                           '>>"$2/bundle_database.data"\n', encoding="utf-8")
+        fullsolo.switch_mods_on(game)
+        self.assertTrue(fullsolo.mods_switched_on(game), "the patcher ran without --patch and the bundle folder")
+        patcher.unlink()
+        fullsolo.switch_mods_on(game)  # Mods are on, so the missing patcher must not matter.
+
 
 if __name__ == "__main__":
     unittest.main()

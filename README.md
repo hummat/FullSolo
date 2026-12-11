@@ -43,7 +43,7 @@ Download the latest release from the [releases page](https://github.com/hummat/F
 
 On Windows, take `FullSolo-<version>-windows.zip`. It contains Python from python.org and two launchers, `Play online.bat` and `Play offline.bat`, so there is nothing else to install. Double-click a launcher to run it; its window stays open until you press a key, so you can read what it did.
 
-On Linux, open a terminal in the unpacked folder. The launchers' Linux equivalents are `python3 tools/fullsolo.py online` and `python3 tools/fullsolo.py offline`.
+On Linux, open a terminal in the unpacked folder. The launchers' Linux equivalents are `python3 tools/fullsolo.py online` and `python3 tools/fullsolo.py offline`. Run `python3 tools/fullsolo.py` without a command to see whether the next start of Darktide is online or offline, the state of your offline data and save, and what to run next; on Windows, run `.\python\python.exe tools\fullsolo.py` in a terminal in the FullSolo folder.
 
 Both find Darktide in your Steam libraries. If they can't, the window says so: add `--game "<Darktide folder>"` to the command, or on Windows run the launcher from a terminal in the FullSolo folder with that option, such as `& ".\Play online.bat" --game "D:\Games\Warhammer 40,000 DARKTIDE"`.
 
@@ -65,6 +65,8 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 ## After a game update
 
 An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. `online` compares the game's Steam build with the one your offline data came from and loads the probe again when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
+
+A game update also switches mods off. `online` and `offline` switch them on again with the Mod Loader's `dtkit-patch`. On Linux, put the Linux `dtkit-patch` from its [releases](https://github.com/manshanko/dtkit-patch/releases) into the game's `tools` folder once, next to `dtkit-patch.exe`.
 
 To start over with your current online operatives instead, run `python3 tools/fullsolo.py build --new-save` after the recording (on Windows, `.\python\python.exe tools\fullsolo.py build --new-save` in a terminal in the FullSolo folder), then `offline`. It moves the old save to a dated folder next to it.
 

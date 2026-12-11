@@ -20,14 +20,15 @@
 # slice. play does the same for a session a person plays: the runner's --manual
 # mode loads no autopilot, sets no timeout and waits until the player quits; --user-mods adds
 # the player's own load order after FullSolo's mods and SoloPlay. All
-# keep the console log and the new probe capture in evidence/<date>-<label>/.
+# keep the console log and move the new probe capture into evidence/<date>-<label>/.
 # Setup and restoration: docs/validation.md.
 #
-# offline and play never touch a player's local save: they refuse to start while
-# $DARKTIDE_DIR/mods/FullSoloSave exists, create that directory with its marker
-# for the run (empty for --save fresh, the default; seeded with the slots of an
-# earlier run's EVIDENCE_DIR/save/ otherwise), and on exit copy it to
-# evidence/<date>-<label>/save/ and remove it. capture does not use a save.
+# offline and play keep a player's own state out of the run: they move mods/FullSoloSave and
+# mods/FullSoloOffline, if present, to mods/FullSoloParked, install the run's mods, create the
+# save directory with its marker (empty for --save fresh, the default; seeded with the slots of
+# an earlier run's EVIDENCE_DIR/save/ otherwise), and on exit copy that save to
+# evidence/<date>-<label>/save/, remove the run's save and FullSoloOffline and move the parked
+# folders back. While mods/FullSoloParked exists, they refuse to start. capture does not use a save.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -42,6 +43,8 @@ SLICE_DIR=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/fu
 # The offline adapter's save directory (save.lua) and its marker; Lua cannot create directories.
 SAVE_DIR=$GAME/mods/FullSoloSave
 SAVE_MARKER=fullsolo-local-save
+OFFLINE_DIR=$GAME/mods/FullSoloOffline
+PARK_DIR=$GAME/mods/FullSoloParked
 
 die() {
 	echo "fullsolo-run: $*" >&2
@@ -68,11 +71,15 @@ prepare() {
 	evidence=$REPO/evidence/$(date +%F)-$label
 	[[ ! -e $evidence ]] || die "$evidence exists: choose another --label"
 	mkdir -p "$evidence"
+	# Captures older than this file belong to earlier runs.
+	touch "$evidence/.launch"
+}
+
+install_zips() {
+	local zip
 	for zip in "$@"; do
 		unzip -o -q "$REPO/build/$zip" -d "$GAME/mods"
 	done
-	# Captures older than this file belong to earlier runs.
-	touch "$evidence/.launch"
 }
 
 # Runs the devkit runner, keeping its output; sets $runner_status. The runner writes hang captures
@@ -82,7 +89,8 @@ run_autopilot() {
 	"$RUNNER" "$@" --evidence-dir "$evidence" 2>&1 | tee "$evidence/autopilot.out" || runner_status=$?
 }
 
-# Copies the console log and the newest probe capture written since prepare.
+# Copies the console log and moves the newest probe capture written since prepare, so that the
+# player tool never takes it for the player's own recording.
 collect() {
 	local log capture
 	log=$(sed -n 's/^AUTOPILOT_LOG=//p' "$evidence/autopilot.out" 2>/dev/null | tail -n 1) || true
@@ -95,7 +103,7 @@ collect() {
 	capture=$(find "$GAME/mods/FullSoloProbe" -maxdepth 1 -name 'capture-*.jsonl' \
 		-newer "$evidence/.launch" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-) || true
 	if [[ -n $capture ]]; then
-		cp -- "$capture" "$evidence/"
+		mv -- "$capture" "$evidence/"
 		captured=$evidence/${capture##*/}
 		echo "capture: $captured"
 	else
@@ -113,6 +121,7 @@ capture() {
 		esac
 	done
 	prepare "$label" FullSoloProbe.zip
+	install_zips FullSoloProbe.zip
 	run_autopilot --mods FullSoloProbe,autopilot,SoloPlay --stop-at main_menu
 	collect
 	[[ -z $captured ]] || echo "extract: python3 tools/extract_local_data.py $captured --out local/data"
@@ -123,15 +132,49 @@ slice_populated() {
 	[[ -e $SLICE_DIR/cgroup.events ]] && grep -qx 'populated 1' "$SLICE_DIR/cgroup.events"
 }
 
-# Refuses a save source the run cannot seed from and a save directory the run did not create.
+# Refuses a save source the run cannot seed from and a player's state that an interrupted run
+# left parked.
 check_save() {
 	local from=$1
 	if [[ $from != fresh ]]; then
 		[[ -f $from/save/slot-a.json || -f $from/save/slot-b.json ]] ||
 			die "--save $from: no slot-a.json or slot-b.json in $from/save/"
 	fi
-	[[ ! -e $SAVE_DIR && ! -L $SAVE_DIR ]] ||
-		die "$SAVE_DIR exists: automated runs never use or change an existing save; move it aside yourself"
+	[[ ! -e $PARK_DIR && ! -L $PARK_DIR ]] ||
+		die "$PARK_DIR exists: an interrupted run left the player's FullSoloSave or FullSoloOffline there;" \
+			"with the game closed, move them back into $GAME/mods and remove $PARK_DIR"
+}
+
+# Moves the player's save and offline data out of the run's way; dies on the first failure, after
+# which restore_player moves back what was parked.
+park_player() {
+	local dir
+	for dir in "$SAVE_DIR" "$OFFLINE_DIR"; do
+		[[ -e $dir || -L $dir ]] || continue
+		[[ -d $PARK_DIR ]] || mkdir -- "$PARK_DIR" || die "cannot create $PARK_DIR"
+		mv -- "$dir" "$PARK_DIR/" || die "cannot move $dir to $PARK_DIR"
+		echo "parked $dir in $PARK_DIR until the run ends"
+	done
+}
+
+# Removes the run's FullSoloOffline and moves the parked folders back. A folder whose place is
+# taken, such as the run's save after a failed copy, stays parked, and the next run refuses to start.
+restore_player() {
+	local failed=0 name
+	if ((installed)); then
+		rm -rf -- "$OFFLINE_DIR" || failed=1
+	fi
+	for name in FullSoloSave FullSoloOffline; do
+		[[ -e $PARK_DIR/$name || -L $PARK_DIR/$name ]] || continue
+		if [[ ! -e $GAME/mods/$name && ! -L $GAME/mods/$name ]] && mv -- "$PARK_DIR/$name" "$GAME/mods/"; then
+			echo "restored $GAME/mods/$name"
+		else
+			echo "fullsolo-run: the player's $name stays in $PARK_DIR" >&2
+			failed=1
+		fi
+	done
+	((failed)) || [[ ! -d $PARK_DIR ]] || rmdir -- "$PARK_DIR" || failed=1
+	return "$failed"
 }
 
 # Creates the run's save directory with its marker and seeds it; sets $save_created once the
@@ -188,6 +231,7 @@ finish_offline() {
 		fi
 	fi
 	finish_save || status=1
+	restore_player || status=1
 	[[ ! -e $evidence/autopilot.out ]] || collect
 	echo "--- summary ($evidence)"
 	grep -h 'autopilot: quitting (' "$evidence/autopilot.out" 2>/dev/null | tail -n 1 ||
@@ -257,10 +301,13 @@ blocked_run() {
 	check_save "$save"
 	prepare "$label" FullSoloOffline.zip FullSoloProbe.zip
 
-	blocked=0 launch_epoch='' save_created=0
+	blocked=0 launch_epoch='' save_created=0 installed=0
 	trap finish_offline EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
+	park_player
+	installed=1
+	install_zips FullSoloOffline.zip FullSoloProbe.zip
 	create_save "$save"
 	systemctl --user start fullsolo.slice
 	# From here on finish_offline unblocks, even when block fails halfway.

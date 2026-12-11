@@ -27,8 +27,15 @@ rawset(_G, "FULLSOLO_PROBE", state)
 local MAX_LABELS = 4000
 local MAX_SCHEMA_LINES = 200
 local MAX_SCHEMA_DEPTH = 5
-local UUID = string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-" .. string.rep("%x", 4) .. "%-"
-	.. string.rep("%x", 4) .. "%-" .. string.rep("%x", 12)
+local UUID = string.rep("%x", 8)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 12)
 
 local function log(fmt, ...)
 	local ok, msg = pcall(string.format, fmt, ...)
@@ -37,7 +44,12 @@ local function log(fmt, ...)
 		msg = "<log format error>"
 	end
 
-	local line = string.format("[FullSoloProbe] f=%s st=%s %s", tostring(rawget(_G, "FRAME_INDEX")), tostring(state.current_state or "-"), msg)
+	local line = string.format(
+		"[FullSoloProbe] f=%s st=%s %s",
+		tostring(rawget(_G, "FRAME_INDEX")),
+		tostring(state.current_state or "-"),
+		msg
+	)
 
 	-- Darktide's print uses its message as a format string (scripts/foundation/utilities/log.lua:277-281).
 	print((line:gsub("%%", "%%%%")))
@@ -633,7 +645,12 @@ local function install_tracer()
 		end
 	end
 
-	log("TRACER install: +%d functions from %d targets; missing: %s", added, #targets, #missing > 0 and table.concat(missing, ",") or "none")
+	log(
+		"TRACER install: +%d functions from %d targets; missing: %s",
+		added,
+		#targets,
+		#missing > 0 and table.concat(missing, ",") or "none"
+	)
 end
 
 state.install_tracer = install_tracer
@@ -775,8 +792,13 @@ local function hook_signin()
 end
 
 -- Install.
-log("DESCRIPTOR FRAME_INDEX=%s HAS_STEAM=%s steam_connected=%s mode=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(rawget(_G, "HAS_STEAM")),
-	steam_connected(), record_mode and "record" or "test")
+log(
+	"DESCRIPTOR FRAME_INDEX=%s HAS_STEAM=%s steam_connected=%s mode=%s",
+	tostring(rawget(_G, "FRAME_INDEX")),
+	tostring(rawget(_G, "HAS_STEAM")),
+	steam_connected(),
+	record_mode and "record" or "test"
+)
 if capture then
 	local capture_path, capture_error = capture.path()
 

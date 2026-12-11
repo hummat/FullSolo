@@ -1,0 +1,44 @@
+{
+	"$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+	"runtime": {
+		"version": "LuaJIT"
+	},
+	"diagnostics": {
+		"globals": [
+			"Application",
+			"Backend",
+			"CLASS",
+			"CLASSES",
+			"Crashify",
+			"GameParameters",
+			"IS_WINDOWS",
+			"Managers",
+			"Metadata",
+			"Mods",
+			"Steam",
+			"cjson",
+			"get_mod",
+			"new_mod"
+		]
+	},
+	"workspace": {
+		"checkThirdParty": false,
+		"ignoreDir": [
+			"tests",
+			"local",
+			"evidence",
+			"build",
+			"saves",
+			".worktrees",
+			".analysis",
+			".lua",
+			".luarocks"
+		]
+	},
+	"format": {
+		"enable": false
+	},
+	"telemetry": {
+		"enable": false
+	}
+}

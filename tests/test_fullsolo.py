@@ -5,27 +5,33 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import extract_local_data as extractor  # noqa: E402
-import fullsolo  # noqa: E402
-from test_resync import ACCOUNT, capture_lines, http  # noqa: E402
+import extract_local_data as extractor
+import fullsolo
+from test_resync import ACCOUNT, capture_lines, http
 
 HEADER = ["-- ####", "-- Enter user mod names below, separated by line.", "-- ####"]
 # Responses for the adapter's other required entries (fullsolo.REQUIRED), which capture_lines leaves out.
 REQUIRED_PATHS = [
-    f"/data/{ACCOUNT}/account", f"/data/{ACCOUNT}/account/data/core", f"/data/{ACCOUNT}/account/data/legal",
-    f"/data/{ACCOUNT}/account/migrations/status", "/master-data/meta/items", "/gameplay/config/sessions",
-    "/game-version/status?gameVersion=1", "/data/account/crafting/costs", "/data/crafting/costs/traits/purchase",
-    "/data/crafting/settings/mastery", "/data/havoc/settings", f"/data/{ACCOUNT}/account/traits/",
+    f"/data/{ACCOUNT}/account",
+    f"/data/{ACCOUNT}/account/data/core",
+    f"/data/{ACCOUNT}/account/data/legal",
+    f"/data/{ACCOUNT}/account/migrations/status",
+    "/master-data/meta/items",
+    "/gameplay/config/sessions",
+    "/game-version/status?gameVersion=1",
+    "/data/account/crafting/costs",
+    "/data/crafting/costs/traits/purchase",
+    "/data/crafting/settings/mastery",
+    "/data/havoc/settings",
+    f"/data/{ACCOUNT}/account/traits/",
     f"/data/{ACCOUNT}/account/commendations?includeStats=true",
     f"/data/{ACCOUNT}/account/commendations?includeAll=true",
 ]
@@ -55,7 +61,7 @@ class GameFolder(unittest.TestCase):
         self.app_manifest = steamapps / fullsolo.APP_MANIFEST
         self.set_build("100")
         self.order = self.mods / fullsolo.LOAD_ORDER
-        lines = HEADER + ["FullSoloOffline", "BetterBots", "SoloPlay", "", "NumericUI"]
+        lines = [*HEADER, "FullSoloOffline", "BetterBots", "SoloPlay", "", "NumericUI"]
         self.order.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
         self.data = self.mods / "FullSoloOffline" / "data"
         self.installed_build = self.mods / "FullSoloOffline" / fullsolo.INSTALLED_BUILD
@@ -65,8 +71,9 @@ class GameFolder(unittest.TestCase):
         self.captures = 0
 
     def set_build(self, build_id: str) -> None:
-        self.app_manifest.write_text(f'"AppState"\n{{\n\t"appid"\t\t"1361210"\n\t"buildid"\t\t"{build_id}"\n}}\n',
-                                     encoding="utf-8")
+        self.app_manifest.write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"1361210"\n\t"buildid"\t\t"{build_id}"\n}}\n', encoding="utf-8"
+        )
 
     def online(self) -> None:
         """online, with a marker older than the captures written after it and newer than those before."""
@@ -80,8 +87,16 @@ class GameFolder(unittest.TestCase):
         self.captures += 1
         lines = capture_lines(tag)
         if required:
-            lines.append(json.dumps({"seq": 50, "kind": "promise", "label": "Account.get_selected_character",
-                                     "data": {"ok": True, "value": {"tag": tag}}}))
+            lines.append(
+                json.dumps(
+                    {
+                        "seq": 50,
+                        "kind": "promise",
+                        "label": "Account.get_selected_character",
+                        "data": {"ok": True, "value": {"tag": tag}},
+                    }
+                )
+            )
             lines += [http(seq, path, {"tag": tag}) for seq, path in enumerate(REQUIRED_PATHS, 51)]
         text = "\n".join(lines) + "\n"
         path = self.mods / "FullSoloProbe" / f"capture-{self.captures:03d}.jsonl"
@@ -97,14 +112,18 @@ class GameFolder(unittest.TestCase):
         self.assertNotIn("\n", raw.replace("\r\n", ""), "CRLF line endings were mixed")
         self.assertEqual(mod_lines(self.order), ["FullSoloOffline", "SoloPlay", "BetterBots", "NumericUI"])
         fullsolo.set_load_order(self.mods, [])
-        self.assertEqual(mod_lines(self.order), ["SoloPlay", "BetterBots", "NumericUI"],
-                         "online must drop only FullSolo's mods")
+        self.assertEqual(
+            mod_lines(self.order), ["SoloPlay", "BetterBots", "NumericUI"], "online must drop only FullSolo's mods"
+        )
 
     def test_online_records_only_when_the_offline_data_needs_it(self):
         self.online()
         self.assertEqual(self.marker.read_text(encoding="utf-8"), "100", "no offline data: no recording")
-        self.assertEqual(mod_lines(self.order), ["FullSoloProbe", "BetterBots", "SoloPlay", "NumericUI"],
-                         "the probe must load first and FullSoloOffline not at all")
+        self.assertEqual(
+            mod_lines(self.order),
+            ["FullSoloProbe", "BetterBots", "SoloPlay", "NumericUI"],
+            "the probe must load first and FullSoloOffline not at all",
+        )
         self.write_capture("old")
         fullsolo.offline(self.mods)
         self.assertFalse(self.marker.exists())
@@ -160,8 +179,10 @@ class GameFolder(unittest.TestCase):
         fullsolo.offline(self.mods)
         gear = {"characterId": ACCOUNT, "slots": ["slot_primary"], "masterDataInstance": {"id": "removed_item"}}
         slot = self.save / "slot-a.json"
-        slot.write_text(json.dumps({"capture_sha256": base, "generation": 1, "state": {"gear_added": {"g1": gear}}}),
-                        encoding="utf-8")
+        slot.write_text(
+            json.dumps({"capture_sha256": base, "generation": 1, "state": {"gear_added": {"g1": gear}}}),
+            encoding="utf-8",
+        )
         saved = slot.read_bytes()
         self.write_capture("new")
         self.out.seek(0)
@@ -245,9 +266,11 @@ class GameFolder(unittest.TestCase):
         (library / "steamapps" / "common" / fullsolo.GAME_FOLDER / "binaries").mkdir(parents=True)
         escaped = str(library).replace("\\", "\\\\")
         (steam / "steamapps" / "libraryfolders.vdf").write_text(
-            f'"libraryfolders"\n{{\n\t"1"\n\t{{\n\t\t"path"\t\t"{escaped}"\n\t}}\n}}\n', encoding="utf-8")
-        self.assertEqual(fullsolo.find_game([self.root / "missing", steam]),
-                         library / "steamapps" / "common" / fullsolo.GAME_FOLDER)
+            f'"libraryfolders"\n{{\n\t"1"\n\t{{\n\t\t"path"\t\t"{escaped}"\n\t}}\n}}\n', encoding="utf-8"
+        )
+        self.assertEqual(
+            fullsolo.find_game([self.root / "missing", steam]), library / "steamapps" / "common" / fullsolo.GAME_FOLDER
+        )
 
     def test_status_names_the_next_step(self):
         database = self.mods.parent / "bundle" / "bundle_database.data"
@@ -286,8 +309,10 @@ class GameFolder(unittest.TestCase):
         patcher.chmod(0o755)
         with self.assertRaisesRegex(fullsolo.SetupError, "could not switch mods on"):
             fullsolo.switch_mods_on(game)
-        patcher.write_text('#!/bin/sh\n[ "$1" = --patch ] && printf %s 9ba626afa44a3aa3.patch_999 '
-                           '>>"$2/bundle_database.data"\n', encoding="utf-8")
+        patcher.write_text(
+            '#!/bin/sh\n[ "$1" = --patch ] && printf %s 9ba626afa44a3aa3.patch_999 >>"$2/bundle_database.data"\n',
+            encoding="utf-8",
+        )
         fullsolo.switch_mods_on(game)
         self.assertTrue(fullsolo.mods_switched_on(game), "the patcher ran without --patch and the bundle folder")
         patcher.unlink()

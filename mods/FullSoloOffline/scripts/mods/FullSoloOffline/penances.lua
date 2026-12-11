@@ -18,7 +18,8 @@
 -- state exits, whatever ended it.
 local Penances = {}
 
-local INIT_STEP = "scripts/game_states/game/gameplay_sub_states/gameplay_init_step_states/gameplay_init_step_mission_server"
+local INIT_STEP =
+	"scripts/game_states/game/gameplay_sub_states/gameplay_init_step_states/gameplay_init_step_mission_server"
 local RUN_STATE = "scripts/game_states/game/gameplay_sub_states/gameplay_state_run"
 
 -- `router` is Router.new's object, `log` early.lua's, `require` the game's.
@@ -38,24 +39,32 @@ function Penances.install(router, log, require)
 	-- increasing_stat_achievement.lua:38-48); nil when its type has none or it fails.
 	local function progress(definition, player)
 		local kind = AchievementTypes[definition.type]
-		if not kind or type(kind.get_progress) ~= "function" then return nil end
+		if not kind or type(kind.get_progress) ~= "function" then
+			return nil
+		end
 		local ok, value = pcall(kind.get_progress, definition, player)
 		return ok and type(value) == "number" and value or nil
 	end
 
 	-- Puts back the definitions' own flags.
 	local function restore(session)
-		for definition, flags in pairs(session.flags) do definition.flags = flags end
+		for definition, flags in pairs(session.flags) do
+			definition.flags = flags
+		end
 	end
 
 	-- Logs each tracked penance whose progress moved, then stops tracking, which saves through the router.
 	local function stop(why)
 		local session = active
-		if not session then return end
+		if not session then
+			return
+		end
 		active = nil
 		local definitions = Managers.achievements:achievement_definitions()
 		local ids = {}
-		for id in pairs(session.progress) do ids[#ids + 1] = id end
+		for id in pairs(session.progress) do
+			ids[#ids + 1] = id
+		end
 		table.sort(ids)
 		for _, id in ipairs(ids) do
 			local now = progress(definitions[id], session.player)
@@ -70,27 +79,48 @@ function Penances.install(router, log, require)
 			Managers.achievements:set_host(false)
 		end)
 		restore(session)
-		log(ok and "PENANCE tracking stopped (" .. why .. ")" or "PENANCE tracking stop failed (" .. tostring(problem) .. ")")
+		log(
+			ok and "PENANCE tracking stopped (" .. why .. ")"
+				or "PENANCE tracking stop failed (" .. tostring(problem) .. ")"
+		)
 	end
 
 	local function start(params)
 		local shared_state = params and params.shared_state
-		if not (shared_state and shared_state.is_server) then return end
+		if not (shared_state and shared_state.is_server) then
+			return
+		end
 		local state = Managers.state
 		local game_mode = state and state.game_mode and state.game_mode:game_mode_name()
 		-- Only a coop mission (game_mode_coop_complete_objective.lua), which SoloPlay hosts locally.
-		if game_mode ~= "coop_complete_objective" then return end
-		if active then return unavailable("already tracking") end
+		if game_mode ~= "coop_complete_objective" then
+			return
+		end
+		if active then
+			return unavailable("already tracking")
+		end
 		local trackable, problem = router.penances_trackable()
-		if not trackable then return unavailable(problem) end
+		if not trackable then
+			return unavailable(problem)
+		end
 		local stats, achievements = Managers.stats, Managers.achievements
 		local player = Managers.player:local_player(1)
-		if not player or player:account_id() ~= router.account_id then return unavailable("no local player") end
+		if not player or player:account_id() ~= router.account_id then
+			return unavailable("no local player")
+		end
 		-- state_title.lua:628,636 added stats user 1 and achievements player 1 at startup.
-		if stats:user_state(1) ~= "idle" then return unavailable("stats user not idle") end
-		if stats:has_session() then return unavailable("stats session open") end
-		if not achievements:has_player(1) then return unavailable("no achievements player") end
-		if achievements._is_host then return unavailable("achievements already hosted") end
+		if stats:user_state(1) ~= "idle" then
+			return unavailable("stats user not idle")
+		end
+		if stats:has_session() then
+			return unavailable("stats session open")
+		end
+		if not achievements:has_player(1) then
+			return unavailable("no achievements player")
+		end
+		if achievements._is_host then
+			return unavailable("achievements already hosted")
+		end
 		local danger = state.difficulty:get_danger_settings()
 		-- The mission template's mission_type is the MissionTypes key the type_<i>_missions stats compare
 		-- (stat_definitions.lua:48-63,2145-2166); difficulty as session_stat_events.lua:15-16 reads it and
@@ -104,24 +134,37 @@ function Penances.install(router, log, require)
 			is_auric_mission = danger and danger.is_auric == true or false,
 		}
 		-- As hot_join_sync builds it (stats_manager.lua:737-746), joined at the start.
-		local user_config = { peer_id = player:peer_id(), local_player_id = 1, archetype_name = player:archetype_name(),
-			account_id = player:account_id(), character_id = player:character_id(), joined_at = 0 }
+		local user_config = {
+			peer_id = player:peer_id(),
+			local_player_id = 1,
+			archetype_name = player:archetype_name(),
+			account_id = player:account_id(),
+			character_id = player:character_id(),
+			joined_at = 0,
+		}
 		-- start_session keeps nil after a config error (stats_manager.lua:518-522), so validate first.
 		problem = StatConfigParser.validate("session", session_config) or StatConfigParser.validate("user", user_config)
-		if problem then return unavailable("config: " .. problem) end
+		if problem then
+			return unavailable("config: " .. problem)
+		end
 		-- The server tracks every penance; any other host only those flagged allow_solo
 		-- (achievements_manager.lua:163,911). The flag is set for exactly the trackable penances, on copies of
 		-- the flag sets of the manager's own definitions (:77-109), and cleared on the rest.
-		local session = { flags = {}, progress = {}, count = 0, player = player, difficulty = session_config.difficulty }
+		local session =
+			{ flags = {}, progress = {}, count = 0, player = player, difficulty = session_config.difficulty }
 		for id, definition in pairs(achievements:achievement_definitions()) do
 			local allowed = trackable[id] == true
 			if (definition.flags[AchievementFlags.allow_solo] and true or false) ~= allowed then
 				local flags = {}
-				for flag, value in pairs(definition.flags) do flags[flag] = value end
+				for flag, value in pairs(definition.flags) do
+					flags[flag] = value
+				end
 				flags[AchievementFlags.allow_solo] = allowed or nil
 				session.flags[definition], definition.flags = definition.flags, flags
 			end
-			if allowed then session.progress[id], session.count = progress(definition, player), session.count + 1 end
+			if allowed then
+				session.progress[id], session.count = progress(definition, player), session.count + 1
+			end
 		end
 		-- set_host(true) would reach _became_host, whose call to _track_achievements is misspelled
 		-- (achievements_manager.lua:629-633,641-653); set the host flag and track as it means to. Session
@@ -136,15 +179,25 @@ function Penances.install(router, log, require)
 		end)
 		if not ok then
 			pcall(function()
-				if achievements._is_host then achievements:set_host(false) end
-				if stats:has_session() then stats:stop_session() end
+				if achievements._is_host then
+					achievements:set_host(false)
+				end
+				if stats:has_session() then
+					stats:stop_session()
+				end
 			end)
 			restore(session)
 			return unavailable(tostring(failure))
 		end
 		active = session
-		log("PENANCE tracking started penances=" .. session.count .. " mission=" .. tostring(session_config.mission_name)
-			.. " difficulty=" .. tostring(session_config.difficulty))
+		log(
+			"PENANCE tracking started penances="
+				.. session.count
+				.. " mission="
+				.. tostring(session_config.mission_name)
+				.. " difficulty="
+				.. tostring(session_config.difficulty)
+		)
 	end
 
 	-- gameplay_init_step_mission_server.lua:7-15: on the dedicated server this step starts the mission
@@ -153,14 +206,18 @@ function Penances.install(router, log, require)
 	InitStep.on_enter = function(self, parent, params, ...)
 		local value = on_enter(self, parent, params, ...)
 		local ok, failure = pcall(start, params)
-		if not ok then unavailable(tostring(failure)) end
+		if not ok then
+			unavailable(tostring(failure))
+		end
 		return value
 	end
 	-- gameplay_state_run.lua:54-75 ends the mission's gameplay for any reason; stop before its cleanup.
 	local on_exit = RunState.on_exit
 	RunState.on_exit = function(self, ...)
 		local ok, failure = pcall(stop, "mission left")
-		if not ok then log("PENANCE tracking stop failed (" .. tostring(failure) .. ")") end
+		if not ok then
+			log("PENANCE tracking stop failed (" .. tostring(failure) .. ")")
+		end
 		return on_exit(self, ...)
 	end
 	log("HOOK GameplayInitStepMissionServer.on_enter and GameplayStateRun.on_exit installed (penance tracking)")
@@ -171,13 +228,17 @@ function Penances.install(router, log, require)
 		-- dedicated server must; its triggers read (won, difficulty, mission time, play time)
 		-- (stat_definitions.lua:1584-1650,4995-5010,7812-7830).
 		mission_ended = function(result)
-			if not active then return end
+			if not active then
+				return
+			end
 			local ok, failure = pcall(function()
 				local t = Managers.time:time("gameplay")
 				Managers.stats:record_team("hook_mission_ended", result == "won", active.difficulty, t, t)
 			end)
-			log(ok and "PENANCE mission end recorded won=" .. tostring(result == "won")
-				or "PENANCE mission end unavailable (" .. tostring(failure) .. ")")
+			log(
+				ok and "PENANCE mission end recorded won=" .. tostring(result == "won")
+					or "PENANCE mission end unavailable (" .. tostring(failure) .. ")"
+			)
 		end,
 	}
 end

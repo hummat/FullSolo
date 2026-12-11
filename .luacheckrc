@@ -1,5 +1,5 @@
 std = "lua51+luajit"
-max_line_length = 160
+max_line_length = 120
 
 read_globals = {
 	"Application",
@@ -20,9 +20,13 @@ read_globals = {
 -- The offline adapter replaces methods on engine classes.
 globals = { "CLASSES" }
 
--- The router test installs verified engine members as fakes.
-files["tests/offline_router.lua"] = {
-	globals = { "Backend", "CLASSES", "Mods", "cjson", "print" },
+-- busted's globals in the specs.
+files["tests/**"] = { std = "+busted" }
+
+-- The router test replaces cjson.decode with a fake.
+files["tests/offline_router_spec.lua"] = {
+	std = "+busted",
+	globals = { "cjson" },
 }
 
 -- The client contract test sets the engine globals the decompiled modules read.

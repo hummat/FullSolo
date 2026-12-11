@@ -11,7 +11,11 @@ local log = probe.log
 local ITEMS_TIMEOUT_S = 120
 
 probe.install_tracer()
-log("SCRIPT DMF script ran FRAME_INDEX=%s title_hook_fired=%s", tostring(rawget(_G, "FRAME_INDEX")), tostring(probe.title_hook_fired))
+log(
+	"SCRIPT DMF script ran FRAME_INDEX=%s title_hook_fired=%s",
+	tostring(rawget(_G, "FRAME_INDEX")),
+	tostring(probe.title_hook_fired)
+)
 
 local capture = probe.capture
 
@@ -47,7 +51,13 @@ mod:command("fs_trace", "FullSoloProbe: log the traced call summary", function()
 		local s = stats[label]
 
 		calls = calls + s.count
-		log("TRACE %s count=%d first_frame=%s first_state=%s", label, s.count, tostring(s.first_frame), tostring(s.first_state))
+		log(
+			"TRACE %s count=%d first_frame=%s first_state=%s",
+			label,
+			s.count,
+			tostring(s.first_frame),
+			tostring(s.first_state)
+		)
 	end
 
 	log("TRACE_END labels=%d calls=%d", #order, calls)
@@ -62,45 +72,49 @@ local function require_master_items()
 end
 
 -- Writes game-side data structures that HTTP captures do not show in consumed form.
-mod:command("fs_dump", "FullSoloProbe: write master items, local profile and session report to the capture file", function()
-	local written = {}
-	local MasterItems = require_master_items()
+mod:command(
+	"fs_dump",
+	"FullSoloProbe: write master items, local profile and session report to the capture file",
+	function()
+		local written = {}
+		local MasterItems = require_master_items()
 
-	if MasterItems and MasterItems.get_cached then
-		local ok, cached = pcall(MasterItems.get_cached)
+		if MasterItems and MasterItems.get_cached then
+			local ok, cached = pcall(MasterItems.get_cached)
 
-		if ok and capture_write("dump", "master_items", nil, cached) then
-			written[#written + 1] = "master_items"
+			if ok and capture_write("dump", "master_items", nil, cached) then
+				written[#written + 1] = "master_items"
+			end
 		end
-	end
 
-	local managers = rawget(_G, "Managers")
-	local player_manager = managers and managers.player
-	local ok_player, player = pcall(function()
-		return player_manager:local_player(1)
-	end)
+		local managers = rawget(_G, "Managers")
+		local player_manager = managers and managers.player
+		local ok_player, player = pcall(function()
+			return player_manager:local_player(1)
+		end)
 
-	if ok_player and player then
-		local ok_profile, profile = pcall(player.profile, player)
+		if ok_player and player then
+			local ok_profile, profile = pcall(player.profile, player)
 
-		if ok_profile and capture_write("dump", "local_player_profile", nil, profile) then
-			written[#written + 1] = "local_player_profile"
+			if ok_profile and capture_write("dump", "local_player_profile", nil, profile) then
+				written[#written + 1] = "local_player_profile"
+			end
 		end
-	end
 
-	local progression = managers and managers.progression
+		local progression = managers and managers.progression
 
-	if progression then
-		local ok_report, report = pcall(progression.session_report, progression)
+		if progression then
+			local ok_report, report = pcall(progression.session_report, progression)
 
-		if ok_report and capture_write("dump", "session_report", nil, report) then
-			written[#written + 1] = "session_report"
+			if ok_report and capture_write("dump", "session_report", nil, report) then
+				written[#written + 1] = "session_report"
+			end
 		end
-	end
 
-	log("DUMP wrote %s to %s", table.concat(written, ","), capture and tostring(capture.path()) or "nothing")
-	mod:echo("FullSoloProbe dump: " .. (#written > 0 and table.concat(written, ", ") or "nothing written"))
-end)
+		log("DUMP wrote %s to %s", table.concat(written, ","), capture and tostring(capture.path()) or "nothing")
+		mod:echo("FullSoloProbe dump: " .. (#written > 0 and table.concat(written, ", ") or "nothing written"))
+	end
+)
 
 -- Metadata item query, as scripts/settings/equipment/local_items_loader.lua runs it.
 local items_query = nil
@@ -153,7 +167,15 @@ local function report_items(results, elapsed, query_type)
 		samples[i] = probe.redact(tostring(keys[i]))
 	end
 
-	log("ITEMS rows=%d decoded=%d releasable=%d fallback=%d cjson=%s elapsed=%.1fs", rows, decoded, releasable, fallback, tostring(cjson ~= nil), elapsed)
+	log(
+		"ITEMS rows=%d decoded=%d releasable=%d fallback=%d cjson=%s elapsed=%.1fs",
+		rows,
+		decoded,
+		releasable,
+		fallback,
+		tostring(cjson ~= nil),
+		elapsed
+	)
 	capture_write("metadata", query_type, { rows = rows, decoded = decoded }, decoded_rows)
 	log("ITEMS metadata_key_sample %s", table.concat(samples, " "))
 
@@ -191,7 +213,13 @@ local function report_items(results, elapsed, query_type)
 			end
 		end
 
-		log("ITEMS master_cache=%d present_in_metadata=%d missing_from_metadata=%d metadata_only=%d", cached_total, present, missing, metadata_only)
+		log(
+			"ITEMS master_cache=%d present_in_metadata=%d missing_from_metadata=%d metadata_only=%d",
+			cached_total,
+			present,
+			missing,
+			metadata_only
+		)
 		log("ITEMS missing_sample %s", table.concat(missing_ids, " "))
 		summary = string.format("cache %d, present %d, missing %d", cached_total, present, missing)
 	else
@@ -199,7 +227,16 @@ local function report_items(results, elapsed, query_type)
 		summary = "master cache nil"
 	end
 
-	mod:echo(string.format("FullSoloProbe items: %d rows, %d decoded, %d releasable, %d fallback; %s", rows, decoded, releasable, fallback, summary))
+	mod:echo(
+		string.format(
+			"FullSoloProbe items: %d rows, %d decoded, %d releasable, %d fallback; %s",
+			rows,
+			decoded,
+			releasable,
+			fallback,
+			summary
+		)
+	)
 end
 
 -- Optional type argument (e.g. /fs_items level) checks that Metadata answers at all.
@@ -303,7 +340,14 @@ local function fetch_operatives(profiles)
 			expected[i] = nil
 		end
 
-		log("FETCH operatives=%d requests=%d ok=%d failed=%d skipped=%d", counts.operatives, counts.issued, counts.ok, counts.failed, counts.skipped)
+		log(
+			"FETCH operatives=%d requests=%d ok=%d failed=%d skipped=%d",
+			counts.operatives,
+			counts.issued,
+			counts.ok,
+			counts.failed,
+			counts.skipped
+		)
 	end
 
 	local function settle(field)
@@ -427,15 +471,38 @@ local function fetch_operatives(profiles)
 			-- no part, so the whole section is recorded. Its expectation goes in before the
 			-- narrative one: "/data/narrative" is a substring of this URL too, and the matcher
 			-- (early.lua probe_initiated) consumes the earliest matching entry.
-			request({ character_id, "/data/narrative", "events" }, member(characters, "get_data"), characters, character_id, "narrative|events")
+			request(
+				{ character_id, "/data/narrative", "events" },
+				member(characters, "get_data"),
+				characters,
+				character_id,
+				"narrative|events"
+			)
 			-- characters.lua:204-208 -> :382 GET <account>/characters/<id>/data/narrative.
 			request({ character_id, "/data/narrative" }, characters.get_narrative, characters, character_id)
 			-- mission_board.lua:251-264, :236-249 and :279-292: GET /data/<account>/characters/<id>/
 			-- difficulty, /access and /campaigns/player-journey/skip.
-			request({ character_id, "/difficulty" }, member(mission_board, "get_difficulty_progress"), mission_board, account_id, character_id)
-			request({ character_id, "/access" }, member(mission_board, "get_unlocked_missions"), mission_board, account_id, character_id)
-			request({ character_id, "/campaigns/player-journey/skip" }, member(mission_board, "is_character_eligible_to_skip_campaign"),
-				mission_board, account_id, character_id)
+			request(
+				{ character_id, "/difficulty" },
+				member(mission_board, "get_difficulty_progress"),
+				mission_board,
+				account_id,
+				character_id
+			)
+			request(
+				{ character_id, "/access" },
+				member(mission_board, "get_unlocked_missions"),
+				mission_board,
+				account_id,
+				character_id
+			)
+			request(
+				{ character_id, "/campaigns/player-journey/skip" },
+				member(mission_board, "is_character_eligible_to_skip_campaign"),
+				mission_board,
+				account_id,
+				character_id
+			)
 			-- wallet.lua:14-20.
 			request({ character_id, "/wallets" }, wallet.character_wallets, wallet, character_id)
 
@@ -448,7 +515,13 @@ local function fetch_operatives(profiles)
 				if fn then
 					-- As StoreService._get_store calls it (store_service.lua:117-120); store.lua:185-207
 					-- adds accountId, characterId and, for personal stores, personal=true.
-					request({ "/store/storefront/", "characterId=" .. character_id }, fn, store, Application.time_since_launch(), character_id)
+					request(
+						{ "/store/storefront/", "characterId=" .. character_id },
+						fn,
+						store,
+						Application.time_since_launch(),
+						character_id
+					)
 				else
 					counts.skipped = counts.skipped + 1
 				end

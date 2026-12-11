@@ -17,11 +17,15 @@ end
 local notices = {}
 local function notify(text)
 	log("NOTICE " .. text)
-	if notices[#notices] ~= text then notices[#notices + 1] = text end
+	if notices[#notices] ~= text then
+		notices[#notices + 1] = text
+	end
 end
 local function show_notices()
 	local events = Managers.event and Managers.event._events
-	if not (events and events.event_add_notification_message) then return end
+	if not (events and events.event_add_notification_message) then
+		return
+	end
 	local pending = notices
 	notices = {}
 	for i = 1, #pending do
@@ -45,34 +49,55 @@ local function rejection(label)
 end
 local function unavailable_request(_, path, options)
 	local method = options and options.method or "GET"
-	if type(method) ~= "string" then method = "<invalid-method>" end
+	if type(method) ~= "string" then
+		method = "<invalid-method>"
+	end
 	local safe_path = Router and Router.display_path(path) or "<router-unavailable>"
 	return rejection(method .. " " .. safe_path .. ": dataset unavailable")
 end
 
 -- backend_manager.lua:228-343,369-433,458-483,435-456. No original transport retained.
-BackendManager.authenticate = function() return rejection("authenticate: dataset unavailable") end
+BackendManager.authenticate = function()
+	return rejection("authenticate: dataset unavailable")
+end
 BackendManager.title_request = unavailable_request
 BackendManager.url_request = unavailable_request
-BackendManager.send_telemetry_events = function() return rejection("telemetry transport") end
+BackendManager.send_telemetry_events = function()
+	return rejection("telemetry transport")
+end
 -- No request reaches the live account from here on. darktide-devkit's autopilot refuses its steps
 -- that change the account (purchases, crafting, contracts, new operatives) unless this is set.
 rawset(_G, "FULLSOLO_OFFLINE", true)
 -- backend_manager.lua:57-59,365-367. Lua identity is distinct from native auth state.
-BackendManager.authenticated = function() return state.authenticated end
-BackendManager.account_id = function() return state.account_id end
+BackendManager.authenticated = function()
+	return state.authenticated
+end
+BackendManager.account_id = function()
+	return state.account_id
+end
 -- backend_manager.lua:73-207 includes native update/retries; :493-523 starts native time sync.
 -- state_game.lua:446 calls update every frame, which also shows waiting notices.
 BackendManager.update = function(_, _, t)
-	if notices[1] then show_notices() end
-	if state.phase ~= "not-started" and state.phase ~= "resolved" and state.phase ~= "rejected"
-		and (not state.last_wait or t - state.last_wait >= 5) then
+	if notices[1] then
+		show_notices()
+	end
+	if
+		state.phase ~= "not-started"
+		and state.phase ~= "resolved"
+		and state.phase ~= "rejected"
+		and (not state.last_wait or t - state.last_wait >= 5)
+	then
 		state.last_wait = t
 		log("WAIT phase=" .. state.phase .. " state=" .. select(1, caller_state()))
 	end
 end
-BackendManager.sync_time = function() return end
-log("HOOK BackendManager authenticate/title_request/url_request/authenticated/account_id/update/sync_time/send_telemetry_events installed")
+BackendManager.sync_time = function()
+	return
+end
+log(
+	"HOOK BackendManager authenticate/title_request/url_request/authenticated/account_id/update/sync_time/"
+		.. "send_telemetry_events installed"
+)
 log("native pump/time sync/telemetry disabled")
 
 local function guard(class_name, method, promise_result)
@@ -157,25 +182,41 @@ end
 log("HOOK StateTitle.update installed (wait observation; original preserved)")
 log("gRPC disabled; commerce omitted; save writes only to the FullSolo local save")
 local native_ok, native_state = pcall(Backend.is_authenticated)
-log("AUTH native_authenticated=" .. (native_ok and tostring(native_state) or "unavailable")
-	.. " lua_identity_available=false (no native authentication requested)")
+log(
+	"AUTH native_authenticated="
+		.. (native_ok and tostring(native_state) or "unavailable")
+		.. " lua_identity_available=false (no native authentication requested)"
+)
 
 Router = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/router")
-if type(Router) ~= "table" then error("FullSoloOffline router unavailable; startup refused") end
+if type(Router) ~= "table" then
+	error("FullSoloOffline router unavailable; startup refused")
+end
 local Save = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/save")
-if type(Save) ~= "table" then error("FullSoloOffline save unavailable; startup refused") end
+if type(Save) ~= "table" then
+	error("FullSoloOffline save unavailable; startup refused")
+end
 local Creation = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/creation")
-if type(Creation) ~= "table" then error("FullSoloOffline creation unavailable; startup refused") end
+if type(Creation) ~= "table" then
+	error("FullSoloOffline creation unavailable; startup refused")
+end
 -- character_create.lua:1435 ids new operatives with Application.guid; the game's require reads the
 -- archetype, weapon unlock and weapon template settings only while an operative is created.
-local creation = Creation.new(require, function() return Application.guid() end)
+local creation = Creation.new(require, function()
+	return Application.guid()
+end)
 local Stores = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/stores")
-if type(Stores) ~= "table" then error("FullSoloOffline stores unavailable; startup refused") end
+if type(Stores) ~= "table" then
+	error("FullSoloOffline stores unavailable; startup refused")
+end
 -- Store rotations follow the client's own clock: store_front.lua:114-118 and vendor_view_base.lua:633-643
 -- compare currentRotationEnd with get_server_time, which is os.time() * 1000 without a time sync
 -- (backend_manager.lua:554-562; sync_time is disabled above). Settings are read while a store is served.
-local stores = Stores.new(require, function() return Application.guid() end,
-	function() return Managers.backend:get_server_time() end)
+local stores = Stores.new(require, function()
+	return Application.guid()
+end, function()
+	return Managers.backend:get_server_time()
+end)
 local function read_json(filename)
 	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
 	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
@@ -197,28 +238,56 @@ local data, manifest = Router.load(read_json)
 -- The hub's mission board (issue #12): boards generated per rotation of the same clock, with story entries
 -- from the captured campaigns list.
 local Missions = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/missions")
-if type(Missions) ~= "table" then error("FullSoloOffline missions unavailable; startup refused") end
-local missions = Missions.new(require, Stores.generator, function() return Managers.backend:get_server_time() end,
-	type(data) == "table" and data.campaigns or nil)
+if type(Missions) ~= "table" then
+	error("FullSoloOffline missions unavailable; startup refused")
+end
+local missions = Missions.new(require, Stores.generator, function()
+	return Managers.backend:get_server_time()
+end, type(data) == "table" and data.campaigns or nil)
 -- Havoc (issue #12): orders on the captured settings' rank system, each carrying the data string the game's
 -- own generator writes (utilities/havoc.lua:16-135), read while an order is made in the hub. The account's
 -- captured online Havoc state seeds the first order (havoc.lua Havoc.seed). It is read here, not by
 -- Router.load: served as captured, a past week's unrewarded status would send the view to synchronize
 -- rewards (havoc_background_view.lua:276-277).
 local Havoc = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/havoc")
-if type(Havoc) ~= "table" then error("FullSoloOffline havoc unavailable; startup refused") end
+if type(Havoc) ~= "table" then
+	error("FullSoloOffline havoc unavailable; startup refused")
+end
 local havoc_captured = {}
 if type(manifest) == "table" and type(manifest.files) == "table" then
-	for key, name in pairs({ orders = "havoc_orders", summary = "havoc_summary", latest = "havoc_latest", status = "havoc_status" }) do
-		if manifest.files[name .. ".json"] then havoc_captured[key] = read_json(name .. ".json") end
+	for key, name in pairs({
+		orders = "havoc_orders",
+		summary = "havoc_summary",
+		latest = "havoc_latest",
+		status = "havoc_status",
+	}) do
+		if manifest.files[name .. ".json"] then
+			havoc_captured[key] = read_json(name .. ".json")
+		end
 	end
 end
-local havoc, havoc_problem = Havoc.new(require, type(data) == "table" and data.havoc_settings or nil,
-	function(rank) return require("scripts/utilities/havoc").generate_havoc_data(rank) end,
-	function() return Managers.backend:get_server_time() end, function() return Application.guid() end, havoc_captured)
+local havoc, havoc_problem = Havoc.new(require, type(data) == "table" and data.havoc_settings or nil, function(rank)
+	return require("scripts/utilities/havoc").generate_havoc_data(rank)
+end, function()
+	return Managers.backend:get_server_time()
+end, function()
+	return Application.guid()
+end, havoc_captured)
 if havoc then
-	log("HAVOC seed rank=" .. havoc.seed.rank .. " charges=" .. havoc.seed.charges .. " highest=" .. havoc.seed.highest
-		.. " week=" .. (havoc.seed.week or "none") .. " week_rank=" .. havoc.seed.week_rank .. " from=" .. havoc.seed.source)
+	log(
+		"HAVOC seed rank="
+			.. havoc.seed.rank
+			.. " charges="
+			.. havoc.seed.charges
+			.. " highest="
+			.. havoc.seed.highest
+			.. " week="
+			.. (havoc.seed.week or "none")
+			.. " week_rank="
+			.. havoc.seed.week_rank
+			.. " from="
+			.. havoc.seed.source
+	)
 else
 	log("HAVOC unavailable (" .. havoc_problem .. ")")
 end
@@ -227,21 +296,35 @@ if Router.validate(data, manifest) then
 	-- local-save-design §1: two slots in a marked directory outside the mod (cwd is binaries, as for
 	-- read_json). Save.open logs SAVE loaded/fresh/disabled/refused itself, and SAVE migrated when it
 	-- rewrote gear ids of an older save (issue #21).
-	store = Save.open(Mods.lua.io, { encode = cjson.encode, decode = cjson.decode }, "./../mods/FullSoloSave/",
+	store = Save.open(
+		Mods.lua.io,
+		{ encode = cjson.encode, decode = cjson.decode },
+		"./../mods/FullSoloSave/",
 		{ capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub },
-		function(saved_state) return Router.validate_state(data, saved_state, creation, havoc) end, log,
-		function(saved_state) return Router.migrate_gear_ids(data, saved_state, Stores.gear_id) end)
+		function(saved_state)
+			return Router.validate_state(data, saved_state, creation, havoc)
+		end,
+		log,
+		function(saved_state)
+			return Router.migrate_gear_ids(data, saved_state, Stores.gear_id)
+		end
+	)
 	if not store then
 		log("STARTUP refused: local save unavailable; native auth remains inactive")
-		notify("FullSolo is not running: it refused the local save. The [FullSoloOffline] lines in the game log say why.")
+		notify(
+			"FullSolo is not running: it refused the local save. The [FullSoloOffline] lines in the game log say why."
+		)
 		return
 	end
 end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
-local router = Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require, notify, missions, havoc)
+local router =
+	Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require, notify, missions, havoc)
 if not router then
 	log("STARTUP refused: required dataset fields unavailable; native auth remains inactive")
-	notify("FullSolo is not running: its offline data is incomplete. The [FullSoloOffline] lines in the game log say why.")
+	notify(
+		"FullSolo is not running: its offline data is incomplete. The [FullSoloOffline] lines in the game log say why."
+	)
 	return
 end
 Router.install(BackendManager, router)
@@ -261,12 +344,20 @@ local steam = rawget(_G, "Steam")
 if steam then
 	local check_start_requirements = StateTitle._check_start_requirements
 	StateTitle._check_start_requirements = function(self, is_booting)
-		if steam.connected() then return check_start_requirements(self, is_booting) end
-		log("STEAM offline; title continues without the Steam connection check is_booting=" .. tostring(is_booting == true))
+		if steam.connected() then
+			return check_start_requirements(self, is_booting)
+		end
+		log(
+			"STEAM offline; title continues without the Steam connection check is_booting="
+				.. tostring(is_booting == true)
+		)
 		return true
 	end
-	log("HOOK StateTitle._check_start_requirements installed (Steam offline only; steam_connected="
-		.. tostring(steam.connected()) .. ")")
+	log(
+		"HOOK StateTitle._check_start_requirements installed (Steam offline only; steam_connected="
+			.. tostring(steam.connected())
+			.. ")"
+	)
 end
 -- Penance progress in the coop missions this client hosts (issue #11). Without it missions play as before.
 local penance_ok, penances = pcall(function()
@@ -296,15 +387,27 @@ end
 -- mission: the operative's stats the tactical overlay adds to kill tasks (contract_settings.lua:18-23,73-90;
 -- hud_element_tactical_overlay_blueprints.lua:462-471) and its deaths (stat_definitions.lua:1497-1510), and
 -- the team's carried grimoires and tomes (:3545-3606). nil without a tracked stats user 1.
-local CONTRACT_USER_STATS = { "team_cultist_killed_with_melee", "team_cultist_killed_with_ranged",
-	"team_renegade_killed_with_melee", "team_renegade_killed_with_ranged", "session_boss_kills", "session_deaths" }
+local CONTRACT_USER_STATS = {
+	"team_cultist_killed_with_melee",
+	"team_cultist_killed_with_ranged",
+	"team_renegade_killed_with_melee",
+	"team_renegade_killed_with_ranged",
+	"session_boss_kills",
+	"session_deaths",
+}
 local CONTRACT_TEAM_STATS = { "grimoire_carried", "scriptures_carried" }
 local function contract_stats()
 	local stats = Managers.stats
-	if not (stats and stats:has_session() and stats:is_tracking_user(1)) then return nil end
+	if not (stats and stats:has_session() and stats:is_tracking_user(1)) then
+		return nil
+	end
 	local values = {}
-	for _, name in ipairs(CONTRACT_USER_STATS) do values[name] = stats:read_user_stat(1, name) end
-	for _, name in ipairs(CONTRACT_TEAM_STATS) do values[name] = stats:read_team_stat(name) end
+	for _, name in ipairs(CONTRACT_USER_STATS) do
+		values[name] = stats:read_user_stat(1, name)
+	end
+	for _, name in ipairs(CONTRACT_TEAM_STATS) do
+		values[name] = stats:read_team_stat(name)
+	end
 	return values
 end
 -- The end-of-round card of a mission item reward. end_player_view.lua:349-527,588-612 builds a weaponDrop
@@ -320,13 +423,25 @@ local function show_drop(drop)
 	if type(character) ~= "table" or character.local_session_report ~= true or type(character.rewards) ~= "table" then
 		log("REWARD drop card skipped (no local session report)")
 	else
-		character.rewards[#character.rewards + 1] = { kind = "weaponDrop", rewards = { { gear_id = drop.gear_id,
-			master_id = drop.master_id, reward_type = "gear", source = "weaponDrop", amount_gained = 0,
-			overrides = drop.overrides } } }
+		character.rewards[#character.rewards + 1] = {
+			kind = "weaponDrop",
+			rewards = {
+				{
+					gear_id = drop.gear_id,
+					master_id = drop.master_id,
+					reward_type = "gear",
+					source = "weaponDrop",
+					amount_gained = 0,
+					overrides = drop.overrides,
+				},
+			},
+		}
 		log("REWARD drop card added")
 	end
 	local data_service = Managers.data_service
-	if data_service and data_service.gear then data_service.gear:invalidate_gear_cache() end
+	if data_service and data_service.gear then
+		data_service.gear:invalidate_gear_cache()
+	end
 end
 -- SoloPlay hides every summary widget for its local report and skips the experience bar's setup (SoloPlay
 -- workarounds/session_report.lua:156-167). With FullSolo's experience in the report, the bar is set up as
@@ -336,7 +451,9 @@ end
 -- which may be after this wrapper, so a wrapper on the setup itself could end up inside that hook.
 local experience_bar_installed = false
 local function show_experience_bar()
-	if experience_bar_installed then return end
+	if experience_bar_installed then
+		return
+	end
 	experience_bar_installed = true
 	local EndPlayerView = require("scripts/ui/views/end_player_view/end_player_view")
 	local on_enter = EndPlayerView.on_enter
@@ -344,7 +461,9 @@ local function show_experience_bar()
 		on_enter(self, ...)
 		local report = self._session_report
 		local settings = type(report) == "table" and report.local_session_report and report.experience_settings
-		if not settings then return end
+		if not settings then
+			return
+		end
 		self._current_level = report.start_character_level
 		self._starting_experience = report.starting_experience
 		self._max_level = settings.max_level
@@ -367,19 +486,28 @@ local function retime_summary()
 	local progression = Managers.progression
 	local report = progression and progression._session_report
 	local character = type(report) == "table" and report.character
-	local participants = type(report) == "table" and type(report.eor) == "table" and type(report.eor.team) == "table"
+	local participants = type(report) == "table"
+		and type(report.eor) == "table"
+		and type(report.eor.team) == "table"
 		and report.eor.team.participants
-	if type(character) ~= "table" or character.local_session_report ~= true or type(participants) ~= "table" then return end
+	if type(character) ~= "table" or character.local_session_report ~= true or type(participants) ~= "table" then
+		return
+	end
 	local cards = {}
 	for _, card in ipairs(character.rewards or {}) do
 		-- _get_level_up_card_time reads level and rewards of the backend's levelUp card (progression_manager.lua:
 		-- 1224-1248); the backend card's rewards are empty, the weapon unlocks are counted from the level.
-		cards[#cards + 1] = card.kind == "levelUp" and { kind = "levelUp", level = card.level, rewards = {} } or { kind = card.kind }
+		cards[#cards + 1] = card.kind == "levelUp" and { kind = "levelUp", level = card.level, rewards = {} }
+			or { kind = card.kind }
 	end
-	for _ = 1, #(character.mastery_rewards or {}) do cards[#cards + 1] = { kind = "track" } end
+	for _ = 1, #(character.mastery_rewards or {}) do
+		cards[#cards + 1] = { kind = "track" }
+	end
 	local account_id = Managers.player:local_player(1):account_id()
 	for _, participant in ipairs(participants) do
-		if participant.accountId == account_id then participant.rewardCards = cards end
+		if participant.accountId == account_id then
+			participant.rewardCards = cards
+		end
 	end
 	progression:_calculate_game_score_end()
 end
@@ -403,10 +531,23 @@ local function show_experience(experience)
 		return
 	end
 	-- The record's xp cards: { kind = "xp", rewards = { { rewardType = "xp", source = "salary", amount, details } } }.
-	table.insert(character.rewards, 1, { kind = "xp", rewards = { { reward_type = "xp", source = "salary",
-		amount_gained = experience.gained, details = { from_circumstance = experience.from_circumstance,
-			from_side_mission = experience.from_side_mission, from_side_mission_bonus = 0, from_total_bonus = 0,
-			total = experience.gained } } } })
+	table.insert(character.rewards, 1, {
+		kind = "xp",
+		rewards = {
+			{
+				reward_type = "xp",
+				source = "salary",
+				amount_gained = experience.gained,
+				details = {
+					from_circumstance = experience.from_circumstance,
+					from_side_mission = experience.from_side_mission,
+					from_side_mission_bonus = 0,
+					from_total_bonus = 0,
+					total = experience.gained,
+				},
+			},
+		},
+	})
 	local start_level = character.start_character_level
 	for level = start_level + 1, experience.level do
 		local card = { kind = "levelUp", target = "character", level = level, rewards = {} }
@@ -414,19 +555,25 @@ local function show_experience(experience)
 		table.insert(character.rewards, 1 + level - start_level, card)
 	end
 	local curve = experience.curve
-	character.experience_settings = { experience_table = curve, max_level = #curve, max_level_experience = curve[#curve] }
+	character.experience_settings =
+		{ experience_table = curve, max_level = #curve, max_level_experience = curve[#curve] }
 	character.starting_experience = experience.start_xp
 	character.current_experience = experience.current_xp
 	character.experience_gained = experience.gained
 	character.current_character_level = experience.level
 	local profile = progression:_get_profile()
-	if profile then profile.current_level = experience.level end
+	if profile then
+		profile.current_level = experience.level
+	end
 	local account_id = Managers.player:local_player(1):account_id()
-	local participants = type(report.eor) == "table" and type(report.eor.team) == "table" and report.eor.team.participants
+	local participants = type(report.eor) == "table"
+		and type(report.eor.team) == "table"
+		and report.eor.team.participants
 	for _, participant in ipairs(type(participants) == "table" and participants or {}) do
 		for _, entry in ipairs(participant.accountId == account_id and participant.progression or {}) do
 			if entry.type == "character" then
-				entry.currentLevel, entry.startXp, entry.currentXp = experience.level, experience.start_xp, experience.current_xp
+				entry.currentLevel, entry.startXp, entry.currentXp =
+					experience.level, experience.start_xp, experience.current_xp
 			end
 		end
 	end
@@ -451,7 +598,9 @@ local function show_mastery(rewards)
 	local report = progression._session_report
 	local character = type(report) == "table" and report.character
 	local mastery_rewards = {}
-	for i = 1, #rewards do mastery_rewards[i] = rewards[i] end
+	for i = 1, #rewards do
+		mastery_rewards[i] = rewards[i]
+	end
 	if type(character) == "table" and character.local_session_report == true then
 		character.mastery_rewards = mastery_rewards
 		log("REWARD mastery card added tracks=" .. #rewards)
@@ -469,39 +618,53 @@ local function show_mastery(rewards)
 	for slot in pairs(weapon_slots) do
 		local item = profile and profile.loadout and profile.loadout[slot]
 		if item then
-			mastery_promises[#mastery_promises + 1] = service:get_mastery_by_pattern(item.parent_pattern):next(function(mastery_data)
-				mastery_rewards[#mastery_rewards + 1] = { gainedXp = 0, weapon_slot = slot, startXp = mastery_data.current_xp,
-					trackId = mastery_data.id, masteryId = item.trait_category }
-				return Promise.resolved(mastery_data)
-			end)
+			mastery_promises[#mastery_promises + 1] = service
+				:get_mastery_by_pattern(item.parent_pattern)
+				:next(function(mastery_data)
+					mastery_rewards[#mastery_rewards + 1] = {
+						gainedXp = 0,
+						weapon_slot = slot,
+						startXp = mastery_data.current_xp,
+						trackId = mastery_data.id,
+						masteryId = item.trait_category,
+					}
+					return Promise.resolved(mastery_data)
+				end)
 		end
 	end
 	local claims = 0
-	Promise.all(unpack(mastery_promises)):next(function(masteries_data)
-		local claim_promises = {}
-		for i = 1, #mastery_promises do
-			local mastery_data = masteries_data[i]
-			-- get_mastery resolves {} for an unknown track (mastery_service.lua:413-415); nothing to claim.
-			if type(mastery_data) == "table" and next(mastery_data) ~= nil and mastery_rewards[i] then
-				local mastery_reward = mastery_rewards[i]
-				mastery_reward.exp_per_level = Mastery.get_weapon_xp_per_level(mastery_data)
-				if mastery_reward.gainedXp == 0 then mastery_reward.startXp = mastery_data.current_xp or 0 end
-				claim_promises[#claim_promises + 1] = service:claim_levels_by_new_exp(mastery_data)
+	Promise.all(unpack(mastery_promises))
+		:next(function(masteries_data)
+			local claim_promises = {}
+			for i = 1, #mastery_promises do
+				local mastery_data = masteries_data[i]
+				-- get_mastery resolves {} for an unknown track (mastery_service.lua:413-415); nothing to claim.
+				if type(mastery_data) == "table" and next(mastery_data) ~= nil and mastery_rewards[i] then
+					local mastery_reward = mastery_rewards[i]
+					mastery_reward.exp_per_level = Mastery.get_weapon_xp_per_level(mastery_data)
+					if mastery_reward.gainedXp == 0 then
+						mastery_reward.startXp = mastery_data.current_xp or 0
+					end
+					claim_promises[#claim_promises + 1] = service:claim_levels_by_new_exp(mastery_data)
+				end
 			end
-		end
-		claims = #claim_promises
-		return Promise.all(unpack(claim_promises))
-	end):next(function(claimed)
-		-- claim_levels_by_new_exp resolves the refreshed track after claiming, else nothing (:587-603).
-		local count = 0
-		for i = 1, claims do
-			if claimed[i] ~= nil then count = count + 1 end
-		end
-		log("REWARD mastery claims settled tracks=" .. claims .. " claimed=" .. count)
-		retime_summary()
-	end):catch(function()
-		log("REWARD mastery claims failed")
-	end)
+			claims = #claim_promises
+			return Promise.all(unpack(claim_promises))
+		end)
+		:next(function(claimed)
+			-- claim_levels_by_new_exp resolves the refreshed track after claiming, else nothing (:587-603).
+			local count = 0
+			for i = 1, claims do
+				if claimed[i] ~= nil then
+					count = count + 1
+				end
+			end
+			log("REWARD mastery claims settled tracks=" .. claims .. " claimed=" .. count)
+			retime_summary()
+		end)
+		:catch(function()
+			log("REWARD mastery claims failed")
+		end)
 end
 -- Board missions (issue #12). Online the board's Play button sends the entry to the party's matchmaking
 -- (mission_board_view.lua:1862-1892; mission_board_view_logic.lua:515-521; mission_board_service.lua:71-73
@@ -527,7 +690,8 @@ local function start_local_mission(context, reward)
 	local function launch()
 		Managers.mechanism:change_mechanism(template.mechanism_name, context)
 		-- mechanism_manager.lua:239-275 makes the new mechanism current.
-		local_start = reward and { entry = reward.entry, havoc = reward.havoc, mechanism = Managers.mechanism:current_mechanism() }
+		local_start = reward
+			and { entry = reward.entry, havoc = reward.havoc, mechanism = Managers.mechanism:current_mechanism() }
 		Managers.mechanism:trigger_event("all_players_ready")
 	end
 	session:reset("FullSolo local mission")
@@ -550,8 +714,20 @@ MissionBoardService.start_mission = function(_, _, mission_id)
 		notify("FullSolo starts only missions picked on its mission board; quickplay is unavailable offline")
 		return
 	end
-	log("BOARD start index=" .. entry.displayIndex .. " map=" .. entry.map .. " challenge=" .. entry.challenge
-		.. " resistance=" .. entry.resistance .. " circumstance=" .. entry.circumstance .. " side=" .. (entry.sideMission or "none"))
+	log(
+		"BOARD start index="
+			.. entry.displayIndex
+			.. " map="
+			.. entry.map
+			.. " challenge="
+			.. entry.challenge
+			.. " resistance="
+			.. entry.resistance
+			.. " circumstance="
+			.. entry.circumstance
+			.. " side="
+			.. (entry.sideMission or "none")
+	)
 	start_local_mission(Missions.context(entry), { entry = entry })
 end
 log("HOOK MissionBoardService.start_mission installed (board entries hosted locally)")
@@ -563,13 +739,17 @@ local PartyImmateriumManager = CLASSES.PartyImmateriumManager
 local are_all_members_in_hub = PartyImmateriumManager.are_all_members_in_hub
 PartyImmateriumManager.are_all_members_in_hub = function(self)
 	local game_mode = Managers.state and Managers.state.game_mode
-	local view_active = Managers.ui:view_active("mission_board_view") or Managers.ui:view_active("havoc_background_view")
+	local view_active = Managers.ui:view_active("mission_board_view")
+		or Managers.ui:view_active("havoc_background_view")
 	if self:num_other_members() == 0 and view_active and game_mode and game_mode:game_mode_name() == "hub" then
 		return true
 	end
 	return are_all_members_in_hub(self)
 end
-log("HOOK PartyImmateriumManager.are_all_members_in_hub installed (alone in the hub at the mission board or Havoc terminal)")
+log(
+	"HOOK PartyImmateriumManager.are_all_members_in_hub installed "
+		.. "(alone in the hub at the mission board or Havoc terminal)"
+)
 -- Havoc (issue #12): the play view activates the order, then hands the mission id to the party's
 -- matchmaking (havoc_play_view.lua:495-523 -> party_immaterium_manager.lua:1275-1293), which ignores the
 -- returned promise. The mission FullSolo activated (router.havoc_mission) is hosted locally instead; any
@@ -577,10 +757,22 @@ log("HOOK PartyImmateriumManager.are_all_members_in_hub installed (alone in the 
 local wanted_mission_selected = PartyImmateriumManager.wanted_mission_selected
 PartyImmateriumManager.wanted_mission_selected = function(self, backend_mission_id, ...)
 	local context = type(backend_mission_id) == "string" and router.havoc_mission(backend_mission_id)
-	if not context then return wanted_mission_selected(self, backend_mission_id, ...) end
+	if not context then
+		return wanted_mission_selected(self, backend_mission_id, ...)
+	end
 	local parsed = Havoc.parse(context.havoc_data)
-	log("HAVOC start rank=" .. parsed.rank .. " map=" .. parsed.mission .. " challenge=" .. parsed.challenge
-		.. " resistance=" .. parsed.resistance .. " circumstances=" .. #parsed.circumstances)
+	log(
+		"HAVOC start rank="
+			.. parsed.rank
+			.. " map="
+			.. parsed.mission
+			.. " challenge="
+			.. parsed.challenge
+			.. " resistance="
+			.. parsed.resistance
+			.. " circumstances="
+			.. #parsed.circumstances
+	)
 	if not start_local_mission(context, { havoc = backend_mission_id }) then
 		notify("FullSolo could not start this Havoc mission")
 		return Promise.rejected({ description = "FullSoloOffline local Havoc start refused" })
@@ -595,7 +787,11 @@ local HavocBackend = require("scripts/backend/havoc")
 local refresh_havoc_settings = HavocBackend.refresh_settings
 HavocBackend.refresh_settings = function(self)
 	return refresh_havoc_settings(self):next(function(settings)
-		if type(settings) == "table" and type(settings.min_participants) == "number" and settings.min_participants > 1 then
+		if
+			type(settings) == "table"
+			and type(settings.min_participants) == "number"
+			and settings.min_participants > 1
+		then
 			log("HAVOC minimum participants " .. settings.min_participants .. " -> 1 (offline strike team)")
 			settings.min_participants = 1
 		end
@@ -611,19 +807,27 @@ log("HOOK Havoc.refresh_settings installed (one participant offline)")
 local function local_result(result)
 	local started = local_start
 	local_start = nil
-	if not started or started.mechanism ~= Managers.mechanism:current_mechanism() then return nil, nil end
+	if not started or started.mechanism ~= Managers.mechanism:current_mechanism() then
+		return nil, nil
+	end
 	local entry, side_done = started.entry, false
-	if not entry or result ~= "won" then return nil, started.havoc end
+	if not entry or result ~= "won" then
+		return nil, started.havoc
+	end
 	if entry.sideMission then
 		local system = Managers.state.extension:system("mission_objective_system")
 		for objective in pairs(system:active_objectives()) do
-			if objective:name() == entry.sideMission and objective:max_progression_achieved() then side_done = true end
+			if objective:name() == entry.sideMission and objective:max_progression_achieved() then
+				side_done = true
+			end
 		end
 	end
 	return missions.reward(entry, side_done), started.havoc
 end
 GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason)
-	if penances then penances.mission_ended(result) end
+	if penances then
+		penances.mission_ended(result)
+	end
 	local materials
 	if result == "won" and store.enabled then
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
@@ -631,22 +835,37 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	-- difficulty_manager.lua:68-70,85-91; the mission and its circumstance name a story mission (issue #28),
 	-- challenge and resistance the threat level it counts for (issue #29); stats count contract tasks (#30).
 	local board, havoc_mission = local_result(result)
-	local played = { mission_name = Managers.state.mission:mission_name(),
+	local played = {
+		mission_name = Managers.state.mission:mission_name(),
 		circumstance_name = Managers.state.circumstance:circumstance_name(),
-		resistance = Managers.state.difficulty:get_resistance(), stats = result == "won" and contract_stats() or nil }
-	local rewarded = router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board,
-		played)
-	if havoc_mission then router.havoc_complete(havoc_mission, result) end
+		resistance = Managers.state.difficulty:get_resistance(),
+		stats = result == "won" and contract_stats() or nil,
+	}
+	local rewarded =
+		router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board, played)
+	if havoc_mission then
+		router.havoc_complete(havoc_mission, result)
+	end
 	-- Online the hub refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that
 	-- path is skipped, so drop the store service's cached wallets (store_service.lua:384-401,421-429).
 	-- Progression and profiles have no client cache to drop: profiles_service.lua:27-88 refetches.
 	local data_service = rewarded and Managers.data_service
-	if data_service and data_service.store then data_service.store:invalidate_wallets_cache() end
+	if data_service and data_service.store then
+		data_service.store:invalidate_wallets_cache()
+	end
 	local value = gamemode_complete(self, result, reason)
-	if rewarded and rewarded.experience then show_experience(rewarded.experience) end
-	if rewarded and rewarded.drop then show_drop(rewarded.drop) end
-	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then show_mastery(rewarded.mastery) end
-	if rewarded then retime_summary() end
+	if rewarded and rewarded.experience then
+		show_experience(rewarded.experience)
+	end
+	if rewarded and rewarded.drop then
+		show_drop(rewarded.drop)
+	end
+	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then
+		show_mastery(rewarded.mastery)
+	end
+	if rewarded then
+		retime_summary()
+	end
 	return value
 end
 log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")
@@ -662,15 +881,22 @@ local SessionManager = require("scripts/managers/multiplayer/multiplayer_session
 local return_to_hub = false
 local play_wrapper_installed = false
 local function press_play_after_exit()
-	if play_wrapper_installed then return end
+	if play_wrapper_installed then
+		return
+	end
 	play_wrapper_installed = true
 	local MainMenuView = require("scripts/ui/views/main_menu_view/main_menu_view")
 	local update_play_button_state = MainMenuView._update_play_button_state
 	MainMenuView._update_play_button_state = function(self)
 		update_play_button_state(self)
 		local button = self._widgets_by_name.play_button
-		if return_to_hub and button and button.content.visible and not button.content.hotspot.disabled
-			and self._is_main_menu_on_top then
+		if
+			return_to_hub
+			and button
+			and button.content.visible
+			and not button.content.hotspot.disabled
+			and self._is_main_menu_on_top
+		then
 			return_to_hub = false
 			log("HUB pressing Play to return to the Mourningstar")
 			button.content.hotspot.pressed_callback()
@@ -725,13 +951,17 @@ SessionManager.poll_available_session = function(self)
 	return next_state, state_context
 end
 log("HOOK MultiplayerSessionManager.find_available_session/poll_available_session installed (local Mourningstar)")
+---@diagnostic disable-next-line: duplicate-set-field -- Replaces the refusing stub now that the dataset loaded.
 BackendManager.authenticate = function(self)
 	self._initialized = false -- Never enable native pumping, even with a local Lua identity.
 	state.authenticated = true
 	state.account_id = router.account_id
 	local ok, native = pcall(Backend.is_authenticated) -- Getter used at backend_manager.lua:58,312.
-	log("AUTH local-only native_authenticated=" .. (ok and tostring(native) or "unavailable")
-		.. " lua_identity_available=true")
+	log(
+		"AUTH local-only native_authenticated="
+			.. (ok and tostring(native) or "unavailable")
+			.. " lua_identity_available=true"
+	)
 	return Promise.resolved(router.authentication())
 end
 
@@ -763,49 +993,78 @@ end
 -- This is local orchestration, not a successful native/gRPC authentication claim.
 AccountService.signin = function(self)
 	state.phase = "authentication"
-	return Managers.backend:authenticate():next(function(auth)
-		state.phase = "WAN initialize"
-		local connection = Managers.connection
-		local wan_ok = true
-		if connection.platform == "wan_client" then
-			if connection:is_initialized() then connection:destroy_wan_client() end
-			-- Same real call as the private _init_network_client (account_service.lua:23-35).
-			log("WAN initialize invoking caller=AccountService.signin")
-			wan_ok = connection:initialize_wan_client(auth.sub)
-		end
-		log("WAN initialize result=" .. tostring(wan_ok == true) .. " caller=AccountService.signin")
-		if not wan_ok then return rejection("WAN initialize unmet dependency") end
-		state.phase = "settings/items/migrations"
-		local backend = Managers.backend.interfaces
-		return Promise.all(backend.version_check:status(), resolve_settings(),
-			require("scripts/backend/master_items").refresh(), backend.account:check_and_run_migrations(auth.sub),
-			backend.crafting:refresh_all_costs(), backend.havoc:refresh_settings()):next(function(results)
-			if not results[1] then return rejection("version gate") end
-			state.phase = "profiles/onboarding"
-			return Promise.all(Managers.data_service.profiles:fetch_all_profiles(),
-				self:_has_created_first_character(), backend.account:get_has_completed_onboarding()):next(function(profile_results)
-				local profiles = profile_results[1]
-				self._has_completed_onboarding = profile_results[3] == true or profile_results[3] == "true"
-				Managers.data_service.crafting:warm_trait_sticker_book_cache()
-				state.phase = "resolved"
-				log("SIGNIN resolved local-only; title synchronization pending")
-				local count = type(profiles.profiles) == "table" and #profiles.profiles or 0
-				notify("FullSolo is running offline with " .. count .. " operatives" .. (store.enabled
-					and "; your progress goes to the local save" or ", but the local save is off: changes are not kept"))
-				return {
-					profiles = profiles.profiles, selected_profile = profiles.selected_profile, gear = profiles.gear,
-					has_created_first_character = profile_results[2], account_id = auth.sub,
-					migration_data = results[4],
-				}
+	return Managers.backend
+		:authenticate()
+		:next(function(auth)
+			state.phase = "WAN initialize"
+			local connection = Managers.connection
+			local wan_ok = true
+			if connection.platform == "wan_client" then
+				if connection:is_initialized() then
+					connection:destroy_wan_client()
+				end
+				-- Same real call as the private _init_network_client (account_service.lua:23-35).
+				log("WAN initialize invoking caller=AccountService.signin")
+				wan_ok = connection:initialize_wan_client(auth.sub)
+			end
+			log("WAN initialize result=" .. tostring(wan_ok == true) .. " caller=AccountService.signin")
+			if not wan_ok then
+				return rejection("WAN initialize unmet dependency")
+			end
+			state.phase = "settings/items/migrations"
+			local backend = Managers.backend.interfaces
+			return Promise.all(
+				backend.version_check:status(),
+				resolve_settings(),
+				require("scripts/backend/master_items").refresh(),
+				backend.account:check_and_run_migrations(auth.sub),
+				backend.crafting:refresh_all_costs(),
+				backend.havoc:refresh_settings()
+			):next(function(results)
+				if not results[1] then
+					return rejection("version gate")
+				end
+				state.phase = "profiles/onboarding"
+				return Promise.all(
+					Managers.data_service.profiles:fetch_all_profiles(),
+					self:_has_created_first_character(),
+					backend.account:get_has_completed_onboarding()
+				):next(function(profile_results)
+					local profiles = profile_results[1]
+					self._has_completed_onboarding = profile_results[3] == true or profile_results[3] == "true"
+					Managers.data_service.crafting:warm_trait_sticker_book_cache()
+					state.phase = "resolved"
+					log("SIGNIN resolved local-only; title synchronization pending")
+					local count = type(profiles.profiles) == "table" and #profiles.profiles or 0
+					notify(
+						"FullSolo is running offline with "
+							.. count
+							.. " operatives"
+							.. (
+								store.enabled and "; your progress goes to the local save"
+								or ", but the local save is off: changes are not kept"
+							)
+					)
+					return {
+						profiles = profiles.profiles,
+						selected_profile = profiles.selected_profile,
+						gear = profiles.gear,
+						has_created_first_character = profile_results[2],
+						account_id = auth.sub,
+						migration_data = results[4],
+					}
+				end)
 			end)
 		end)
-	end):catch(function(error_data)
-		log("SIGNIN rejected phase=" .. state.phase .. "; inspect first denial/unmet dependency")
-		notify("FullSolo could not sign in offline. After a game update, run Play online, start the game once and quit, "
-			.. "then run Play offline.")
-		state.phase = "rejected"
-		-- Stock catch reports and resolves nil (account_service.lua:176-201); state_title.lua:595 expects nil.
-		Managers.error:report_error(require("scripts/managers/error/errors/sign_in_error"):new(error_data))
-	end)
+		:catch(function(error_data)
+			log("SIGNIN rejected phase=" .. state.phase .. "; inspect first denial/unmet dependency")
+			notify(
+				"FullSolo could not sign in offline. After a game update, run Play online, start the game once and quit, "
+					.. "then run Play offline."
+			)
+			state.phase = "rejected"
+			-- Stock catch reports and resolves nil (account_service.lua:176-201); state_title.lua:595 expects nil.
+			Managers.error:report_error(require("scripts/managers/error/errors/sign_in_error"):new(error_data))
+		end)
 end
 log("HOOK AccountService.signin installed (local orchestration; real WAN initialization)")

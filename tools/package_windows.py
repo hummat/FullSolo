@@ -11,13 +11,13 @@ SHA-256 on every build.
 import argparse
 import hashlib
 import io
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tarfile
 import urllib.request
 import zipfile
+from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 PYTHON_VERSION = "3.13.17"
@@ -43,8 +43,11 @@ def tracked_files(ref: str | None) -> dict[str, bytes]:
         names = [name.decode() for name in git("ls-files", "-z").split(b"\0") if name]
         return {name: (REPOSITORY / name).read_bytes() for name in names if (REPOSITORY / name).is_file()}
     with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", ref))) as archive:
-        return {member.name: content.read() for member in archive
-                if member.isfile() and (content := archive.extractfile(member))}
+        return {
+            member.name: content.read()
+            for member in archive
+            if member.isfile() and (content := archive.extractfile(member))
+        }
 
 
 def embeddable_python(cache: Path) -> bytes:
@@ -70,13 +73,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--ref", default="HEAD", help="Git revision to package (default: HEAD)")
-    source.add_argument("--worktree", action="store_true",
-                        help="package the tracked files as they are in the working tree")
+    source.add_argument(
+        "--worktree", action="store_true", help="package the tracked files as they are in the working tree"
+    )
     parser.add_argument("--version", help="version in the file name (default: git describe of the source)")
     args = parser.parse_args()
     ref = None if args.worktree else args.ref
-    version = args.version or git("describe", "--tags", "--always", *(["--dirty"] if ref is None else [ref])) \
-        .decode().strip()
+    version = (
+        args.version or git("describe", "--tags", "--always", *(["--dirty"] if ref is None else [ref])).decode().strip()
+    )
     files = tracked_files(ref)
     private = sorted(name for name in files if PRIVATE.search(name))
     if private:
@@ -87,8 +92,10 @@ def main() -> int:
     out = build / f"FullSolo-{version}-windows.zip"
     staged = out.with_suffix(".tmp")
     pth = []
-    with zipfile.ZipFile(io.BytesIO(embeddable_python(build / "cache"))) as python, \
-            zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+    with (
+        zipfile.ZipFile(io.BytesIO(embeddable_python(build / "cache"))) as python,
+        zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle,
+    ):
         for name, content in sorted(files.items()):
             bundle.writestr(name, content)
         for info in python.infolist():
@@ -103,8 +110,10 @@ def main() -> int:
         staged.unlink()
         sys.exit(f"expected one ._pth file in the embeddable Python, found {pth}")
     staged.replace(out)
-    print(f"Wrote {out.relative_to(REPOSITORY)} ({out.stat().st_size // 1024} KiB): {len(files)} FullSolo files, "
-          f"Python {PYTHON_VERSION}, {', '.join(LAUNCHERS)}")
+    print(
+        f"Wrote {out.relative_to(REPOSITORY)} ({out.stat().st_size // 1024} KiB): {len(files)} FullSolo files, "
+        f"Python {PYTHON_VERSION}, {', '.join(LAUNCHERS)}"
+    )
     return 0
 
 

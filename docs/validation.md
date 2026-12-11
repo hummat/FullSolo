@@ -29,7 +29,7 @@ The capture is the account owner's own data: ids, names, inventory and bodies st
 Build and check on the workstation:
 
 ```sh
-make check      # luajit parse, luacheck, shellcheck, Lua and Python tests, then engine-check
+make check      # format, lint, LuaLS, pyright, busted and pytest, then engine-check
 make engine-check    # hooks, modules, request inventory and backend clients against ../Darktide-Source-Code
 make check-netblock  # Linux network block in a private namespace (tests/test_netblock.sh)
 make package    # build/FullSoloProbe.zip

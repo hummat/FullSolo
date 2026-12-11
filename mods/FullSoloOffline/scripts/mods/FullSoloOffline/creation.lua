@@ -6,8 +6,15 @@
 -- Pure Lua: game settings are read through the `require` given to Creation.new only while an operative is
 -- created, when the main menu has loaded them (profiles_service.lua:3, progression_manager.lua:15).
 local Creation = {}
-local UUID = string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-"
-	.. string.rep("%x", 4) .. "%-" .. string.rep("%x", 4) .. "%-" .. string.rep("%x", 12)
+local UUID = string.rep("%x", 8)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 12)
 
 -- newCharacter as the record shows it. id is the client's Application.guid() (character_create.lua:1435);
 -- the server answered with its own id, so FullSolo generates one too. career and abilities are not
@@ -24,16 +31,35 @@ local UUID = string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-"
 -- body_build and drops runtime_talents, which the client fills only in a mission
 -- (profile_synchronizer_host.lua:290) and character_to_profile starts empty.
 local REQUEST_FIELDS = {
-	id = "string", archetype = "string", name = "string", gender = "string", selected_voice = "string",
-	character_height = "number", career = "table", abilities = "table", breed = "string", lore = "table",
-	inventory = "table", companion = "table", body_build = "string", runtime_talents = "table",
+	id = "string",
+	archetype = "string",
+	name = "string",
+	gender = "string",
+	selected_voice = "string",
+	character_height = "number",
+	career = "table",
+	abilities = "table",
+	breed = "string",
+	lore = "table",
+	inventory = "table",
+	companion = "table",
+	body_build = "string",
+	runtime_talents = "table",
 }
 local REQUIRED = { "archetype", "name", "gender", "selected_voice", "character_height", "breed", "lore", "inventory" }
 -- The character entry as GET /characters serves a new operative, minus server-only fields the client
 -- never reads (prison_number, personal, statistics, memberships, abilities, _links).
 local CHARACTER_FIELDS = {
-	id = "string", archetype = "string", name = "string", gender = "string", selected_voice = "string",
-	character_height = "number", breed = "string", lore = "table", inventory = "table", companion = "table",
+	id = "string",
+	archetype = "string",
+	name = "string",
+	gender = "string",
+	selected_voice = "string",
+	character_height = "number",
+	breed = "string",
+	lore = "table",
+	inventory = "table",
+	companion = "table",
 	body_build = "string",
 }
 -- Only an operative of a companion archetype has a companion; operatives created before 1.14.1 have no
@@ -48,9 +74,13 @@ local STARTER = { characterLevel = 1, no_crafting = true, itemLevel = 85, rarity
 local STAT_TOTAL = 1.4
 
 local function contains(list, value)
-	if type(list) ~= "table" then return false end
+	if type(list) ~= "table" then
+		return false
+	end
 	for _, entry in ipairs(list) do
-		if entry == value then return true end
+		if entry == value then
+			return true
+		end
 	end
 	return false
 end
@@ -62,23 +92,34 @@ local function allows(list, value)
 end
 
 local function fits(master, slot, character)
-	return type(master) == "table" and contains(master.slots, slot) and allows(master.archetypes, character.archetype)
-		and allows(master.breeds, character.breed) and allows(master.genders, character.gender)
+	return type(master) == "table"
+		and contains(master.slots, slot)
+		and allows(master.archetypes, character.archetype)
+		and allows(master.breeds, character.breed)
+		and allows(master.genders, character.gender)
 end
 
 local function string_map(map)
-	if type(map) ~= "table" then return false end
+	if type(map) ~= "table" then
+		return false
+	end
 	for key, value in pairs(map) do
-		if type(key) ~= "string" or type(value) ~= "string" then return false end
+		if type(key) ~= "string" or type(value) ~= "string" then
+			return false
+		end
 	end
 	return true
 end
 
 -- lore = { backstory = { [field] = option_id } } (character_create.lua:1474-1499 reads backstory).
 local function valid_lore(lore)
-	if type(lore) ~= "table" then return false end
+	if type(lore) ~= "table" then
+		return false
+	end
 	for key, section in pairs(lore) do
-		if type(key) ~= "string" or not string_map(section) then return false end
+		if type(key) ~= "string" or not string_map(section) then
+			return false
+		end
 	end
 	return true
 end
@@ -86,15 +127,21 @@ end
 -- companion = { name } and nothing else.
 local function valid_companion(companion)
 	for field in pairs(companion) do
-		if field ~= "name" then return false end
+		if field ~= "name" then
+			return false
+		end
 	end
 	return type(companion.name) == "string"
 end
 
 local function copy(value)
-	if type(value) ~= "table" then return value end
+	if type(value) ~= "table" then
+		return value
+	end
 	local result = {}
-	for key, child in pairs(value) do result[key] = copy(child) end
+	for key, child in pairs(value) do
+		result[key] = copy(child)
+	end
 	return result
 end
 
@@ -106,43 +153,75 @@ end
 
 -- Characters.check_name url-encodes the name into the path (characters.lua:402-419).
 function Creation.decode_name(encoded)
-	if type(encoded) ~= "string" or encoded:find("%%[^%x]") or encoded:find("%%%x?$") then return nil end
-	return (encoded:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end))
+	if type(encoded) ~= "string" or encoded:find("%%[^%x]") or encoded:find("%%%x?$") then
+		return nil
+	end
+	return (encoded:gsub("%%(%x%x)", function(hex)
+		return string.char(tonumber(hex, 16))
+	end))
 end
 
 -- A gear item as the gear pages serve a new operative's gear: uuid key, catalogue slots, master id;
 -- starter weapons also carry overrides and the operative's id, cosmetics carry neither.
 local function check_item(id, character, item, catalogue)
-	if type(item) ~= "table" then return false, "gear wrong-type" end
+	if type(item) ~= "table" then
+		return false, "gear wrong-type"
+	end
 	for field in pairs(item) do
-		if field ~= "slots" and field ~= "masterDataInstance" and field ~= "characterId" then return false, "gear unknown-field" end
+		if field ~= "slots" and field ~= "masterDataInstance" and field ~= "characterId" then
+			return false, "gear unknown-field"
+		end
 	end
 	local instance = item.masterDataInstance
-	if type(instance) ~= "table" or type(instance.id) ~= "string" then return false, "gear wrong-master" end
+	if type(instance) ~= "table" or type(instance.id) ~= "string" then
+		return false, "gear wrong-master"
+	end
 	for field in pairs(instance) do
-		if field ~= "id" and field ~= "overrides" then return false, "gear unknown-field" end
+		if field ~= "id" and field ~= "overrides" then
+			return false, "gear unknown-field"
+		end
 	end
 	local master = catalogue[instance.id]
-	if type(item.slots) ~= "table" or #item.slots == 0 then return false, "gear slots wrong-type" end
+	if type(item.slots) ~= "table" or #item.slots == 0 then
+		return false, "gear slots wrong-type"
+	end
 	local count = 0
-	for _ in pairs(item.slots) do count = count + 1 end
-	if count ~= #item.slots then return false, "gear slots wrong-type" end
+	for _ in pairs(item.slots) do
+		count = count + 1
+	end
+	if count ~= #item.slots then
+		return false, "gear slots wrong-type"
+	end
 	-- An item a later catalogue lacks (a game patch removed it, router.lua catalogued, issue #4) keeps its saved
 	-- slots unchecked; the router does not serve it until the catalogue holds it again.
 	for _, slot in ipairs(item.slots) do
-		if master ~= nil and not fits(master, slot, character) then return false, "gear does-not-fit" end
+		if master ~= nil and not fits(master, slot, character) then
+			return false, "gear does-not-fit"
+		end
 	end
 	local overrides = instance.overrides
-	if (overrides ~= nil) ~= (item.characterId ~= nil) then return false, "gear wrong-owner" end
-	if overrides == nil then return true end
-	if item.characterId ~= id or type(overrides) ~= "table" then return false, "gear wrong-owner" end
+	if (overrides ~= nil) ~= (item.characterId ~= nil) then
+		return false, "gear wrong-owner"
+	end
+	if overrides == nil then
+		return true
+	end
+	if item.characterId ~= id or type(overrides) ~= "table" then
+		return false, "gear wrong-owner"
+	end
 	for field, value in pairs(overrides) do
-		if field ~= "base_stats" and STARTER[field] ~= value then return false, "gear wrong-overrides" end
+		if field ~= "base_stats" and STARTER[field] ~= value then
+			return false, "gear wrong-overrides"
+		end
 	end
 	for field in pairs(STARTER) do
-		if overrides[field] == nil then return false, "gear wrong-overrides" end
+		if overrides[field] == nil then
+			return false, "gear wrong-overrides"
+		end
 	end
-	if type(overrides.base_stats) ~= "table" or #overrides.base_stats == 0 then return false, "gear wrong-overrides" end
+	if type(overrides.base_stats) ~= "table" or #overrides.base_stats == 0 then
+		return false, "gear wrong-overrides"
+	end
 	for _, stat in ipairs(overrides.base_stats) do
 		if type(stat) ~= "table" or type(stat.name) ~= "string" or type(stat.value) ~= "number" then
 			return false, "gear wrong-overrides"
@@ -154,35 +233,63 @@ end
 -- A saved created operative { character, gear = { [uuid] = item } } (save field `created`). Checks its
 -- own shape against the catalogue; uniqueness against everything else is the router's. No ids in problems.
 function Creation.check(id, entry, catalogue)
-	if type(entry) ~= "table" then return false, "wrong-type" end
+	if type(entry) ~= "table" then
+		return false, "wrong-type"
+	end
 	for field in pairs(entry) do
-		if field ~= "character" and field ~= "gear" then return false, "unknown-field" end
+		if field ~= "character" and field ~= "gear" then
+			return false, "unknown-field"
+		end
 	end
 	local character, gear = entry.character, entry.gear
-	if type(character) ~= "table" or type(gear) ~= "table" then return false, "wrong-type" end
+	if type(character) ~= "table" or type(gear) ~= "table" then
+		return false, "wrong-type"
+	end
 	for field, value in pairs(character) do
-		if not CHARACTER_FIELDS[field] then return false, "character unknown-field" end
-		if type(value) ~= CHARACTER_FIELDS[field] then return false, "character wrong-type" end
+		if not CHARACTER_FIELDS[field] then
+			return false, "character unknown-field"
+		end
+		if type(value) ~= CHARACTER_FIELDS[field] then
+			return false, "character wrong-type"
+		end
 	end
 	for field in pairs(CHARACTER_FIELDS) do
-		if character[field] == nil and not OPTIONAL_FIELDS[field] then return false, "character missing-field" end
+		if character[field] == nil and not OPTIONAL_FIELDS[field] then
+			return false, "character missing-field"
+		end
 	end
-	if character.id ~= id then return false, "character id-mismatch" end
-	if not valid_lore(character.lore) then return false, "character wrong-lore" end
-	if character.companion and not valid_companion(character.companion) then return false, "character wrong-companion" end
+	if character.id ~= id then
+		return false, "character id-mismatch"
+	end
+	if not valid_lore(character.lore) then
+		return false, "character wrong-lore"
+	end
+	if character.companion and not valid_companion(character.companion) then
+		return false, "character wrong-companion"
+	end
 	for uuid, item in pairs(gear) do
-		if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") then return false, "gear wrong-id" end
+		if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") then
+			return false, "gear wrong-id"
+		end
 		local ok, problem = check_item(id, character, item, catalogue)
-		if not ok then return false, problem end
+		if not ok then
+			return false, problem
+		end
 	end
 	for slot, uuid in pairs(character.inventory) do
 		local item = gear[uuid]
-		if type(slot) ~= "string" or not item then return false, "inventory unknown-gear" end
-		if not contains(item.slots, slot) then return false, "inventory wrong-slot" end
+		if type(slot) ~= "string" or not item then
+			return false, "inventory unknown-gear"
+		end
+		if not contains(item.slots, slot) then
+			return false, "inventory wrong-slot"
+		end
 	end
 	for _, slot in ipairs(WEAPON_SLOTS) do
 		local item = gear[character.inventory[slot]]
-		if not item or item.characterId ~= id then return false, "inventory missing-starter" end
+		if not item or item.characterId ~= id then
+			return false, "inventory missing-starter"
+		end
 	end
 	return true
 end
@@ -199,21 +306,37 @@ function Creation.new(require, new_id)
 	-- sets it nil). weapon_unlock_settings.lua:14-25 maps [archetype][level] to master ids.
 	function creation.archetype(name)
 		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
-		if not ok or type(archetypes) ~= "table" then return nil, "archetypes unavailable" end
+		if not ok or type(archetypes) ~= "table" then
+			return nil, "archetypes unavailable"
+		end
 		local archetype = archetypes[name]
-		if type(archetype) ~= "table" then return nil, "unknown archetype" end
+		if type(archetype) ~= "table" then
+			return nil, "unknown archetype"
+		end
 		local input = archetype.name_limits
 		local max_length = type(input) == "table" and input.max_length
-		if type(archetype.breed) ~= "string" or type(max_length) ~= "number" then return nil, "archetype settings malformed" end
+		if type(archetype.breed) ~= "string" or type(max_length) ~= "number" then
+			return nil, "archetype settings malformed"
+		end
 		local companion_input = archetype.companion_name_limits
 		local max_companion_length = type(companion_input) == "table" and companion_input.max_length or nil
-		if companion_input ~= nil and type(max_companion_length) ~= "number" then return nil, "archetype settings malformed" end
+		if companion_input ~= nil and type(max_companion_length) ~= "number" then
+			return nil, "archetype settings malformed"
+		end
 		local unlocks_ok, unlocks = pcall(require, "scripts/settings/weapon_unlock/weapon_unlock_settings")
-		local level_one = unlocks_ok and type(unlocks) == "table" and type(unlocks[name]) == "table" and unlocks[name][1]
-		if type(level_one) ~= "table" then return nil, "no level-1 weapons" end
+		local level_one = unlocks_ok
+			and type(unlocks) == "table"
+			and type(unlocks[name]) == "table"
+			and unlocks[name][1]
+		if type(level_one) ~= "table" then
+			return nil, "no level-1 weapons"
+		end
 		return {
-			breed = archetype.breed, max_name_length = max_length, max_companion_name_length = max_companion_length,
-			requires_dlc = archetype.requires_dlc, level_one = level_one,
+			breed = archetype.breed,
+			max_name_length = max_length,
+			max_companion_name_length = max_companion_length,
+			requires_dlc = archetype.requires_dlc,
+			level_one = level_one,
 		}
 	end
 
@@ -229,12 +352,19 @@ function Creation.new(require, new_id)
 	-- weapon_stats.lua:94-95 matches item base_stats to them by name), sorted, or nil.
 	local function stat_names(template_name)
 		local ok, templates = pcall(require, "scripts/settings/equipment/weapon_templates/weapon_templates")
-		local template = ok and type(templates) == "table" and type(template_name) == "string" and templates[template_name]
+		local template = ok
+			and type(templates) == "table"
+			and type(template_name) == "string"
+			and templates[template_name]
 		local stats = type(template) == "table" and template.base_stats
-		if type(stats) ~= "table" then return nil end
+		if type(stats) ~= "table" then
+			return nil
+		end
 		local names = {}
 		for stat in pairs(stats) do
-			if type(stat) == "string" then names[#names + 1] = stat end
+			if type(stat) == "string" then
+				names[#names + 1] = stat
+			end
 		end
 		table.sort(names)
 		return #names > 0 and names or nil
@@ -245,7 +375,9 @@ function Creation.new(require, new_id)
 	-- are not reproduced. Returns permitted, or nil and a reason.
 	function creation.name_permitted(name, archetype_name)
 		local rules, problem = creation.archetype(archetype_name)
-		if not rules then return nil, problem end
+		if not rules then
+			return nil, problem
+		end
 		local length = name_length(name)
 		return length > 0 and length <= rules.max_name_length
 	end
@@ -256,7 +388,9 @@ function Creation.new(require, new_id)
 	-- Returns permitted, or nil and a reason.
 	function creation.companion_name_permitted(name)
 		local ok, archetypes = pcall(require, "scripts/settings/archetype/archetypes")
-		if not ok or type(archetypes) ~= "table" then return nil, "archetypes unavailable" end
+		if not ok or type(archetypes) ~= "table" then
+			return nil, "archetypes unavailable"
+		end
 		local max_length
 		for _, archetype in pairs(archetypes) do
 			local input = type(archetype) == "table" and archetype.companion_name_limits
@@ -264,7 +398,9 @@ function Creation.new(require, new_id)
 				max_length = math.max(max_length or input.max_length, input.max_length)
 			end
 		end
-		if not max_length then return nil, "no companion archetype" end
+		if not max_length then
+			return nil, "no companion archetype"
+		end
 		local length = name_length(name)
 		return length > 0 and length <= max_length
 	end
@@ -274,47 +410,80 @@ function Creation.new(require, new_id)
 	-- template's inventory), owned(master_id), owned_archetype(name), taken(uuid).
 	function creation.build(request, context)
 		for field, value in pairs(request) do
-			if not REQUEST_FIELDS[field] then return nil, "unsupported field" end
-			if type(value) ~= REQUEST_FIELDS[field] then return nil, "malformed field" end
+			if not REQUEST_FIELDS[field] then
+				return nil, "unsupported field"
+			end
+			if type(value) ~= REQUEST_FIELDS[field] then
+				return nil, "malformed field"
+			end
 		end
 		for _, field in ipairs(REQUIRED) do
-			if request[field] == nil then return nil, "missing field" end
+			if request[field] == nil then
+				return nil, "missing field"
+			end
 		end
 		local rules, problem = creation.archetype(request.archetype)
-		if not rules then return nil, problem end
+		if not rules then
+			return nil, problem
+		end
 		-- FullSolo's rule: a DLC archetype (dlc_utils.lua:51-61) only when the capture holds an
 		-- operative of it, which shows the account owns it.
 		if rules.requires_dlc ~= nil and not context.owned_archetype(request.archetype) then
 			return nil, "archetype ownership not captured"
 		end
-		if request.breed ~= rules.breed then return nil, "breed mismatch" end
+		if request.breed ~= rules.breed then
+			return nil, "breed mismatch"
+		end
 		if request.body_build ~= nil and not creation.body_build_permitted(request.archetype, request.body_build) then
 			return nil, "body build not permitted"
 		end
-		if not creation.name_permitted(request.name, request.archetype) then return nil, "name not permitted" end
+		if not creation.name_permitted(request.name, request.archetype) then
+			return nil, "name not permitted"
+		end
 		local companion = request.companion
 		if companion ~= nil then
-			if not rules.max_companion_name_length then return nil, "unsupported field" end
-			if not valid_companion(companion) then return nil, "malformed field" end
+			if not rules.max_companion_name_length then
+				return nil, "unsupported field"
+			end
+			if not valid_companion(companion) then
+				return nil, "malformed field"
+			end
 			local length = name_length(companion.name)
-			if length == 0 or length > rules.max_companion_name_length then return nil, "companion name not permitted" end
+			if length == 0 or length > rules.max_companion_name_length then
+				return nil, "companion name not permitted"
+			end
 		end
 		local height = request.character_height
-		if height ~= height or height <= 0 or height == math.huge then return nil, "malformed field" end
-		if not valid_lore(request.lore) then return nil, "malformed field" end
+		if height ~= height or height <= 0 or height == math.huge then
+			return nil, "malformed field"
+		end
+		if not valid_lore(request.lore) then
+			return nil, "malformed field"
+		end
 		local catalogue = context.catalogue
 		local id = new_id()
-		if type(id) ~= "string" or not id:match("^" .. UUID .. "$") or context.taken(id) then return nil, "id unavailable" end
+		if type(id) ~= "string" or not id:match("^" .. UUID .. "$") or context.taken(id) then
+			return nil, "id unavailable"
+		end
 		local character = {
-			id = id, archetype = request.archetype, name = request.name, gender = request.gender,
-			selected_voice = request.selected_voice, character_height = height, breed = request.breed,
-			lore = copy(request.lore), inventory = {}, companion = companion and { name = companion.name },
+			id = id,
+			archetype = request.archetype,
+			name = request.name,
+			gender = request.gender,
+			selected_voice = request.selected_voice,
+			character_height = height,
+			breed = request.breed,
+			lore = copy(request.lore),
+			inventory = {},
+			companion = companion and { name = companion.name },
 			body_build = request.body_build,
 		}
 		local gear, used = {}, { [id] = true }
 		local function add(slot, master_id, overrides)
 			local uuid = new_id()
-			if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") or used[uuid] or context.taken(uuid) then return false end
+			if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") or used[uuid] or context.taken(uuid) then
+				return false
+			end
 			used[uuid] = true
 			gear[uuid] = {
 				slots = copy(catalogue[master_id].slots),
@@ -327,21 +496,36 @@ function Creation.new(require, new_id)
 		-- Requested cosmetics and body parts: FullSolo's ownership rule follows the creator's own filter
 		-- (character_create.lua:645-676): always_owned items, or masters the account already owns as gear.
 		for slot, choice in pairs(request.inventory) do
-			if type(slot) ~= "string" or contains(WEAPON_SLOTS, slot) or type(choice) ~= "table"
-				or type(choice.id) ~= "string" or next(choice, next(choice)) ~= nil then
+			if
+				type(slot) ~= "string"
+				or contains(WEAPON_SLOTS, slot)
+				or type(choice) ~= "table"
+				or type(choice.id) ~= "string"
+				or next(choice, next(choice)) ~= nil
+			then
 				return nil, "malformed inventory"
 			end
 			local master = catalogue[choice.id]
-			if not fits(master, slot, character) then return nil, "item does not fit" end
-			if master.always_owned ~= true and not context.owned(choice.id) then return nil, "item not owned" end
-			if not add(slot, choice.id) then return nil, "id unavailable" end
+			if not fits(master, slot, character) then
+				return nil, "item does not fit"
+			end
+			if master.always_owned ~= true and not context.owned(choice.id) then
+				return nil, "item not owned"
+			end
+			if not add(slot, choice.id) then
+				return nil, "id unavailable"
+			end
 		end
 		-- The server also filled emotes, end-of-round, portrait frame, title, insignia and backpack.
 		-- FullSolo's rule: the creation template's master ids for slots the request leaves empty, where
 		-- they fit the new operative; others stay empty and the client shows its fallback items.
 		for slot, master_id in pairs(context.template) do
-			if character.inventory[slot] == nil and not contains(WEAPON_SLOTS, slot)
-				and fits(catalogue[master_id], slot, character) and not add(slot, master_id) then
+			if
+				character.inventory[slot] == nil
+				and not contains(WEAPON_SLOTS, slot)
+				and fits(catalogue[master_id], slot, character)
+				and not add(slot, master_id)
+			then
 				return nil, "id unavailable"
 			end
 		end
@@ -350,18 +534,28 @@ function Creation.new(require, new_id)
 		for _, slot in ipairs(WEAPON_SLOTS) do
 			local starter
 			for _, master_id in ipairs(rules.level_one) do
-				if not starter and fits(catalogue[master_id], slot, character) then starter = master_id end
+				if not starter and fits(catalogue[master_id], slot, character) then
+					starter = master_id
+				end
 			end
 			local names = starter and stat_names(catalogue[starter].weapon_template)
-			if not names then return nil, "no starter weapon" end
+			if not names then
+				return nil, "no starter weapon"
+			end
 			local overrides = copy(STARTER)
 			overrides.base_stats = {}
-			for index, stat in ipairs(names) do overrides.base_stats[index] = { name = stat, value = STAT_TOTAL / #names } end
-			if not add(slot, starter, overrides) then return nil, "id unavailable" end
+			for index, stat in ipairs(names) do
+				overrides.base_stats[index] = { name = stat, value = STAT_TOTAL / #names }
+			end
+			if not add(slot, starter, overrides) then
+				return nil, "id unavailable"
+			end
 		end
 		local entry = { character = character, gear = gear }
 		local ok, issue = Creation.check(id, entry, catalogue)
-		if not ok then return nil, "built operative invalid (" .. issue .. ")" end
+		if not ok then
+			return nil, "built operative invalid (" .. issue .. ")"
+		end
 		return entry
 	end
 

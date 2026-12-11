@@ -18,18 +18,18 @@ import sys
 if sys.version_info < (3, 11):
     sys.exit("FullSolo needs Python 3.11 or newer")
 
-import argparse  # noqa: E402
-from datetime import datetime  # noqa: E402
-import hashlib  # noqa: E402
-import json  # noqa: E402
-import os  # noqa: E402
-from pathlib import Path  # noqa: E402
-import re  # noqa: E402
-import shutil  # noqa: E402
-import subprocess  # noqa: E402
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
 
-from extract_local_data import LOCAL, REPOSITORY, extract  # noqa: E402
-from resync import merge_game_data, report_unavailable  # noqa: E402
+from extract_local_data import LOCAL, REPOSITORY, extract
+from resync import merge_game_data, report_unavailable
 
 GAME_FOLDER = "Warhammer 40,000 DARKTIDE"
 LOAD_ORDER = "mod_load_order.txt"
@@ -49,13 +49,31 @@ CAPTURE_MARKER = "FULLSOLO_CAPTURE"
 INSTALLED_BUILD = "STEAM_BUILDID"
 # Router.required (FullSoloOffline router.lua:10-16): the adapter refuses to start without these entries.
 REQUIRED = (
-    "authentication", "selected_character", "account", "account_core", "account_legal", "account_migrations",
-    "characters", "progression", "master_items_metadata", "master_items_download", "game_settings",
-    "session_settings", "version_status", "crafting_costs", "crafting_trait_costs", "crafting_mastery_settings",
-    "havoc_settings", "account_traits", "stats", "commendations",
+    "authentication",
+    "selected_character",
+    "account",
+    "account_core",
+    "account_legal",
+    "account_migrations",
+    "characters",
+    "progression",
+    "master_items_metadata",
+    "master_items_download",
+    "game_settings",
+    "session_settings",
+    "version_status",
+    "crafting_costs",
+    "crafting_trait_costs",
+    "crafting_mastery_settings",
+    "havoc_settings",
+    "account_traits",
+    "stats",
+    "commendations",
 )
-RECORD_AGAIN = ("run online (Play online), start Darktide, wait a few seconds once the operative selection has "
-                "loaded and quit through the game menu, then run offline (Play offline) again")
+RECORD_AGAIN = (
+    "run online (Play online), start Darktide, wait a few seconds once the operative selection has "
+    "loaded and quit through the game menu, then run offline (Play offline) again"
+)
 # dtkit-patch makes the bundle database load this bundle of Darktide Mod Loader, and a game update replaces the
 # database without it (https://github.com/manshanko/dtkit-patch).
 MOD_LOADER_BUNDLE = b"9ba626afa44a3aa3.patch_999"
@@ -81,8 +99,11 @@ def steam_roots() -> list[Path]:
             pass  # No registry entry: the default folder above is the only guess.
         return roots
     home = Path.home()
-    return [home / ".local/share/Steam", home / ".steam/steam",
-            home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+    return [
+        home / ".local/share/Steam",
+        home / ".steam/steam",
+        home / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    ]
 
 
 def find_game(roots: list[Path]) -> Path | None:
@@ -106,12 +127,14 @@ def mods_dir(game: Path | None) -> Path:
     if game is None:
         game = find_game(steam_roots())
         if game is None:
-            raise SetupError("Darktide not found in the Steam libraries: pass --game with its folder or set "
-                              "DARKTIDE_DIR")
+            raise SetupError(
+                "Darktide not found in the Steam libraries: pass --game with its folder or set DARKTIDE_DIR"
+            )
     mods = game / "mods"
     if not (mods / "dmf").is_dir() or not (mods / LOAD_ORDER).is_file():
-        raise SetupError(f"{mods} has no dmf folder or {LOAD_ORDER}: install Darktide Mod Loader and "
-                         "Darktide Mod Framework first")
+        raise SetupError(
+            f"{mods} has no dmf folder or {LOAD_ORDER}: install Darktide Mod Loader and Darktide Mod Framework first"
+        )
     return mods
 
 
@@ -174,8 +197,10 @@ def check_save(mods: Path, manifest: dict | None) -> bool:
         raise SetupError(f"{save} exists without the FullSolo marker: move it aside")
     bindings = {read_json(save / name)["capture_sha256"] for name in SLOTS if (save / name).is_file()}
     if bindings and (manifest is None or bindings != {manifest["capture_sha256"]}):
-        raise SetupError(f"the save in {save} belongs to offline data that is not installed: restore that "
-                         "data or run build --new-save, which keeps the old save in a dated folder")
+        raise SetupError(
+            f"the save in {save} belongs to offline data that is not installed: restore that "
+            "data or run build --new-save, which keeps the old save in a dated folder"
+        )
     return bool(bindings)
 
 
@@ -206,11 +231,15 @@ def switch_mods_on(game: Path) -> None:
         return
     patcher = game / "tools" / ("dtkit-patch.exe" if sys.platform == "win32" else "dtkit-patch")
     if not patcher.is_file():
-        fix = ("reinstall Darktide Mod Loader" if sys.platform == "win32" else
-               "put the Linux dtkit-patch from https://github.com/manshanko/dtkit-patch/releases there")
+        fix = (
+            "reinstall Darktide Mod Loader"
+            if sys.platform == "win32"
+            else "put the Linux dtkit-patch from https://github.com/manshanko/dtkit-patch/releases there"
+        )
         raise SetupError(f"a game update switched mods off, and {patcher} is missing: {fix}")
-    result = subprocess.run([str(patcher), "--patch", str(game / "bundle")],
-                            check=False, capture_output=True, text=True)
+    result = subprocess.run(
+        [str(patcher), "--patch", str(game / "bundle")], check=False, capture_output=True, text=True
+    )
     if result.returncode != 0 or not mods_switched_on(game):
         raise SetupError(f"{patcher.name} could not switch mods on: {(result.stdout + result.stderr).strip()}")
     print(f"A game update had switched mods off; {patcher.name} switched them on again")
@@ -282,8 +311,11 @@ def needs_capture(mods: Path, build_id: str | None) -> bool:
     """No offline data, no record of its Steam build, a known build id that differs from the record, or a
     recording that offline could not use yet (its marker stays)."""
     recorded = mods / "FullSoloOffline" / INSTALLED_BUILD
-    if installed_manifest(mods) is None or not recorded.is_file() \
-            or (mods / "FullSoloProbe" / CAPTURE_MARKER).is_file():
+    if (
+        installed_manifest(mods) is None
+        or not recorded.is_file()
+        or (mods / "FullSoloProbe" / CAPTURE_MARKER).is_file()
+    ):
         return True
     return build_id is not None and build_id != recorded.read_text(encoding="utf-8").strip()
 
@@ -295,8 +327,10 @@ def online(mods: Path) -> None:
         install_mod(mods, "FullSoloProbe")
         marker.write_text(build_id or "", encoding="utf-8")
         set_load_order(mods, ["FullSoloProbe"])
-        print("The next start records your account data for offline play. Start Darktide from Steam while online, "
-              "wait a few seconds once the operative selection has loaded, then quit through the game menu.")
+        print(
+            "The next start records your account data for offline play. Start Darktide from Steam while online, "
+            "wait a few seconds once the operative selection has loaded, then quit through the game menu."
+        )
         print("Next: run offline (Play offline)")
         return
     marker.unlink(missing_ok=True)
@@ -325,12 +359,15 @@ def offline(mods: Path) -> None:
             name = source.name if source else "The recording"
             if manifest is None:
                 raise SetupError(f"{name} is unusable ({error}): " + RECORD_AGAIN) from error
-            print(f"Warning: {name} is unusable ({error}). Keeping the offline data from {data_source(manifest)}. "
-                  "The next online (Play online) records again.")
+            print(
+                f"Warning: {name} is unusable ({error}). Keeping the offline data from {data_source(manifest)}. "
+                "The next online (Play online) records again."
+            )
             install_mod(mods, "FullSoloOffline")
         else:
-            (mods / "FullSoloOffline" / INSTALLED_BUILD).write_text(marker.read_text(encoding="utf-8"),
-                                                                     encoding="utf-8")
+            (mods / "FullSoloOffline" / INSTALLED_BUILD).write_text(
+                marker.read_text(encoding="utf-8"), encoding="utf-8"
+            )
             marker.unlink()
             manifest = installed_manifest(mods)
     elif manifest is None:
@@ -345,16 +382,17 @@ def offline(mods: Path) -> None:
         (save / MARKER).write_text(MARKER_CONTENT, encoding="utf-8")
         print(f"Created the local save in {save}")
     set_load_order(mods, ["FullSoloOffline", "SoloPlay"])
-    print("Next: start Darktide from Steam; Steam itself must be online. Run online (Play online) before playing "
-          "online again.")
+    print(
+        "Next: start Darktide from Steam; Steam itself must be online. Run online (Play online) before playing "
+        "online again."
+    )
 
 
 def status(mods: Path) -> None:
     """Prints what the next start of Darktide does and the step to take before it."""
     game = mods.parent
     switched_on = mods_switched_on(game)
-    order = [line.strip() for line in (mods / LOAD_ORDER).read_text(encoding="utf-8").splitlines()
-             if is_mod_line(line)]
+    order = [line.strip() for line in (mods / LOAD_ORDER).read_text(encoding="utf-8").splitlines() if is_mod_line(line)]
     marker = mods / "FullSoloProbe" / CAPTURE_MARKER
     manifest = installed_manifest(mods)
     recorded = mods / "FullSoloOffline" / INSTALLED_BUILD
@@ -369,12 +407,16 @@ def status(mods: Path) -> None:
     else:
         mode = "online"
     if not switched_on:
-        step = ("run offline (Play offline)" if mode == "offline" else "run online (Play online)") + \
-            ", which switches mods on again"
+        step = (
+            "run offline (Play offline)" if mode == "offline" else "run online (Play online)"
+        ) + ", which switches mods on again"
     elif marker.is_file():
-        step = ("run offline (Play offline)" if newest_capture(mods, marker.stat().st_mtime) else
-                "start Darktide from Steam while online, wait a few seconds once the operative selection has "
-                "loaded and quit through the game menu, then run offline (Play offline)")
+        step = (
+            "run offline (Play offline)"
+            if newest_capture(mods, marker.stat().st_mtime)
+            else "start Darktide from Steam while online, wait a few seconds once the operative selection has "
+            "loaded and quit through the game menu, then run offline (Play offline)"
+        )
     elif manifest is None:
         step = "run online (Play online) to record your account for offline play"
     elif mode == "online":
@@ -388,8 +430,10 @@ def status(mods: Path) -> None:
     print("Mods: " + ("on" if switched_on else "off, since a game update switched them off"))
     print(f"Next start: {mode}")
     if manifest:
-        print(f"Offline data: from {data_source(manifest)}, recorded on game build {recorded_build or 'unknown'}; "
-              f"the installed game is build {build_id or 'unknown'}")
+        print(
+            f"Offline data: from {data_source(manifest)}, recorded on game build {recorded_build or 'unknown'}; "
+            f"the installed game is build {build_id or 'unknown'}"
+        )
     else:
         print("Offline data: none yet")
     if slots:
@@ -410,8 +454,9 @@ def main() -> int:
     commands.add_parser("offline", parents=[common], help="play offline from the next start")
     building = commands.add_parser("build", parents=[common], help="build and install the offline data")
     building.add_argument("--capture", type=Path, help="capture file (default: the newest in mods/FullSoloProbe)")
-    building.add_argument("--new-save", action="store_true",
-                          help="start a new save; the old one moves to a dated folder")
+    building.add_argument(
+        "--new-save", action="store_true", help="start a new save; the old one moves to a dated folder"
+    )
     args = parser.parse_args()
     try:
         mods = mods_dir(getattr(args, "game", None))

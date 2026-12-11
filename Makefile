@@ -1,27 +1,47 @@
 PROBE_FILES := $(shell find mods/FullSoloProbe -name '*.lua' -o -name '*.mod')
 OFFLINE_FILES := $(shell find mods/FullSoloOffline -path mods/FullSoloOffline/data -prune -o \( -name '*.lua' -o -name '*.mod' \) -print)
+LUA_FILES := $(filter %.lua,$(PROBE_FILES) $(OFFLINE_FILES)) $(wildcard tests/*.lua)
+SH_FILES := tools/darktide-netblock.sh tools/darktide-launch.sh tools/install-netblock-root.sh tools/fullsolo-run.sh \
+	tests/test_netblock.sh tests/test_run_tools.sh
 OFFLINE_DATA ?= local/data/f16a67477a19
-LUACHECK ?= ../BetterBots/bin/luacheck
+LUACHECK ?= luacheck
+# busted on LuaJIT, the game's Lua: Arch's lua51-busted, else a busted on PATH (CI installs it for LuaJIT).
+BUSTED_LUAJIT := $(firstword $(wildcard /usr/lib/luarocks/rocks-5.1/busted/*/bin/busted))
+BUSTED ?= $(if $(BUSTED_LUAJIT),luajit $(BUSTED_LUAJIT),busted)
 DARKTIDE_SOURCE ?= ../Darktide-Source-Code
 
-.PHONY: check engine-check check-netblock package package-offline package-windows
+.PHONY: format format-check lint lsp-check type test check check-ci engine-check check-netblock package \
+	package-offline package-windows
 
-# Parse-only check with the game's Lua dialect, luacheck (default: the sibling BetterBots wrapper), shellcheck, the redaction, router, stores, save, crafting, rewards, penances, extractor, records and re-sync tests, then engine-check.
-check:
+format:
+	stylua $(LUA_FILES)
+	uv run ruff format .
+
+format-check:
+	stylua --check $(LUA_FILES)
+	uv run ruff format --check .
+
+# The mods parse as LuaJIT, the game's Lua, before luacheck, ruff and shellcheck.
+lint:
 	@for f in $(PROBE_FILES) $(OFFLINE_FILES); do luajit -bl "$$f" >/dev/null || exit 1; done
-	$(LUACHECK) --config .luacheckrc $(filter %.lua,$(PROBE_FILES) $(OFFLINE_FILES)) tests/capture_redaction.lua tests/offline_router.lua tests/offline_stores.lua tests/offline_save.lua tests/offline_crafting.lua tests/offline_rewards.lua tests/offline_penances.lua tests/offline_missions.lua tests/offline_havoc.lua tests/offline_clients.lua
-	shellcheck tools/darktide-netblock.sh tools/darktide-launch.sh tools/install-netblock-root.sh tools/fullsolo-run.sh tests/test_netblock.sh tests/test_run_tools.sh
-	luajit tests/capture_redaction.lua
-	luajit tests/offline_router.lua
-	luajit tests/offline_stores.lua
-	luajit tests/offline_save.lua
-	luajit tests/offline_crafting.lua
-	luajit tests/offline_rewards.lua
-	luajit tests/offline_penances.lua
-	luajit tests/offline_missions.lua
-	luajit tests/offline_havoc.lua
-	python3 -m unittest tests/test_extract_local_data.py tests/test_records.py tests/test_resync.py tests/test_fullsolo.py tests/test_engine_check.py
-	@$(MAKE) --no-print-directory engine-check
+	$(LUACHECK) $(LUA_FILES)
+	uv run ruff check .
+	shellcheck $(SH_FILES)
+
+lsp-check:
+	@mkdir -p build/luals-log
+	lua-language-server --configpath=.luarc.json --check=. --check_format=pretty --logpath=build/luals-log
+
+type:
+	uv run pyright
+
+test:
+	$(BUSTED)
+	uv run pytest
+
+check: format lint lsp-check type test engine-check
+
+check-ci: format-check lint lsp-check type test engine-check
 
 # Engine contracts against the decompiled source in DARKTIDE_SOURCE: hook targets, module paths and the reviewed
 # request inventory (tools/engine_check.py), then the game's own backend clients driven through the router.

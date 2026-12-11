@@ -4,12 +4,11 @@
 import argparse
 import hashlib
 import json
-from datetime import datetime, timezone
-from pathlib import Path
 import re
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import SplitResult, parse_qs, urlsplit
-
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCAL = REPOSITORY / "local"
@@ -116,15 +115,17 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
         return None
     if not isinstance(value, dict):
         return None
+    status = value.get("status")
     if "body" not in value:
         # tracks.lua:23-29: a track the account has no state in answers GET
         # /data/<account>/trackstate/<id>?errorOnEmpty=false with 204 and no body, which the game
         # reads as no state. An empty body reads the same; other bodiless responses are skipped.
-        if value.get("status") != 204 or UUID.sub("<id>", urlsplit(record.get("path", "")).path) \
-                != "/data/<id>/trackstate/<id>":
+        if (
+            value.get("status") != 204
+            or UUID.sub("<id>", urlsplit(record.get("path", "")).path) != "/data/<id>/trackstate/<id>"
+        ):
             return None
         value = dict(value, body={})
-    status = value.get("status")
     if status is not None and not 200 <= int(status) < 300:
         return None
     url = urlsplit(record.get("path", ""))
@@ -204,16 +205,18 @@ def extract(capture: Path, out: Path) -> None:
             previous = selected.get(entry)
             if previous is None or record["seq"] > previous["seq"]:
                 selected[entry] = {
-                    "seq": record["seq"], "kind": record["kind"],
-                    "label": record["label"], "key": key, "value": value,
+                    "seq": record["seq"],
+                    "kind": record["kind"],
+                    "label": record["label"],
+                    "key": key,
+                    "value": value,
                 }
                 if record["kind"] == "http":
                     # BackendManager.update resolves value directly (backend_manager.lua:110-113).
                     # Consumers read status/body; latency is exposed too. Never export headers.
                     response = record["data"]["value"]
                     selected[entry]["envelope"] = {
-                        field: response[field] for field in ("status", "response_time")
-                        if field in response
+                        field: response[field] for field in ("status", "response_time") if field in response
                     }
                     selected[entry]["request_path"] = record["path"]
                 if entry == "version_status":
@@ -229,9 +232,7 @@ def extract(capture: Path, out: Path) -> None:
     for entry, source in sorted(selected.items()):
         filename = entry + ".json"
         local_path(destination / filename)
-        files[filename] = {
-            key: source[key] for key in ("seq", "kind", "label", "key")
-        }
+        files[filename] = {key: source[key] for key in ("seq", "kind", "label", "key")}
         files[filename]["redacted_fields"] = redacted_paths(source["value"], entry)
         if source["kind"] == "http":
             redacted_paths(source["request_path"], entry)
@@ -242,7 +243,7 @@ def extract(capture: Path, out: Path) -> None:
     manifest = {
         "source_capture": capture.name,
         "capture_sha256": sha256,
-        "extracted_at": datetime.now(timezone.utc).isoformat(),
+        "extracted_at": datetime.now(UTC).isoformat(),
         "game_version": game_version,
         "records_read": records,
         "files": files,

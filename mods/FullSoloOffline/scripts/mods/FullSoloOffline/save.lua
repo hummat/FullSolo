@@ -12,18 +12,26 @@ local OTHER = { a = "b", b = "a" }
 local VERSION = 1
 
 local function deep_copy(value)
-	if type(value) ~= "table" then return value end
+	if type(value) ~= "table" then
+		return value
+	end
 	local copy = {}
-	for key, item in pairs(value) do copy[key] = deep_copy(item) end
+	for key, item in pairs(value) do
+		copy[key] = deep_copy(item)
+	end
 	return copy
 end
 
 local function read_file(io, path)
 	local file = io.open(path, "rb")
-	if not file then return nil end
+	if not file then
+		return nil
+	end
 	local ok, bytes = pcall(file.read, file, "*a")
 	pcall(file.close, file)
-	if not ok or type(bytes) ~= "string" then return false end
+	if not ok or type(bytes) ~= "string" then
+		return false
+	end
 	return bytes
 end
 
@@ -36,25 +44,46 @@ end
 -- and returns that number, or nil and a reason that refuses the save.
 local function load_slot(io, json, path, binding, validate_state, migrate_state)
 	local bytes = read_file(io, path)
-	if bytes == nil then return "absent" end
-	if not bytes then return "damaged" end
-	local ok, slot = pcall(json.decode, bytes)
-	if not ok or type(slot) ~= "table" then return "damaged" end
-	if type(slot.version) == "number" and slot.version ~= VERSION then return "refused", "unsupported slot version" end
-	if slot.version ~= VERSION or not is_generation(slot.generation) or type(slot.capture_sha256) ~= "string"
-		or type(slot.account_sub) ~= "string" or type(slot.state) ~= "table" then
+	if bytes == nil then
+		return "absent"
+	end
+	if not bytes then
 		return "damaged"
 	end
-	if slot.capture_sha256 ~= binding.capture_sha256 then return "refused", "binding mismatch (capture)" end
-	if slot.account_sub ~= binding.account_sub then return "refused", "binding mismatch (account)" end
+	local ok, slot = pcall(json.decode, bytes)
+	if not ok or type(slot) ~= "table" then
+		return "damaged"
+	end
+	if type(slot.version) == "number" and slot.version ~= VERSION then
+		return "refused", "unsupported slot version"
+	end
+	if
+		slot.version ~= VERSION
+		or not is_generation(slot.generation)
+		or type(slot.capture_sha256) ~= "string"
+		or type(slot.account_sub) ~= "string"
+		or type(slot.state) ~= "table"
+	then
+		return "damaged"
+	end
+	if slot.capture_sha256 ~= binding.capture_sha256 then
+		return "refused", "binding mismatch (capture)"
+	end
+	if slot.account_sub ~= binding.account_sub then
+		return "refused", "binding mismatch (account)"
+	end
 	local migrated = 0
 	if migrate_state then
 		local count, problem = migrate_state(slot.state)
-		if not count then return "refused", problem end
+		if not count then
+			return "refused", problem
+		end
 		migrated = count
 	end
 	local valid = validate_state(slot.state)
-	if not valid then return "damaged" end
+	if not valid then
+		return "damaged"
+	end
 	return "valid", slot, migrated
 end
 
@@ -67,23 +96,39 @@ function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
 		return nil, reason
 	end
 	local store = setmetatable({
-		_io = io, _json = json, _dir = dir, _binding = binding, _validate = validate_state, _log = log,
-		enabled = false, generation = 0, state = {}, _target = "a",
+		_io = io,
+		_json = json,
+		_dir = dir,
+		_binding = binding,
+		_validate = validate_state,
+		_log = log,
+		enabled = false,
+		generation = 0,
+		state = {},
+		_target = "a",
 	}, Store)
 	local marker = read_file(io, dir .. MARKER)
 	if marker == nil then
 		log("SAVE disabled (no marker)")
 		return store
 	end
-	if not marker or marker:gsub("%s+$", "") ~= MARKER_CONTENT then return refuse("marker unreadable or unexpected") end
-	if type(binding) ~= "table" or type(binding.capture_sha256) ~= "string" or type(binding.account_sub) ~= "string" then
+	if not marker or marker:gsub("%s+$", "") ~= MARKER_CONTENT then
+		return refuse("marker unreadable or unexpected")
+	end
+	if
+		type(binding) ~= "table"
+		or type(binding.capture_sha256) ~= "string"
+		or type(binding.account_sub) ~= "string"
+	then
 		return refuse("binding unavailable")
 	end
 
 	local status, slots, migrated = {}, {}, {}
 	for name, file in pairs(SLOTS) do
 		local result, detail, count = load_slot(io, json, dir .. file, binding, validate_state, migrate_state)
-		if result == "refused" then return refuse(detail .. " in slot " .. name) end
+		if result == "refused" then
+			return refuse(detail .. " in slot " .. name)
+		end
 		status[name], slots[name], migrated[name] = result, detail, count
 	end
 	store.enabled = true
@@ -93,7 +138,9 @@ function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
 	end
 	local newest
 	if status.a == "valid" and status.b == "valid" then
-		if slots.a.generation == slots.b.generation then return refuse("both slots hold the same generation") end
+		if slots.a.generation == slots.b.generation then
+			return refuse("both slots hold the same generation")
+		end
 		newest = slots.a.generation > slots.b.generation and "a" or "b"
 	elseif status.a == "valid" then
 		newest = "a"
@@ -104,29 +151,43 @@ function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
 		return refuse("no valid slot")
 	end
 	local other = OTHER[newest]
-	if status[other] == "damaged" then log("SAVE slot " .. other .. " damaged; using " .. newest) end
+	if status[other] == "damaged" then
+		log("SAVE slot " .. other .. " damaged; using " .. newest)
+	end
 	store.generation, store.state, store._target = slots[newest].generation, slots[newest].state, other
 	log("SAVE loaded generation=" .. store.generation)
 	-- The rewritten ids reach the slots with the next write.
-	if migrated[newest] > 0 then log("SAVE migrated gear ids n=" .. migrated[newest]) end
+	if migrated[newest] > 0 then
+		log("SAVE migrated gear ids n=" .. migrated[newest])
+	end
 	return store
 end
 
 -- Writes bytes to path and reads them back; returns true or false, reason (no ids).
 local function write_verified(io, path, bytes)
 	local file = io.open(path, "wb")
-	if not file then return false, "open failed" end
+	if not file then
+		return false, "open failed"
+	end
 	local ok, written = pcall(file.write, file, bytes)
 	local closed_ok, closed = pcall(file.close, file)
-	if not ok or not written then return false, "write failed" end
-	if not closed_ok or not closed then return false, "close failed" end
+	if not ok or not written then
+		return false, "write failed"
+	end
+	if not closed_ok or not closed then
+		return false, "close failed"
+	end
 	local back = read_file(io, path)
-	if back ~= bytes then return false, "read-back mismatch" end
+	if back ~= bytes then
+		return false, "read-back mismatch"
+	end
 	return true
 end
 
 function Store:commit(mutate)
-	if not self.enabled then return false, "save disabled" end
+	if not self.enabled then
+		return false, "save disabled"
+	end
 	local log = self._log
 	local copy = deep_copy(self.state)
 	local ok, err = pcall(mutate, copy)
@@ -141,8 +202,11 @@ function Store:commit(mutate)
 	end
 	local generation = self.generation + 1
 	local encoded, bytes = pcall(self._json.encode, {
-		version = VERSION, generation = generation, capture_sha256 = self._binding.capture_sha256,
-		account_sub = self._binding.account_sub, state = copy,
+		version = VERSION,
+		generation = generation,
+		capture_sha256 = self._binding.capture_sha256,
+		account_sub = self._binding.account_sub,
+		state = copy,
 	})
 	if not encoded or type(bytes) ~= "string" then
 		log("SAVE write failed (encode failed)")

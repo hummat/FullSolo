@@ -1,18 +1,13 @@
 """Boundary tests: the extractor writes only under local/ and refuses credential-like values."""
 
-import importlib.util
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
-SPEC = importlib.util.spec_from_file_location(
-    "extract_local_data", Path(__file__).resolve().parents[1] / "tools" / "extract_local_data.py")
-assert SPEC is not None and SPEC.loader is not None
-extractor = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(extractor)
+import extract_local_data as extractor
 
 ACCOUNT_PATH = "/data/00000000-0000-0000-0000-000000000000/account"
 CHARACTERS_PATH = "/data/00000000-0000-0000-0000-000000000000/characters/"
@@ -21,19 +16,29 @@ SECOND = "2222aaaa-2222-2222-2222-222222222222"
 
 
 def capture_line(body: object) -> str:
-    return json.dumps({
-        "seq": 1, "kind": "http", "label": "BackendManager.title_request",
-        "path": ACCOUNT_PATH, "method": "GET",
-        "data": {"ok": True, "value": {"status": 200, "body": body}},
-    })
+    return json.dumps(
+        {
+            "seq": 1,
+            "kind": "http",
+            "label": "BackendManager.title_request",
+            "path": ACCOUNT_PATH,
+            "method": "GET",
+            "data": {"ok": True, "value": {"status": 200, "body": body}},
+        }
+    )
 
 
 def http_record(seq: int, path: str, body: object, method: str = "GET", status: int = 200) -> str:
-    return json.dumps({
-        "seq": seq, "kind": "http", "label": "BackendManager.title_request",
-        "path": path, "method": method,
-        "data": {"ok": True, "value": {"status": status, "body": body}},
-    })
+    return json.dumps(
+        {
+            "seq": seq,
+            "kind": "http",
+            "label": "BackendManager.title_request",
+            "path": path,
+            "method": method,
+            "data": {"ok": True, "value": {"status": status, "body": body}},
+        }
+    )
 
 
 class ExtractorBoundary(unittest.TestCase):
@@ -58,10 +63,12 @@ class ExtractorBoundary(unittest.TestCase):
     def test_preserves_safe_envelope_and_exact_query_not_headers(self):
         record = json.loads(capture_line({"characterSlots": 5}))
         record["path"] += "?limit=2&page=next"
-        record["data"]["value"].update({
-            "response_time": 0.125,
-            "headers": {"Authorization": "Bearer never-export"},
-        })
+        record["data"]["value"].update(
+            {
+                "response_time": 0.125,
+                "headers": {"Authorization": "Bearer never-export"},
+            }
+        )
         capture = self.outside / "capture.jsonl"
         capture.write_text(json.dumps(record) + "\n", encoding="utf-8")
         extractor.extract(capture, self.local / "out")
@@ -158,7 +165,8 @@ class ExtractorBoundary(unittest.TestCase):
                 lines.append(http_record(seq, CHARACTERS_PATH + character + suffix, {"tag": character + suffix}))
         folder, files = self.extract_records(*lines)
         expected = {"campaigns.json"} | {
-            f"{entry}.{character}.json" for entry in suffixes.values() for character in (FIRST, SECOND)}
+            f"{entry}.{character}.json" for entry in suffixes.values() for character in (FIRST, SECOND)
+        }
         self.assertEqual(set(files), expected)
         self.assertEqual(files["campaigns.json"]["request_path"], "/data/campaigns")
         for character in (FIRST, SECOND):
@@ -179,10 +187,19 @@ class ExtractorBoundary(unittest.TestCase):
             f"track_state_{track.lower()}.json": f"{account}/trackstate/{track}?errorOnEmpty=false",
         }
         empty = "4444dddd-4444-4444-4444-444444444444"
-        bodiless = [json.dumps({
-            "seq": seq, "kind": "http", "label": "BackendManager.title_request", "path": path, "method": "GET",
-            "data": {"ok": True, "value": {"status": 204}},
-        }) for seq, path in ((10, f"{account}/trackstate/{empty}?errorOnEmpty=false"), (11, "/tracks/" + empty))]
+        bodiless = [
+            json.dumps(
+                {
+                    "seq": seq,
+                    "kind": "http",
+                    "label": "BackendManager.title_request",
+                    "path": path,
+                    "method": "GET",
+                    "data": {"ok": True, "value": {"status": 204}},
+                }
+            )
+            for seq, path in ((10, f"{account}/trackstate/{empty}?errorOnEmpty=false"), (11, "/tracks/" + empty))
+        ]
         folder, files = self.extract_records(
             *(http_record(seq, path, {"tag": name}) for seq, (name, path) in enumerate(paths.items(), 1)),
             http_record(9, f"{account}/tracks/{track}/tiers/1", {}, method="POST"),
@@ -202,8 +219,10 @@ class ExtractorBoundary(unittest.TestCase):
     def test_keeps_newest_synced_hub_circumstance(self):
         # FullSoloProbe records the circumstance the hub server syncs (mechanism_hub.lua:399-409).
         def sync(seq: int, data: object) -> str:
-            return json.dumps({"seq": seq, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub",
-                               "data": data})
+            return json.dumps(
+                {"seq": seq, "kind": "sync", "label": "MechanismHub.rpc_sync_mechanism_data_hub", "data": data}
+            )
+
         folder, files = self.extract_records(
             sync(1, {"circumstance_name": "default"}),
             http_record(2, ACCOUNT_PATH, {"characterSlots": 5}),
@@ -214,7 +233,9 @@ class ExtractorBoundary(unittest.TestCase):
         self.assertEqual(sorted(files), ["account.json", "hub_circumstance.json"])
         self.assertEqual(files["hub_circumstance.json"]["kind"], "sync")
         self.assertEqual(files["hub_circumstance.json"]["seq"], 3)
-        self.assertEqual(json.loads((folder / "hub_circumstance.json").read_text()), {"circumstance_name": "hub_skulls"})
+        self.assertEqual(
+            json.loads((folder / "hub_circumstance.json").read_text()), {"circumstance_name": "hub_skulls"}
+        )
 
     def test_capture_without_hub_sync_extracts_without_hub_circumstance(self):
         _, files = self.extract_records(http_record(1, ACCOUNT_PATH, {"characterSlots": 5}))
@@ -233,7 +254,9 @@ class ExtractorBoundary(unittest.TestCase):
             http_record(7, account + "/havoc/eligible", {"eligible": False}),
             http_record(8, account + "/havoc/sync", {"rewards": []}, method="POST"),
         )
-        self.assertEqual(sorted(files), ["havoc_latest.json", "havoc_orders.json", "havoc_status.json", "havoc_summary.json"])
+        self.assertEqual(
+            sorted(files), ["havoc_latest.json", "havoc_orders.json", "havoc_status.json", "havoc_summary.json"]
+        )
         self.assertEqual(files["havoc_status.json"]["request_path"], account + "/havoc/status/2026W19")
         self.assertEqual(json.loads((folder / "havoc_status.json").read_text()), {"tag": "status"})
         self.assertEqual(json.loads((folder / "havoc_orders.json").read_text()), {"orders": []})

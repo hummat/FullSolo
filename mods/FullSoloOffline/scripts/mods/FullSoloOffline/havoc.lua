@@ -14,17 +14,30 @@ local Havoc = {}
 
 local MISSION_TEMPLATES = "scripts/settings/mission/mission_templates"
 local CIRCUMSTANCE_TEMPLATES = "scripts/settings/circumstance/circumstance_templates"
-local UUID = "^" .. string.rep("%x", 8) .. "%-" .. string.rep("%x", 4) .. "%-" .. string.rep("%x", 4) .. "%-"
-	.. string.rep("%x", 4) .. "%-" .. string.rep("%x", 12) .. "$"
+local UUID = "^"
+	.. string.rep("%x", 8)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 4)
+	.. "%-"
+	.. string.rep("%x", 12)
+	.. "$"
 -- havoc_service.lua:142,162,195-198: the account's core data stores the index into
 -- HAVOC_UNLOCK_STATUS {"locked", "awaiting_maelstrom_completion", "unlocked"} minus one.
 Havoc.UNLOCKED = 2
 local WEEK_S = 604800
 
 local function copy(value)
-	if type(value) ~= "table" then return value end
+	if type(value) ~= "table" then
+		return value
+	end
 	local result = {}
-	for key, item in pairs(value) do result[key] = copy(item) end
+	for key, item in pairs(value) do
+		result[key] = copy(item)
+	end
 	return result
 end
 
@@ -69,41 +82,76 @@ end
 -- rank; theme; faction; circumstances joined by ":"; modifiers; challenge; resistance. The generator never
 -- writes an empty field (:60-114; havoc_modifier_config.lua has modifiers for every rank). Nil when malformed.
 function Havoc.parse(data)
-	if type(data) ~= "string" then return nil end
+	if type(data) ~= "string" then
+		return nil
+	end
 	local fields = {}
-	for field in (data .. ";"):gmatch("([^;]*);") do fields[#fields + 1] = field end
-	if #fields ~= 8 then return nil end
+	for field in (data .. ";"):gmatch("([^;]*);") do
+		fields[#fields + 1] = field
+	end
+	if #fields ~= 8 then
+		return nil
+	end
 	for _, field in ipairs(fields) do
-		if field == "" then return nil end
+		if field == "" then
+			return nil
+		end
 	end
 	local rank, challenge, resistance = tonumber(fields[2]), tonumber(fields[7]), tonumber(fields[8])
 	if not (fields[1]:match("^[%w_]+$") and whole(rank, 1) and whole(challenge, 1, 5) and whole(resistance, 1, 5)) then
 		return nil
 	end
 	local circumstances = {}
-	for name in fields[5]:gmatch("[^:]+") do circumstances[#circumstances + 1] = name end
-	return { mission = fields[1], rank = rank, theme = fields[3], faction = fields[4], circumstances = circumstances,
-		challenge = challenge, resistance = resistance }
+	for name in fields[5]:gmatch("[^:]+") do
+		circumstances[#circumstances + 1] = name
+	end
+	return {
+		mission = fields[1],
+		rank = rank,
+		theme = fields[3],
+		faction = fields[4],
+		circumstances = circumstances,
+		challenge = challenge,
+		resistance = resistance,
+	}
 end
 
 -- The captured settings' rank system, or nil and a reason.
 function Havoc.rank_system(settings)
 	local system = type(settings) == "table" and settings.rankSystem
-	if type(system) ~= "table" then return nil, "no rank system" end
-	if not (whole(system.maxRank, 1) and whole(system.charges, 1) and whole(system.startingRank, 1, system.maxRank)
-		and whole(system.basePromotionRate, 0) and whole(system.baseDemotionRate, 0)) then
+	if type(system) ~= "table" then
+		return nil, "no rank system"
+	end
+	if
+		not (
+			whole(system.maxRank, 1)
+			and whole(system.charges, 1)
+			and whole(system.startingRank, 1, system.maxRank)
+			and whole(system.basePromotionRate, 0)
+			and whole(system.baseDemotionRate, 0)
+		)
+	then
 		return nil, "rank system invalid"
 	end
 	local gaps = {}
 	local listed = system.gapBasedPromotionRateMultiplier
 	for _, entry in ipairs(type(listed) == "table" and listed or {}) do
-		if type(entry) ~= "table" or not (whole(entry.minGap, 0) and whole(entry.maxGap, 0) and whole(entry.rateMultiplier, 1)) then
+		if
+			type(entry) ~= "table"
+			or not (whole(entry.minGap, 0) and whole(entry.maxGap, 0) and whole(entry.rateMultiplier, 1))
+		then
 			return nil, "gap multiplier invalid"
 		end
 		gaps[#gaps + 1] = { min = entry.minGap, max = entry.maxGap, rate = entry.rateMultiplier }
 	end
-	return { max_rank = system.maxRank, charges = system.charges, starting_rank = system.startingRank,
-		promotion = system.basePromotionRate, demotion = system.baseDemotionRate, gaps = gaps }
+	return {
+		max_rank = system.maxRank,
+		charges = system.charges,
+		starting_rank = system.startingRank,
+		promotion = system.basePromotionRate,
+		demotion = system.baseDemotionRate,
+		gaps = gaps,
+	}
 end
 
 -- The account's online Havoc state as the capture holds it: the bodies of GET orders/type/havoc, summary,
@@ -117,24 +165,31 @@ end
 -- only in its own week. Returns { rank, charges, highest, week, week_rank, source }.
 function Havoc.seed(captured, system)
 	captured = type(captured) == "table" and captured or {}
-	local function body(name) return type(captured[name]) == "table" and captured[name] or {} end
+	local function body(name)
+		return type(captured[name]) == "table" and captured[name] or {}
+	end
 	local function number(value, min)
 		value = tonumber(value)
 		return whole(value, min, system.max_rank) and value or nil
 	end
-	local seed = { rank = system.starting_rank, charges = system.charges, highest = 0, week_rank = 0, source = "startingRank" }
+	local seed =
+		{ rank = system.starting_rank, charges = system.charges, highest = 0, week_rank = 0, source = "startingRank" }
 	local best
 	local orders = body("orders").orders
 	for _, entry in ipairs(type(orders) == "table" and orders or {}) do
 		local rank = type(entry) == "table" and type(entry.data) == "table" and number(entry.data.rank, 1)
-		if rank and (not best or rank > best.rank) then best = { rank = rank, charges = entry.charges } end
+		if rank and (not best or rank > best.rank) then
+			best = { rank = rank, charges = entry.charges }
+		end
 	end
 	local current = body("summary").currentOrder
 	local statuses = { body("latest"), body("status") }
 	if best then
 		seed.rank, seed.source = best.rank, "order"
 		-- An order without charges left gets a full set: FullSolo's rule.
-		if whole(best.charges, 1, system.charges) then seed.charges = best.charges end
+		if whole(best.charges, 1, system.charges) then
+			seed.charges = best.charges
+		end
 	elseif type(current) == "table" and number(current.rank, 1) then
 		seed.rank, seed.source = number(current.rank, 1), "summary"
 	else
@@ -148,7 +203,10 @@ function Havoc.seed(captured, system)
 	end
 	seed.highest = number(body("summary").highestRank, 0) or 0
 	for _, status in ipairs(statuses) do
-		local ranks = type(status.havocStats) == "table" and type(status.havocStats.rank) == "table" and status.havocStats.rank or {}
+		local ranks = type(status.havocStats) == "table"
+				and type(status.havocStats.rank) == "table"
+				and status.havocStats.rank
+			or {}
 		seed.highest = math.max(seed.highest, number(ranks.allTime, 0) or 0)
 		local id = type(status.havocStatus) == "table" and status.havocStatus.id
 		if not seed.week and type(id) == "string" and id:match("^%d%d%d%dW%d%d$") and number(ranks.week, 0) then
@@ -163,9 +221,13 @@ local ORDER_FIELDS = { id = true, rank = true, charges = true, data = true }
 local MISSION_FIELDS = { id = true, start = true }
 local STATE_FIELDS = { order = true, mission = true, highest = true, week = true, week_rank = true }
 local function only(entry, allowed)
-	if type(entry) ~= "table" then return false end
+	if type(entry) ~= "table" then
+		return false
+	end
 	for key in pairs(entry) do
-		if not allowed[key] then return false end
+		if not allowed[key] then
+			return false
+		end
 	end
 	return true
 end
@@ -175,7 +237,9 @@ end
 -- Havoc.seed reads (optional). Nil and a reason without a usable rank system.
 function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	local system, problem = Havoc.rank_system(settings)
-	if not system then return nil, problem end
+	if not system then
+		return nil, problem
+	end
 	local havoc = { system = system, now = now_ms, seed = Havoc.seed(captured, system) }
 	local seed = havoc.seed
 	local function setting(path)
@@ -187,32 +251,56 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- activated mission { id, start } until it ends or is cancelled, the highest rank won, and the week
 	-- and the highest rank won in it. A problem without ids, or nil.
 	function havoc.check(saved)
-		if not only(saved, STATE_FIELDS) then return "wrong-type" end
+		if not only(saved, STATE_FIELDS) then
+			return "wrong-type"
+		end
 		local order = saved.order
-		if not only(order, ORDER_FIELDS) or type(order.id) ~= "string" or not order.id:match(UUID) then return "order wrong-type" end
-		if not whole(order.rank, 1, system.max_rank) or not whole(order.charges, 0, system.charges) then return "order out-of-range" end
+		if not only(order, ORDER_FIELDS) or type(order.id) ~= "string" or not order.id:match(UUID) then
+			return "order wrong-type"
+		end
+		if not whole(order.rank, 1, system.max_rank) or not whole(order.charges, 0, system.charges) then
+			return "order out-of-range"
+		end
 		local parsed = Havoc.parse(order.data)
-		if not parsed or parsed.rank ~= order.rank then return "order data invalid" end
+		if not parsed or parsed.rank ~= order.rank then
+			return "order data invalid"
+		end
 		if saved.mission ~= nil then
 			local mission = saved.mission
-			if not only(mission, MISSION_FIELDS) or type(mission.id) ~= "string" or not mission.id:match(UUID)
-				or mission.id == order.id or type(mission.start) ~= "string" or not mission.start:match("^%d+$") then
+			if
+				not only(mission, MISSION_FIELDS)
+				or type(mission.id) ~= "string"
+				or not mission.id:match(UUID)
+				or mission.id == order.id
+				or type(mission.start) ~= "string"
+				or not mission.start:match("^%d+$")
+			then
 				return "mission wrong-type"
 			end
 		end
-		if not whole(saved.highest, 0, system.max_rank) or not whole(saved.week_rank, 0, saved.highest) then return "ranks out-of-range" end
-		if type(saved.week) ~= "string" or not saved.week:match("^%d%d%d%dW%d%d$") then return "week wrong-type" end
+		if not whole(saved.highest, 0, system.max_rank) or not whole(saved.week_rank, 0, saved.highest) then
+			return "ranks out-of-range"
+		end
+		if type(saved.week) ~= "string" or not saved.week:match("^%d%d%d%dW%d%d$") then
+			return "week wrong-type"
+		end
 	end
 
 	-- A new order at `rank` with every charge, or nil and a reason.
 	local function order(rank)
 		local ok, data = pcall(generate, rank)
 		local parsed = ok and Havoc.parse(data)
-		if not parsed or parsed.rank ~= rank then return nil, "havoc data unavailable" end
+		if not parsed or parsed.rank ~= rank then
+			return nil, "havoc data unavailable"
+		end
 		local templates = setting(MISSION_TEMPLATES)
-		if not (templates and templates[parsed.mission]) then return nil, "unknown havoc mission" end
+		if not (templates and templates[parsed.mission]) then
+			return nil, "unknown havoc mission"
+		end
 		local id = new_id()
-		if type(id) ~= "string" or not id:match(UUID) then return nil, "id unavailable" end
+		if type(id) ~= "string" or not id:match(UUID) then
+			return nil, "id unavailable"
+		end
 		return { id = id, rank = rank, charges = system.charges, data = data }
 	end
 
@@ -221,12 +309,16 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- startingRankAuric's condition is unknown and unused.
 	function havoc.start()
 		local first, issue = order(seed.rank)
-		if not first then return nil, issue end
+		if not first then
+			return nil, issue
+		end
 		first.charges = seed.charges
 		local id = Havoc.week(now_ms())
 		return { order = first, highest = seed.highest, week = id, week_rank = seed.week == id and seed.week_rank or 0 }
 	end
-	function havoc.unlocked(status) return status == Havoc.UNLOCKED end
+	function havoc.unlocked(status)
+		return status == Havoc.UNLOCKED
+	end
 
 	-- The week's best rank (0 in another week; the seed's before the first order) and the current week.
 	local function week_rank(saved)
@@ -241,15 +333,29 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- view parses; the server's own blueprint is uncaptured.
 	function havoc.served_order(saved)
 		local parsed = Havoc.parse(saved.order.data)
+		---@cast parsed -nil -- havoc.check parsed the saved order's data.
 		local circumstances = setting(CIRCUMSTANCE_TEMPLATES) or {}
 		local flags = { ["havoc-rank-" .. saved.order.rank] = true, ["havoc-faction-" .. parsed.faction] = true }
-		if parsed.theme ~= "default" then flags["havoc-theme-" .. parsed.theme] = true end
-		for _, name in ipairs(parsed.circumstances) do
-			if type(circumstances[name]) == "table" and type(circumstances[name].ui) == "table" then flags["havoc-circ-" .. name] = true end
+		if parsed.theme ~= "default" then
+			flags["havoc-theme-" .. parsed.theme] = true
 		end
-		return { id = saved.order.id, charges = saved.order.charges, data = { rank = saved.order.rank },
-			blueprint = { template = { id = parsed.mission }, map = parsed.mission, challenge = parsed.challenge,
-				resistance = parsed.resistance, flags = flags } }
+		for _, name in ipairs(parsed.circumstances) do
+			if type(circumstances[name]) == "table" and type(circumstances[name].ui) == "table" then
+				flags["havoc-circ-" .. name] = true
+			end
+		end
+		return {
+			id = saved.order.id,
+			charges = saved.order.charges,
+			data = { rank = saved.order.rank },
+			blueprint = {
+				template = { id = parsed.mission },
+				map = parsed.mission,
+				challenge = parsed.challenge,
+				resistance = parsed.resistance,
+				flags = flags,
+			},
+		}
 	end
 
 	-- GET latest and status/<week> (backend/havoc.lua:7-47,164-184): the current week, active and not yet
@@ -258,27 +364,54 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- first order.
 	function havoc.status(saved)
 		local week, id, start_s, end_s = week_rank(saved)
-		return { havocStatus = { id = id, start = string.format("%d", start_s), ["end"] = string.format("%d", end_s),
-			rank = saved and saved.order.rank or seed.rank, isActive = true, isRewarded = false },
-			havocStats = { rank = { week = week, allTime = saved and saved.highest or seed.highest, cadence = week } }, rewards = {} }
+		return {
+			havocStatus = {
+				id = id,
+				start = string.format("%d", start_s),
+				["end"] = string.format("%d", end_s),
+				rank = saved and saved.order.rank or seed.rank,
+				isActive = true,
+				isRewarded = false,
+			},
+			havocStats = { rank = { week = week, allTime = saved and saved.highest or seed.highest, cadence = week } },
+			rewards = {},
+		}
 	end
 	-- GET summary (backend/havoc.lua:49-127): FullSolo's cadence is always active.
 	function havoc.summary(saved)
 		local _, _, start_s, end_s = week_rank(saved)
-		local body = { cadenceStatus = { active = true, currentCadence = { startDate = string.format("%d", start_s),
-			endDate = string.format("%d", end_s), nextCadenceStartDate = string.format("%d", end_s) } } }
+		local body = {
+			cadenceStatus = {
+				active = true,
+				currentCadence = {
+					startDate = string.format("%d", start_s),
+					endDate = string.format("%d", end_s),
+					nextCadenceStartDate = string.format("%d", end_s),
+				},
+			},
+		}
 		if saved then
 			local served = havoc.served_order(saved)
 			body.highestRank = saved.highest
-			body.currentOrder = { id = served.id, rank = saved.order.rank, blueprint = { map = served.blueprint.map,
-				challenge = served.blueprint.challenge, resistance = served.blueprint.resistance, flags = served.blueprint.flags } }
+			body.currentOrder = {
+				id = served.id,
+				rank = saved.order.rank,
+				blueprint = {
+					map = served.blueprint.map,
+					challenge = served.blueprint.challenge,
+					resistance = served.blueprint.resistance,
+					flags = served.blueprint.flags,
+				},
+			}
 		end
 		return body
 	end
 	-- GET account/missions (backend/orders.lua:99-117): the activated mission, read by
 	-- havoc_background_view.lua:389-407. No eligibleParticipants: offline the strike team is the player.
 	function havoc.ongoing(saved)
-		if not (saved and saved.mission) then return {} end
+		if not (saved and saved.mission) then
+			return {}
+		end
 		return { { id = saved.mission.id, start = saved.mission.start, depleted = false } }
 	end
 
@@ -286,11 +419,19 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- missions back to the served charges, havoc_background_view.lua:402-403). Returns the next state and the
 	-- mission, or nil and a reason; a held mission gives the reason the view reports (havoc_play_view.lua:525-529).
 	function havoc.activate(saved, order_id)
-		if saved.order.id ~= order_id then return nil, "unknown order" end
-		if saved.mission then return nil, "already_has_ongoing_mission" end
-		if saved.order.charges < 1 then return nil, "no charges" end
+		if saved.order.id ~= order_id then
+			return nil, "unknown order"
+		end
+		if saved.mission then
+			return nil, "already_has_ongoing_mission"
+		end
+		if saved.order.charges < 1 then
+			return nil, "no charges"
+		end
 		local id = new_id()
-		if type(id) ~= "string" or not id:match(UUID) or id == order_id then return nil, "id unavailable" end
+		if type(id) ~= "string" or not id:match(UUID) or id == order_id then
+			return nil, "id unavailable"
+		end
 		local next_state = copy(saved)
 		next_state.order.charges = next_state.order.charges - 1
 		next_state.mission = { id = id, start = string.format("%d", now_ms()) }
@@ -299,7 +440,9 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- DELETE account/missions/<id> (havoc_background_view.lua:136-148): the mission is given up; its charge
 	-- stays spent.
 	function havoc.cancel(saved, mission_id)
-		if not saved.mission or saved.mission.id ~= mission_id then return nil, "unknown mission" end
+		if not saved.mission or saved.mission.id ~= mission_id then
+			return nil, "unknown mission"
+		end
 		local next_state = copy(saved)
 		next_state.mission = nil
 		return next_state
@@ -307,17 +450,24 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	local function demoted(saved, reason)
 		local rank = math.max(system.starting_rank, saved.order.rank - system.demotion)
 		local fresh, issue = order(rank)
-		if not fresh then return nil, issue end
+		if not fresh then
+			return nil, issue
+		end
 		local next_state = copy(saved)
 		next_state.order, next_state.mission = fresh, nil
-		return next_state, "HAVOC " .. reason .. " rank=" .. saved.order.rank .. " -> " .. rank .. " charges=" .. fresh.charges
+		return next_state,
+			"HAVOC " .. reason .. " rank=" .. saved.order.rank .. " -> " .. rank .. " charges=" .. fresh.charges
 	end
 	-- DELETE havoc/orders/<id>: the view revokes an order without charges after a cancel, or one the player
 	-- gives up (havoc_background_view.lua:139-151). FullSolo's rule: losing the order demotes as running out
 	-- of charges does, and a new order follows at once. Not while a mission is activated.
 	function havoc.reject(saved, order_id)
-		if saved.order.id ~= order_id then return nil, "unknown order" end
-		if saved.mission then return nil, "mission activated" end
+		if saved.order.id ~= order_id then
+			return nil, "unknown order"
+		end
+		if saved.mission then
+			return nil, "mission activated"
+		end
 		return demoted(saved, "order revoked")
 	end
 
@@ -329,7 +479,9 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- The one captured status agrees (its order is one rank above the week's best). Returns the next state
 	-- and a log line, or nil and a reason.
 	function havoc.finish(saved, mission_id, won)
-		if not saved.mission or saved.mission.id ~= mission_id then return nil, "not the activated mission" end
+		if not saved.mission or saved.mission.id ~= mission_id then
+			return nil, "not the activated mission"
+		end
 		local rank = saved.order.rank
 		if not won then
 			if saved.order.charges > 0 then
@@ -341,17 +493,22 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 		end
 		local gap, rate = math.max(saved.highest - rank, 0), 1
 		for _, entry in ipairs(system.gaps) do
-			if gap >= entry.min and gap <= entry.max then rate = entry.rate end
+			if gap >= entry.min and gap <= entry.max then
+				rate = entry.rate
+			end
 		end
 		local promoted = math.min(rank + system.promotion * rate, system.max_rank)
 		local fresh, issue = order(promoted)
-		if not fresh then return nil, issue end
+		if not fresh then
+			return nil, issue
+		end
 		local week, id = week_rank(saved)
 		local next_state = copy(saved)
 		next_state.order, next_state.mission = fresh, nil
 		next_state.highest = math.max(saved.highest, rank)
 		next_state.week, next_state.week_rank = id, math.max(week, rank)
-		return next_state, "HAVOC won rank=" .. rank .. " -> " .. promoted .. " charges=" .. fresh.charges .. " gap=" .. gap
+		return next_state,
+			"HAVOC won rank=" .. rank .. " -> " .. promoted .. " charges=" .. fresh.charges .. " gap=" .. gap
 	end
 
 	-- The mechanism context of the activated mission, as SoloPlay builds a havoc context
@@ -359,14 +516,22 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	-- resistance from the data string (utilities/havoc.lua:116-132); circumstances, theme, faction and
 	-- modifiers come from havoc_data itself (game_mode_extension_havoc.lua:12-36; mutator_manager.lua:30-34).
 	function havoc.context(saved, mission_id)
-		if not saved or not saved.mission or saved.mission.id ~= mission_id then return nil end
+		if not saved or not saved.mission or saved.mission.id ~= mission_id then
+			return nil
+		end
 		local parsed = Havoc.parse(saved.order.data)
+		---@cast parsed -nil -- havoc.check parsed the saved order's data.
 		local templates = setting(MISSION_TEMPLATES) or {}
 		local brief = type(templates[parsed.mission]) == "table" and templates[parsed.mission].mission_brief_vo
-		return { mission_name = parsed.mission, challenge = parsed.challenge, resistance = parsed.resistance,
-			circumstance_name = "default", side_mission = "default",
+		return {
+			mission_name = parsed.mission,
+			challenge = parsed.challenge,
+			resistance = parsed.resistance,
+			circumstance_name = "default",
+			side_mission = "default",
 			mission_giver_vo_override = type(brief) == "table" and brief.vo_profile or "sergeant_a",
-			havoc_data = saved.order.data }
+			havoc_data = saved.order.data,
+		}
 	end
 	return havoc
 end

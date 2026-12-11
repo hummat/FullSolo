@@ -10,22 +10,4 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # The revision in darktide-source.json. engine-drift.yml checks the newest one.
-      - name: Checkout pinned decompiled Darktide source
-        uses: hummat/darktide-devkit/.github/actions/darktide-source@main
-
-      - name: Install tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq luajit lua5.4 liblua5.4-dev luarocks shellcheck
-          sudo luarocks --lua-version=5.4 install luacheck
-
-      - name: Run checks
-        run: make check LUACHECK=luacheck
+    uses: hummat/darktide-devkit/.github/workflows/darktide-check.yml@main

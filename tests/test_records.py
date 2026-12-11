@@ -1,17 +1,12 @@
 """Record archive boundaries and the economy summary over synthetic probe records."""
 
-import importlib.util
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
-SPEC = importlib.util.spec_from_file_location(
-    "records", Path(__file__).resolve().parents[1] / "tools" / "records.py")
-assert SPEC is not None and SPEC.loader is not None
-records = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(records)
+import records
 
 ACCOUNT = "00000000-0000-0000-0000-000000000000"
 OTHER_ACCOUNT = "99999999-9999-9999-9999-999999999999"
@@ -20,8 +15,14 @@ GEAR = "22222222-2222-2222-2222-222222222222"
 
 
 def http(seq: int, path: str, body: object, method: str = "GET", request_body: object = None) -> dict:
-    record = {"seq": seq, "kind": "http", "label": "BackendManager.title_request", "path": path,
-              "method": method, "data": {"ok": True, "value": {"status": 200, "body": body}}}
+    record = {
+        "seq": seq,
+        "kind": "http",
+        "label": "BackendManager.title_request",
+        "path": path,
+        "method": method,
+        "data": {"ok": True, "value": {"status": 200, "body": body}},
+    }
     if request_body is not None:
         record["request_body"] = request_body
     return record
@@ -30,37 +31,78 @@ def http(seq: int, path: str, body: object, method: str = "GET", request_body: o
 def participant(account: str, credits: int) -> dict:
     # Shape from dummy_session_report.lua:29-266 and progression_manager.lua:735-917.
     return {
-        "accountId": account, "characterId": CHARACTER,
+        "accountId": account,
+        "characterId": CHARACTER,
         "progression": [
-            {"type": "character", "startXp": 100, "currentXp": 1100, "startLevel": 2, "currentLevel": 3, "id": CHARACTER},
+            {
+                "type": "character",
+                "startXp": 100,
+                "currentXp": 1100,
+                "startLevel": 2,
+                "currentLevel": 3,
+                "id": CHARACTER,
+            },
             {"type": "account", "startXp": 0, "currentXp": 1000, "startLevel": 1, "currentLevel": 1, "id": account},
         ],
         "sessionStatistics": [{"typePath": "mission", "sessionValue": {"name:x|type:1|difficulty:3|win:true": 1}}],
         "rewardCards": [
             {"kind": "xp", "rewards": [{"rewardType": "xp", "amount": 1000, "source": "salary"}]},
-            {"kind": "salary", "rewards": [
-                {"rewardType": "currency", "currency": "credits", "amount": credits},
-                {"rewardType": "currency", "currency": "plasteel", "amount": 10},
-            ]},
-            {"kind": "weaponDrop", "rewards": [{"rewardType": "gear", "gearId": GEAR, "masterId": "content/items/weapons/w",
-                                                "overrides": {"rarity": 3, "itemLevel": 250}}]},
-            {"kind": "levelUp", "target": "character", "level": 3, "rewards": [
-                {"rewardType": "item", "gearId": GEAR, "masterId": "content/items/gear/helmet"}]},
+            {
+                "kind": "salary",
+                "rewards": [
+                    {"rewardType": "currency", "currency": "credits", "amount": credits},
+                    {"rewardType": "currency", "currency": "plasteel", "amount": 10},
+                ],
+            },
+            {
+                "kind": "weaponDrop",
+                "rewards": [
+                    {
+                        "rewardType": "gear",
+                        "gearId": GEAR,
+                        "masterId": "content/items/weapons/w",
+                        "overrides": {"rarity": 3, "itemLevel": 250},
+                    }
+                ],
+            },
+            {
+                "kind": "levelUp",
+                "target": "character",
+                "level": 3,
+                "rewards": [{"rewardType": "item", "gearId": GEAR, "masterId": "content/items/gear/helmet"}],
+            },
         ],
         "characterDetails": {"name": "Synthetic Name", "inventory": {}},
     }
 
 
 def offer(offer_id: str, amount: int) -> dict:
-    return {"offerId": offer_id, "price": {"amount": {"amount": amount, "type": "credits"}},
-            "description": {"id": "content/items/weapons/w", "type": "weapon", "gearId": GEAR,
-                            "overrides": {"rarity": 2, "itemLevel": 90}},
-            "sku": {"internalName": "credit_store_all_weapons", "id": GEAR}}
+    return {
+        "offerId": offer_id,
+        "price": {"amount": {"amount": amount, "type": "credits"}},
+        "description": {
+            "id": "content/items/weapons/w",
+            "type": "weapon",
+            "gearId": GEAR,
+            "overrides": {"rarity": 2, "itemLevel": 90},
+        },
+        "sku": {"internalName": "credit_store_all_weapons", "id": GEAR},
+    }
 
 
 def board_mission(mission_id: str, challenge: int, credits: int) -> dict:
-    return {"id": mission_id, "map": "m", "challenge": challenge, "resistance": challenge, "circumstance": "default",
-            "credits": credits, "xp": credits // 2, "extraRewards": {}, "category": "common", "flags": {}}
+    return {
+        "id": mission_id,
+        "map": "m",
+        "challenge": challenge,
+        "resistance": challenge,
+        "circumstance": "default",
+        "credits": credits,
+        "xp": credits // 2,
+        "extraRewards": {},
+        "category": "common",
+        "flags": {},
+    }
 
 
 class ArchiveBoundary(unittest.TestCase):
@@ -117,28 +159,64 @@ class Summary(unittest.TestCase):
         def wallet(amount: int) -> dict:
             return {"wallets": [{"owner": CHARACTER, "balance": {"type": "credits", "amount": amount}}]}
 
-        crafting_response = {"items": [{"uuid": GEAR, "masterDataInstance": {"id": "content/items/weapons/w",
-                                       "overrides": {"rarity": 3, "itemLevel": 120}}}], "traits": {}}
+        crafting_response = {
+            "items": [
+                {
+                    "uuid": GEAR,
+                    "masterDataInstance": {
+                        "id": "content/items/weapons/w",
+                        "overrides": {"rarity": 3, "itemLevel": 120},
+                    },
+                }
+            ],
+            "traits": {},
+        }
         board = "/mission-board"
         store = f"/store/storefront/credits_store_x?accountId={ACCOUNT}&characterId={CHARACTER}"
         lines = [
             http(1, f"/data/{ACCOUNT}/account", {}),
             http(2, board, {"missions": [board_mission("a", 2, 1000), board_mission("b", 2, 3000)]}),
             http(3, board, {"missions": [board_mission("b", 2, 3000), board_mission("c", 5, 9000)]}),
-            http(4, store, {"name": "credits_store_x", "currentRotationEnd": "100", "rerollsThisRotation": 0,
-                            "personal": [offer("o1", 500), offer("o2", 700)], "public": {}}),
+            http(
+                4,
+                store,
+                {
+                    "name": "credits_store_x",
+                    "currentRotationEnd": "100",
+                    "rerollsThisRotation": 0,
+                    "personal": [offer("o1", 500), offer("o2", 700)],
+                    "public": {},
+                },
+            ),
             http(5, store, {"name": "credits_store_x", "personal": [offer("o2", 700)], "public": {}}),
             http(6, wallets, wallet(5000)),
-            http(7, f"/data/{ACCOUNT}/account/crafting", crafting_response, "POST",
-                 {"op": "upgradeWeaponRarity", "gearId": GEAR}),
+            http(
+                7,
+                f"/data/{ACCOUNT}/account/crafting",
+                crafting_response,
+                "POST",
+                {"op": "upgradeWeaponRarity", "gearId": GEAR},
+            ),
             http(8, wallets, wallet(4200)),
             # The eor href is server-provided (gameplay_session.lua:41); this path is synthetic.
-            http(9, f"/gameplay/sessions/{GEAR}/eor", {"eor": {
-                "sessionId": GEAR,
-                "mission": {"missionName": "lm_cooling", "challenge": 3, "resistance": 3, "circumstance": "default",
-                            "playTimeSeconds": 900, "sideMissions": []},
-                "team": {"participants": [participant(OTHER_ACCOUNT, 999), participant(ACCOUNT, 4000)]},
-            }}),
+            http(
+                9,
+                f"/gameplay/sessions/{GEAR}/eor",
+                {
+                    "eor": {
+                        "sessionId": GEAR,
+                        "mission": {
+                            "missionName": "lm_cooling",
+                            "challenge": 3,
+                            "resistance": 3,
+                            "circumstance": "default",
+                            "playTimeSeconds": 900,
+                            "sideMissions": [],
+                        },
+                        "team": {"participants": [participant(OTHER_ACCOUNT, 999), participant(ACCOUNT, 4000)]},
+                    }
+                },
+            ),
         ]
         path = self.folder / "record-synthetic-1.jsonl"
         path.write_text("".join(json.dumps(line) + "\n" for line in lines) + '{"seq": 10, "kin', encoding="utf-8")
@@ -147,15 +225,25 @@ class Summary(unittest.TestCase):
 
         self.assertIsNone(records.UUID.search(json.dumps(result)))
         self.assertNotIn("Synthetic Name", json.dumps(result))
-        report, = result["missions"]["reports"]
+        (report,) = result["missions"]["reports"]
         self.assertEqual(report["mission"]["missionName"], "lm_cooling")
         self.assertEqual(report["mission"]["challenge"], 3)
         self.assertTrue(report["win"])
         self.assertEqual(report["xp_gained"], {"character": 1000, "account": 1000})
         self.assertEqual(report["currencies"], {"credits": 4000, "plasteel": 10})
-        self.assertIn({"card": "weaponDrop", "reward_type": "gear", "master_id": "content/items/weapons/w",
-                       "rarity": 3, "itemLevel": 250}, report["items"])
-        self.assertEqual(report["level_ups"], [{"target": "character", "level": 3, "items": ["content/items/gear/helmet"]}])
+        self.assertIn(
+            {
+                "card": "weaponDrop",
+                "reward_type": "gear",
+                "master_id": "content/items/weapons/w",
+                "rarity": 3,
+                "itemLevel": 250,
+            },
+            report["items"],
+        )
+        self.assertEqual(
+            report["level_ups"], [{"target": "character", "level": 3, "items": ["content/items/gear/helmet"]}]
+        )
 
         board_summary = result["mission_board"]
         self.assertEqual((board_summary["responses"], board_summary["unique_missions"]), (2, 3))
@@ -166,7 +254,7 @@ class Summary(unittest.TestCase):
         self.assertEqual(sorted(entry["price"] for entry in storefront["offers"]), [500, 700])
         self.assertEqual(storefront["current_rotation_end"], ["100"])
 
-        operation, = result["crafting"]["operations"]
+        (operation,) = result["crafting"]["operations"]
         self.assertEqual(operation["op"], "upgradeWeaponRarity")
         self.assertEqual(operation["items"], [{"master_id": "content/items/weapons/w", "rarity": 3, "itemLevel": 120}])
         self.assertEqual(operation["wallet_change"], {"credits": -800})

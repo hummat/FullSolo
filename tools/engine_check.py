@@ -19,7 +19,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 REPOSITORY = Path(__file__).resolve().parents[1]
 INVENTORY = REPOSITORY / "tests" / "backend_requests.txt"
 PIN = REPOSITORY / "darktide-source.json"
@@ -39,10 +38,14 @@ BINDING = re.compile(
 )
 ASSIGN = re.compile(r"^\s*(" + IDENT + r")\.(" + IDENT + r")\s*=[^=]", re.M)
 LOCAL = re.compile(r"^\s*local\s+(" + IDENT + r")\b", re.M)
-MODULE_PATH = re.compile(r'"(scripts/[A-Za-z0-9_/]*[A-Za-z0-9_])"')  # A literal ending in "/" is a prefix, not a module.
+MODULE_PATH = re.compile(
+    r'"(scripts/[A-Za-z0-9_/]*[A-Za-z0-9_])"'
+)  # A literal ending in "/" is a prefix, not a module.
 
 # Decompiled source declarations: [local] Var = class("Name"[, "Base"]) and the module's return.
-CLASS = re.compile(r"^(?:local\s+)?(" + IDENT + r')\s*=\s*class\(\s*"(' + IDENT + r')"(?:\s*,\s*"(' + IDENT + r')")?', re.M)
+CLASS = re.compile(
+    r"^(?:local\s+)?(" + IDENT + r')\s*=\s*class\(\s*"(' + IDENT + r')"(?:\s*,\s*"(' + IDENT + r')")?', re.M
+)
 RETURN = re.compile(r"^return\s+(" + IDENT + r")\s*$", re.M)
 
 # Request inventory: top-level functions in the decompiled style (header at column 0, closing "end" at column 0).
@@ -81,7 +84,7 @@ class Source:
         for module, var, base in self.classes.get(name, ()):
             if self._defines(module, var, member):
                 return True
-            if base and base not in seen and self.class_has(base, member, seen + (name,)):
+            if base and base not in seen and self.class_has(base, member, (*seen, name)):
                 return True
         return False
 
@@ -93,7 +96,9 @@ class Source:
         var = returned[-1]
         if self._defines(module, var, member):
             return True
-        declared = re.search(r"^(?:local\s+)?" + var + r'\s*=\s*class\(\s*"(' + IDENT + r')"(?:\s*,\s*"(' + IDENT + r')")?', text, re.M)
+        declared = re.search(
+            r"^(?:local\s+)?" + var + r'\s*=\s*class\(\s*"(' + IDENT + r')"(?:\s*,\s*"(' + IDENT + r')")?', text, re.M
+        )
         return bool(declared and declared.group(2) and self.class_has(declared.group(2), member))
 
 
@@ -180,8 +185,12 @@ def signature(body, helpers):
         kind = match.group(1).lstrip(":")
         arguments = call_arguments(body, match.end())
         first = expression(arguments[0]) if arguments else ""
-        name = {"url_builder": "url", "make_account_title_request": "account", "title_request": "title",
-                "url_request": "url_request"}.get(kind, kind)
+        name = {
+            "url_builder": "url",
+            "make_account_title_request": "account",
+            "title_request": "title",
+            "url_request": "url_request",
+        }.get(kind, kind)
         tokens.append((match.start(), f"{name}({first})"))
     for helper in helpers:
         tokens.extend((match.start(), helper + "()") for match in re.finditer(r"(?<![\w.:])" + helper + r"\(", body))
@@ -195,7 +204,7 @@ def functions(text):
     ends = [match.start() for match in FUNCTION_END.finditer(text)]
     for match in FUNCTION.finditer(text):
         end = next((position for position in ends if position > match.start()), len(text))
-        yield next(group for group in match.groups() if group), text[match.start():end]
+        yield next(group for group in match.groups() if group), text[match.start() : end]
 
 
 def request_inventory(source):
@@ -283,22 +292,34 @@ def check(root, update):
         return 1
     if update:
         INVENTORY.write_text("\n".join(current) + "\n", encoding="utf-8")
-        PIN.write_text(json.dumps({"git_revision": head, "game_version": game_version}, indent=2) + "\n",
-                       encoding="utf-8")
-        print(f"engine check: wrote {len(current)} request functions to {INVENTORY.relative_to(REPOSITORY)} and "
-              f"pinned {PIN.relative_to(REPOSITORY)} to {head[:8]} ({game_version})")
+        PIN.write_text(
+            json.dumps({"git_revision": head, "game_version": game_version}, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"engine check: wrote {len(current)} request functions to {INVENTORY.relative_to(REPOSITORY)} and "
+            f"pinned {PIN.relative_to(REPOSITORY)} to {head[:8]} ({game_version})"
+        )
         return 0
-    print(f"engine check: {targets} hook targets, {len(paths)} module paths and {len(current)} request functions "
-          f"match the source at {head[:8]}")
+    print(
+        f"engine check: {targets} hook targets, {len(paths)} module paths and {len(current)} request functions "
+        f"match the source at {head[:8]}"
+    )
     return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check FullSolo's engine contracts against the decompiled source.")
-    parser.add_argument("--source", type=Path, default=REPOSITORY.parent / "Darktide-Source-Code",
-                        help="decompiled source checkout (default: ../Darktide-Source-Code)")
-    parser.add_argument("--update", action="store_true",
-                        help="rewrite tests/backend_requests.txt and darktide-source.json from the source")
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=REPOSITORY.parent / "Darktide-Source-Code",
+        help="decompiled source checkout (default: ../Darktide-Source-Code)",
+    )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="rewrite tests/backend_requests.txt and darktide-source.json from the source",
+    )
     args = parser.parse_args(argv)
     return check(args.source.resolve(), args.update)
 

@@ -37,19 +37,39 @@ local GADGET_PRICE = { [2] = 52.7, [3] = 75.8 }
 -- Tier by weapon family (master name without _mN): every capture-10 credits offer of a family carried
 -- the same ratio. Families not listed, and those observed at 1.0, price at 1.0.
 local TIERS = {
-	autopistol_p1 = 1.065, dual_autopistols_p1 = 1.065, forcesword_p1 = 1.065, forcesword_2h_p1 = 1.065,
-	ogryn_rippergun_p1 = 1.065, shotgun_p1 = 1.065, shotgun_p2 = 1.065, shotgun_p3 = 1.065, stubrevolver_p1 = 1.065,
-	ogryn_powermaul_slabshield_p1 = 1.13, ogryn_thumper_p1 = 1.13,
-	boltpistol_p1 = 1.226, chainaxe_p1 = 1.226, chainsword_p1 = 1.226, dual_shivs_p1 = 1.226,
-	ogryn_gauntlet_p1 = 1.226, ogryn_heavystubber_p1 = 1.226, ogryn_pickaxe_2h_p1 = 1.226, plasmagun_p1 = 1.226,
-	powermaul_p1 = 1.226, powermaul_p2 = 1.226, powermaul_shield_p1 = 1.226, powersword_2h_p1 = 1.226,
-	shotpistol_shield_p1 = 1.226, thunderhammer_2h_p1 = 1.226,
+	autopistol_p1 = 1.065,
+	dual_autopistols_p1 = 1.065,
+	forcesword_p1 = 1.065,
+	forcesword_2h_p1 = 1.065,
+	ogryn_rippergun_p1 = 1.065,
+	shotgun_p1 = 1.065,
+	shotgun_p2 = 1.065,
+	shotgun_p3 = 1.065,
+	stubrevolver_p1 = 1.065,
+	ogryn_powermaul_slabshield_p1 = 1.13,
+	ogryn_thumper_p1 = 1.13,
+	boltpistol_p1 = 1.226,
+	chainaxe_p1 = 1.226,
+	chainsword_p1 = 1.226,
+	dual_shivs_p1 = 1.226,
+	ogryn_gauntlet_p1 = 1.226,
+	ogryn_heavystubber_p1 = 1.226,
+	ogryn_pickaxe_2h_p1 = 1.226,
+	plasmagun_p1 = 1.226,
+	powermaul_p1 = 1.226,
+	powermaul_p2 = 1.226,
+	powermaul_shield_p1 = 1.226,
+	powersword_2h_p1 = 1.226,
+	shotpistol_shield_p1 = 1.226,
+	thunderhammer_2h_p1 = 1.226,
 }
 -- Armoury prices by properties.costGroup: the level-1 broker and level-30 stores of capture 10 (static
 -- per offer). good-random was only seen at level 30; its level-1 price keeps the starter ratio.
 local ARMOURY_PRICES = {
-	["starter-random"] = { 2240, 9200 }, ["early-random"] = { 2460, 10000 },
-	["late-random"] = { 2900, 11600 }, ["good-random"] = { 10800 * 2240 / 9200, 10800 },
+	["starter-random"] = { 2240, 9200 },
+	["early-random"] = { 2460, 10000 },
+	["late-random"] = { 2900, 11600 },
+	["good-random"] = { 10800 * 2240 / 9200, 10800 },
 }
 local UNLOCKS = "scripts/settings/weapon_unlock/weapon_unlock_settings"
 local TEMPLATES = "scripts/settings/equipment/weapon_templates/weapon_templates"
@@ -92,27 +112,68 @@ local CONTRACT_KINDS = {
 	{ taskType = "KillMinions", complexity = "hard", count = 1000, marks = 530, weight = 8 },
 	{ taskType = "CollectPickup", complexity = "easy", count = 4, marks = 150, weight = 2 },
 	{ taskType = "CollectPickup", complexity = "hard", count = 16, marks = 700, weight = 8 },
-	{ taskType = "CollectResource", resource = "plasteel", complexity = "medium", count = 400, marks = 290, weight = 8 },
+	{
+		taskType = "CollectResource",
+		resource = "plasteel",
+		complexity = "medium",
+		count = 400,
+		marks = 290,
+		weight = 8,
+	},
 	{ taskType = "CollectResource", resource = "plasteel", complexity = "hard", count = 750, marks = 600, weight = 2 },
-	{ taskType = "CollectResource", resource = "diamantine", complexity = "easy", count = 100, marks = 160, weight = 2 },
-	{ taskType = "CollectResource", resource = "diamantine", complexity = "medium", count = 200, marks = 370, weight = 1 },
-	{ taskType = "CollectResource", resource = "diamantine", complexity = "hard", count = 350, marks = 700, weight = 3 },
+	{
+		taskType = "CollectResource",
+		resource = "diamantine",
+		complexity = "easy",
+		count = 100,
+		marks = 160,
+		weight = 2,
+	},
+	{
+		taskType = "CollectResource",
+		resource = "diamantine",
+		complexity = "medium",
+		count = 200,
+		marks = 370,
+		weight = 1,
+	},
+	{
+		taskType = "CollectResource",
+		resource = "diamantine",
+		complexity = "hard",
+		count = 350,
+		marks = 700,
+		weight = 3,
+	},
 }
-local MINION_TARGETS = { { "cultist", "melee" }, { "cultist", "ranged" }, { "renegade", "melee" }, { "renegade", "ranged" } }
+local MINION_TARGETS =
+	{ { "cultist", "melee" }, { "cultist", "ranged" }, { "renegade", "melee" }, { "renegade", "ranged" } }
 local CONTRACT_REWARD, REROLL_STEP = 1000, 500
 
 local function copy(value)
-	if type(value) ~= "table" then return value end
+	if type(value) ~= "table" then
+		return value
+	end
 	local result = {}
-	for key, child in pairs(value) do result[key] = copy(child) end
+	for key, child in pairs(value) do
+		result[key] = copy(child)
+	end
 	return result
 end
 
-local function round(value) return math.floor(value + 0.5) end
-local function round5(value) return 5 * round(value / 5) end
+local function round(value)
+	return math.floor(value + 0.5)
+end
+local function round5(value)
+	return 5 * round(value / 5)
+end
 -- Share of the way from level 1 to level 30, capped at both ends.
-local function progress(level) return math.min(math.max((level - 1) / (LAST_LEVEL - 1), 0), 1) end
-local function budget(level) return BUDGET_FIRST + (BUDGET_LAST - BUDGET_FIRST) * progress(level) end
+local function progress(level)
+	return math.min(math.max((level - 1) / (LAST_LEVEL - 1), 0), 1)
+end
+local function budget(level)
+	return BUDGET_FIRST + (BUDGET_LAST - BUDGET_FIRST) * progress(level)
+end
 
 -- Park-Miller generator seeded from a string, so a seed always yields the same sequence. Every seed
 -- byte passes a non-linear mix (the product of the 16-bit halves), so seeds that differ only in a
@@ -125,22 +186,44 @@ local function mix(value)
 end
 local function generator(seed)
 	local state = 0
-	for index = 1, #seed do state = mix((state * 31 + seed:byte(index)) % MODULUS) end
-	if state == 0 then state = 1 end
+	for index = 1, #seed do
+		state = mix((state * 31 + seed:byte(index)) % MODULUS)
+	end
+	if state == 0 then
+		state = 1
+	end
 	local function step()
 		state = state * 48271 % MODULUS
 		return state
 	end
-	for _ = 1, 4 do step() end
+	for _ = 1, 4 do
+		step()
+	end
 	local rng = {}
-	function rng.uniform() return (step() - 1) / (MODULUS - 1) end
-	function rng.integer(low, high) return low + step() % (high - low + 1) end
-	function rng.pick(list) return list[rng.integer(1, #list)] end
+	function rng.uniform()
+		return (step() - 1) / (MODULUS - 1)
+	end
+	function rng.integer(low, high)
+		return low + step() % (high - low + 1)
+	end
+	function rng.pick(list)
+		return list[rng.integer(1, #list)]
+	end
 	function rng.uuid()
 		local digits = {}
-		for index = 1, 8 do digits[index] = string.format("%04x", rng.integer(0, 65535)) end
+		for index = 1, 8 do
+			digits[index] = string.format("%04x", rng.integer(0, 65535))
+		end
 		local hex = table.concat(digits)
-		return hex:sub(1, 8) .. "-" .. hex:sub(9, 12) .. "-" .. hex:sub(13, 16) .. "-" .. hex:sub(17, 20) .. "-" .. hex:sub(21, 32)
+		return hex:sub(1, 8)
+			.. "-"
+			.. hex:sub(9, 12)
+			.. "-"
+			.. hex:sub(13, 16)
+			.. "-"
+			.. hex:sub(17, 20)
+			.. "-"
+			.. hex:sub(21, 32)
 	end
 	return rng
 end
@@ -153,7 +236,10 @@ Stores.generator = generator
 -- that form. Only those two digits change, so a version 4 id maps to itself and the generator's
 -- sequence stays as it was.
 function Stores.gear_id(id)
-	return id:sub(1, 14) .. "4" .. id:sub(16, 19) .. string.format("%x", 8 + tonumber(id:sub(20, 20), 16) % 4)
+	return id:sub(1, 14)
+		.. "4"
+		.. id:sub(16, 19)
+		.. string.format("%x", 8 + tonumber(id:sub(20, 20), 16) % 4)
 		.. id:sub(21)
 end
 
@@ -165,7 +251,9 @@ end
 -- gadgets the defensive_gadget_N masters, the only ones the credits stores sold.
 local indexes = setmetatable({}, { __mode = "k" })
 local function catalogue_index(catalogue)
-	if indexes[catalogue] then return indexes[catalogue] end
+	if indexes[catalogue] then
+		return indexes[catalogue]
+	end
 	local found = { traits = {}, melee = {}, ranged = {}, gadget_perks = {}, inate = {}, gadgets = {} }
 	local perk_lists = { melee_common = found.melee, ranged_common = found.ranged, gadget_common = found.gadget_perks }
 	for id, item in pairs(catalogue) do
@@ -179,14 +267,22 @@ local function catalogue_index(catalogue)
 				table.insert(found.traits[trait_directory], id)
 			elseif perk_directory and perk_lists[perk_directory] and item.item_type == "PERK" then
 				table.insert(perk_lists[perk_directory], id)
-			elseif id:match("^content/items/gadgets/defensive_gadget_%d+$") and type(item.slots) == "table"
-				and #item.slots > 0 and type(item.trait_restrictions) == "table" then
+			elseif
+				id:match("^content/items/gadgets/defensive_gadget_%d+$")
+				and type(item.slots) == "table"
+				and #item.slots > 0
+				and type(item.trait_restrictions) == "table"
+			then
 				found.gadgets[#found.gadgets + 1] = id
 			end
 		end
 	end
-	for _, list in pairs(found.traits) do table.sort(list) end
-	for _, name in ipairs({ "melee", "ranged", "gadget_perks", "inate", "gadgets" }) do table.sort(found[name]) end
+	for _, list in pairs(found.traits) do
+		table.sort(list)
+	end
+	for _, name in ipairs({ "melee", "ranged", "gadget_perks", "inate", "gadgets" }) do
+		table.sort(found[name])
+	end
 	indexes[catalogue] = found
 	return found
 end
@@ -199,9 +295,13 @@ local function fitting(catalogue, ids, restrictions)
 		local allowed = catalogue[id].weapon_type_restriction
 		local fits = false
 		for _, name in ipairs(type(allowed) == "table" and allowed or {}) do
-			for _, restriction in ipairs(restrictions) do fits = fits or name == restriction end
+			for _, restriction in ipairs(restrictions) do
+				fits = fits or name == restriction
+			end
 		end
-		if fits then result[#result + 1] = id end
+		if fits then
+			result[#result + 1] = id
+		end
 	end
 	return result
 end
@@ -209,7 +309,9 @@ end
 -- total hundredths split over count stats, each in STAT_MIN..STAT_MAX, by random shares; nil when
 -- the total cannot be split.
 local function split(rng, total, count)
-	if total < STAT_MIN * count or total > STAT_MAX * count then return nil end
+	if total < STAT_MIN * count or total > STAT_MAX * count then
+		return nil
+	end
 	local weights, sum = {}, 0
 	for index = 1, count do
 		weights[index] = 0.5 + rng.uniform()
@@ -253,7 +355,9 @@ function Stores.new(require, new_id, now_ms)
 		local found
 		for level, items in pairs(unlocks(archetype) or {}) do
 			for _, item in ipairs(type(level) == "number" and type(items) == "table" and items or {}) do
-				if item == master_id and (not found or level < found) then found = level end
+				if item == master_id and (not found or level < found) then
+					found = level
+				end
 			end
 		end
 		return found
@@ -264,13 +368,19 @@ function Stores.new(require, new_id, now_ms)
 	local function stat_names(catalogue, master_id)
 		local master = catalogue[master_id]
 		local templates = setting(TEMPLATES)
-		local template = type(master) == "table" and templates and type(master.weapon_template) == "string"
+		local template = type(master) == "table"
+			and templates
+			and type(master.weapon_template) == "string"
 			and templates[master.weapon_template]
 		local stats = type(template) == "table" and template.base_stats
-		if type(stats) ~= "table" then return nil end
+		if type(stats) ~= "table" then
+			return nil
+		end
 		local names = {}
 		for stat in pairs(stats) do
-			if type(stat) == "string" then names[#names + 1] = stat end
+			if type(stat) == "string" then
+				names[#names + 1] = stat
+			end
 		end
 		table.sort(names)
 		return #names > 0 and names or nil
@@ -282,11 +392,23 @@ function Stores.new(require, new_id, now_ms)
 		local share = CREDITS_SHARE_LOW + (CREDITS_SHARE_HIGH - CREDITS_SHARE_LOW) * rng.uniform()
 		local base = round(budget(character_level) * share)
 		local values = split(rng, base, #names)
-		if not values then return nil end
+		if not values then
+			return nil
+		end
 		local stats = {}
-		for index, name in ipairs(names) do stats[index] = { name = name, value = values[index] / 100 } end
-		return { ver = 2, characterLevel = character_level, rarity = 1, baseItemLevel = base, itemLevel = base,
-			traits = {}, perks = {}, base_stats = stats }
+		for index, name in ipairs(names) do
+			stats[index] = { name = name, value = values[index] / 100 }
+		end
+		return {
+			ver = 2,
+			characterLevel = character_level,
+			rarity = 1,
+			baseItemLevel = base,
+			itemLevel = base,
+			traits = {},
+			perks = {},
+			base_stats = stats,
+		}
 	end
 
 	-- Weapon pool of an archetype at a level: unlocks up to the next level (the level-1 broker stores held
@@ -294,18 +416,29 @@ function Stores.new(require, new_id, now_ms)
 	local function weapon_pool(catalogue, archetype_unlocks, level)
 		local pool = {}
 		for unlock_level, items in pairs(archetype_unlocks) do
-			for _, master_id in ipairs(type(unlock_level) == "number" and unlock_level <= level + 1 and type(items) == "table"
-				and items or {}) do
+			for _, master_id in
+				ipairs(
+					type(unlock_level) == "number" and unlock_level <= level + 1 and type(items) == "table" and items
+						or {}
+				)
+			do
 				local master = catalogue[master_id]
 				local names = stat_names(catalogue, master_id)
 				local slot = type(master) == "table" and type(master.slots) == "table" and master.slots[1]
 				if names and (slot == "slot_primary" or slot == "slot_secondary") then
-					pool[#pool + 1] = { id = master_id, level = unlock_level, names = names, master = master,
-						perks = slot == "slot_primary" and "melee" or "ranged" }
+					pool[#pool + 1] = {
+						id = master_id,
+						level = unlock_level,
+						names = names,
+						master = master,
+						perks = slot == "slot_primary" and "melee" or "ranged",
+					}
 				end
 			end
 		end
-		table.sort(pool, function(a, b) return a.level < b.level or a.level == b.level and a.id < b.id end)
+		table.sort(pool, function(a, b)
+			return a.level < b.level or a.level == b.level and a.id < b.id
+		end)
 		return pool
 	end
 	-- Defensive gadgets with inate traits fitting their trait_restrictions, and their fitting perks.
@@ -315,7 +448,8 @@ function Stores.new(require, new_id, now_ms)
 			local restrictions = catalogue[master_id].trait_restrictions
 			local inate = fitting(catalogue, found.inate, restrictions)
 			if #inate > 0 then
-				gadgets[#gadgets + 1] = { id = master_id, inate = inate, perks = fitting(catalogue, found.gadget_perks, restrictions) }
+				gadgets[#gadgets + 1] =
+					{ id = master_id, inate = inate, perks = fitting(catalogue, found.gadget_perks, restrictions) }
 			end
 		end
 		return gadgets
@@ -323,7 +457,9 @@ function Stores.new(require, new_id, now_ms)
 	-- Rarity weights move linearly from all rarity 1 at level 1 to the level-30 weights.
 	local function rarity_weights(level)
 		local weights, total = {}, 0
-		for _, weight in ipairs(RARITY_LAST) do total = total + weight end
+		for _, weight in ipairs(RARITY_LAST) do
+			total = total + weight
+		end
 		for rarity, weight in ipairs(RARITY_LAST) do
 			weights[rarity] = (rarity == 1 and 1 - progress(level) or 0) + progress(level) * weight / total
 		end
@@ -334,7 +470,9 @@ function Stores.new(require, new_id, now_ms)
 	local function credits_weapon(rng, catalogue, ranks, weapon, level, weights)
 		local found = catalogue_index(catalogue)
 		local overrides = weapon_base(rng, weapon.names, math.max(level, weapon.level))
-		if not overrides then return nil, "stat budget infeasible" end
+		if not overrides then
+			return nil, "stat budget infeasible"
+		end
 		local draw, rarity = rng.uniform(), 1
 		while rarity < #weights and draw >= weights[rarity] do
 			draw = draw - weights[rarity]
@@ -360,13 +498,36 @@ function Stores.new(require, new_id, now_ms)
 	-- sku.category and description (vendor_view_base.lua:472-513; offer.lua:54-94).
 	local function offer(rng, sku_name, kind, rotation, master_id, overrides, price, currency)
 		return {
-			offerId = rng.uuid(), entitlement = { id = rng.uuid(), type = "Permanent", limit = 0 }, state = "active",
-			sku = { id = rng.uuid(), assetId = "", dlcReq = {}, displayPriority = 0, metadata = {}, workflowState = "releasable",
-				tags = {}, category = "item_instance", internalName = sku_name, description = sku_name, name = sku_name },
-			price = { id = rng.uuid(), priceFormula = "dynamic_price_formula", priority = 0,
-				amount = { type = currency, amount = price } },
-			description = { gearId = Stores.gear_id(rng.uuid()), overrides = overrides, id = master_id, rotation = rotation,
-				type = kind, properties = {} },
+			offerId = rng.uuid(),
+			entitlement = { id = rng.uuid(), type = "Permanent", limit = 0 },
+			state = "active",
+			sku = {
+				id = rng.uuid(),
+				assetId = "",
+				dlcReq = {},
+				displayPriority = 0,
+				metadata = {},
+				workflowState = "releasable",
+				tags = {},
+				category = "item_instance",
+				internalName = sku_name,
+				description = sku_name,
+				name = sku_name,
+			},
+			price = {
+				id = rng.uuid(),
+				priceFormula = "dynamic_price_formula",
+				priority = 0,
+				amount = { type = currency, amount = price },
+			},
+			description = {
+				gearId = Stores.gear_id(rng.uuid()),
+				overrides = overrides,
+				id = master_id,
+				rotation = rotation,
+				type = kind,
+				properties = {},
+			},
 			media = {},
 		}
 	end
@@ -377,17 +538,26 @@ function Stores.new(require, new_id, now_ms)
 	-- rotation, level), so a store is served the same until the hour ends or the operative levels.
 	function stores.credits_store(catalogue, character, level)
 		local now = now_ms()
-		if type(now) ~= "number" or now ~= now then return nil, "clock unavailable" end
-		local ranks, progression, archetype_unlocks = setting(RANKS), setting(PROGRESSION_UNLOCKS), unlocks(character.archetype)
-		if not ranks or not progression or not archetype_unlocks then return nil, "game settings unavailable" end
+		if type(now) ~= "number" or now ~= now then
+			return nil, "clock unavailable"
+		end
+		local ranks, progression, archetype_unlocks =
+			setting(RANKS), setting(PROGRESSION_UNLOCKS), unlocks(character.archetype)
+		if not ranks or not progression or not archetype_unlocks then
+			return nil, "game settings unavailable"
+		end
 		local rotation = math.floor(now / HOUR_MS)
 		local rng = generator(character.id .. "|" .. rotation .. "|" .. level)
 		local pool = weapon_pool(catalogue, archetype_unlocks, level)
-		if #pool == 0 then return nil, "no weapons" end
+		if #pool == 0 then
+			return nil, "no weapons"
+		end
 		-- Gadgets once the first curio slot is unlocked (player_progression_unlocks.lua:10 gadget_slot_1;
 		-- narrative_stories.lua:543-546): the level-30 stores held 2 among 25, the level-1 ones none.
-		local gadgets = type(progression.gadget_slot_1) == "number" and level >= progression.gadget_slot_1
-			and gadget_pool(catalogue) or {}
+		local gadgets = type(progression.gadget_slot_1) == "number"
+				and level >= progression.gadget_slot_1
+				and gadget_pool(catalogue)
+			or {}
 		local gadget_count = #gadgets > 0 and GADGET_OFFERS or 0
 		local weights = rarity_weights(level)
 		local offers = {}
@@ -395,8 +565,12 @@ function Stores.new(require, new_id, now_ms)
 		for _ = 1, OFFER_COUNT - gadget_count do
 			local weapon = rng.pick(pool)
 			local overrides, problem = credits_weapon(rng, catalogue, ranks, weapon, level, weights)
-			if not overrides then return nil, problem end
-			local price = round5(overrides.itemLevel * WEAPON_PRICE * RARITY_PRICE ^ (overrides.rarity - 1) * weapon_tier(weapon.id))
+			if not overrides then
+				return nil, problem
+			end
+			local price = round5(
+				overrides.itemLevel * WEAPON_PRICE * RARITY_PRICE ^ (overrides.rarity - 1) * weapon_tier(weapon.id)
+			)
 			offers[#offers + 1] = offer(rng, sku_name, "weapon", "day_1/24", weapon.id, overrides, price, "credits")
 		end
 		for _ = 1, gadget_count do
@@ -404,21 +578,32 @@ function Stores.new(require, new_id, now_ms)
 			local share = GADGET_VALUE_LOW + (GADGET_VALUE_HIGH - GADGET_VALUE_LOW) * rng.uniform()
 			local base = round(100 * share * budget(level) / BUDGET_LAST)
 			-- Gadgets: baseItemLevel = 100 x the inate value; itemLevel adds only the perk rating.
-			local overrides = { ver = 2, characterLevel = level, rarity = 2, baseItemLevel = base, itemLevel = base,
-				traits = { { id = rng.pick(gadget.inate), value = base / 100, rarity = INATE_RANK } }, perks = {} }
+			local overrides = {
+				ver = 2,
+				characterLevel = level,
+				rarity = 2,
+				baseItemLevel = base,
+				itemLevel = base,
+				traits = { { id = rng.pick(gadget.inate), value = base / 100, rarity = INATE_RANK } },
+				perks = {},
+			}
 			if rng.integer(2, 3) == 3 and #gadget.perks > 0 then
 				overrides.perks[1] = { id = rng.pick(gadget.perks), rarity = GADGET_PERK_RANK }
 				overrides.itemLevel = base + ranks[GADGET_PERK_RANK].perk_rating.gadget
 				overrides.rarity = 3
 			end
 			local price = round5(overrides.itemLevel * GADGET_PRICE[overrides.rarity])
-			offers[#offers + 1] = offer(rng, "credit_store_device", "gadget", "day", gadget.id, overrides, price, "credits")
+			offers[#offers + 1] =
+				offer(rng, "credit_store_device", "gadget", "day", gadget.id, overrides, price, "credits")
 		end
 		local name = "credits_store_" .. character.archetype
 		return {
-			name = name, catalog = { id = generator(character.id .. "|catalog").uuid(), name = name },
-			currentRotationEnd = string.format("%d", (rotation + 1) * HOUR_MS), rerollsThisRotation = 0,
-			personal = offers, public = {},
+			name = name,
+			catalog = { id = generator(character.id .. "|catalog").uuid(), name = name },
+			currentRotationEnd = string.format("%d", (rotation + 1) * HOUR_MS),
+			rerollsThisRotation = 0,
+			personal = offers,
+			public = {},
 		}
 	end
 
@@ -429,19 +614,27 @@ function Stores.new(require, new_id, now_ms)
 	-- 1 + round(4 x progress(level)), gadgets at least 2. The public random-item offers are not generated.
 	function stores.marks_store(catalogue, character, level)
 		local now = now_ms()
-		if type(now) ~= "number" or now ~= now then return nil, "clock unavailable" end
+		if type(now) ~= "number" or now ~= now then
+			return nil, "clock unavailable"
+		end
 		local archetype_unlocks = unlocks(character.archetype)
-		if not setting(RANKS) or not setting(RARITIES) or not archetype_unlocks then return nil, "game settings unavailable" end
+		if not setting(RANKS) or not setting(RARITIES) or not archetype_unlocks then
+			return nil, "game settings unavailable"
+		end
 		local day = math.floor(now / DAY_MS)
 		local rng = generator(character.id .. "|marks|" .. day .. "|" .. level)
 		local pool = weapon_pool(catalogue, archetype_unlocks, level)
-		if #pool == 0 then return nil, "no weapons" end
+		if #pool == 0 then
+			return nil, "no weapons"
+		end
 		local gadgets = gadget_pool(catalogue)
 		local target = 1 + round(4 * progress(level))
 		local function raise(master_id, overrides, rarity)
 			while overrides.rarity < rarity do
 				local raised, problem = stores.upgraded(catalogue, master_id, overrides, rng.uuid())
-				if not raised then return nil, problem end
+				if not raised then
+					return nil, problem
+				end
 				overrides = raised
 			end
 			return overrides
@@ -454,31 +647,62 @@ function Stores.new(require, new_id, now_ms)
 			local character_level = math.max(level, weapon.level)
 			local base = round(budget(character_level))
 			local values = split(rng, base, #weapon.names)
-			if not values then return nil, "stat budget infeasible" end
+			if not values then
+				return nil, "stat budget infeasible"
+			end
 			local stats = {}
-			for index, name in ipairs(weapon.names) do stats[index] = { name = name, value = values[index] / 100 } end
-			local overrides, problem = raise(weapon.id, { ver = 2, characterLevel = character_level, rarity = 1,
-				baseItemLevel = base, itemLevel = base, traits = {}, perks = {}, base_stats = stats }, target)
-			if not overrides then return nil, problem end
-			local price = round5(overrides.itemLevel * MARKS_WEAPON_PRICE * RARITY_PRICE ^ (overrides.rarity - 1) * weapon_tier(weapon.id))
+			for index, name in ipairs(weapon.names) do
+				stats[index] = { name = name, value = values[index] / 100 }
+			end
+			local overrides, problem = raise(weapon.id, {
+				ver = 2,
+				characterLevel = character_level,
+				rarity = 1,
+				baseItemLevel = base,
+				itemLevel = base,
+				traits = {},
+				perks = {},
+				base_stats = stats,
+			}, target)
+			if not overrides then
+				return nil, problem
+			end
+			local price = round5(
+				overrides.itemLevel
+					* MARKS_WEAPON_PRICE
+					* RARITY_PRICE ^ (overrides.rarity - 1)
+					* weapon_tier(weapon.id)
+			)
 			offers[#offers + 1] = offer(rng, sku_name, "weapon", "day", weapon.id, overrides, price, "marks")
 		end
 		for _ = 1, gadget_count do
 			local gadget = rng.pick(gadgets)
 			local share = GADGET_VALUE_LOW + (GADGET_VALUE_HIGH - GADGET_VALUE_LOW) * rng.uniform()
 			local base = round(100 * share * budget(level) / BUDGET_LAST)
-			local overrides, problem = raise(gadget.id, { ver = 2, characterLevel = level, rarity = 2, baseItemLevel = base,
-				itemLevel = base, traits = { { id = rng.pick(gadget.inate), value = base / 100, rarity = INATE_RANK } }, perks = {} },
-				math.max(target, 2))
-			if not overrides then return nil, problem end
+			local overrides, problem = raise(gadget.id, {
+				ver = 2,
+				characterLevel = level,
+				rarity = 2,
+				baseItemLevel = base,
+				itemLevel = base,
+				traits = { { id = rng.pick(gadget.inate), value = base / 100, rarity = INATE_RANK } },
+				perks = {},
+			}, math.max(target, 2))
+			if not overrides then
+				return nil, problem
+			end
 			local price = round5(overrides.itemLevel * MARKS_GADGET_PRICE * MARKS_GADGET_STEP ^ (overrides.rarity - 2))
-			offers[#offers + 1] = offer(rng, "ordo_ingot_store_device", "gadget", "day", gadget.id, overrides, price, "marks")
+			offers[#offers + 1] =
+				offer(rng, "ordo_ingot_store_device", "gadget", "day", gadget.id, overrides, price, "marks")
 		end
 		local name = "marks_store_" .. character.archetype
 		return {
-			name = name, catalog = { id = generator(character.id .. "|marks catalog").uuid(), name = name },
-			currentRotationEnd = string.format("%d", (day + 1) * DAY_MS - 1), rerollsThisRotation = 0,
-			personal = offers, public = {},
+			name = name,
+			catalog = { id = generator(character.id .. "|marks catalog").uuid(), name = name },
+			currentRotationEnd = string.format("%d", (day + 1) * DAY_MS - 1),
+			rerollsThisRotation = 0,
+			personal = offers,
+			public = {},
 		}
 	end
 
@@ -486,14 +710,22 @@ function Stores.new(require, new_id, now_ms)
 	-- without a drop, else the master id and overrides; nil and a reason without ids when it cannot be rolled.
 	function stores.mission_drop(catalogue, character, level, challenge, seed)
 		local rng = generator(seed)
-		if rng.uniform() >= (DROP_CHANCE[challenge] or 0) then return false end
+		if rng.uniform() >= (DROP_CHANCE[challenge] or 0) then
+			return false
+		end
 		local ranks, archetype_unlocks = setting(RANKS), unlocks(character.archetype)
-		if not ranks or not archetype_unlocks then return nil, "game settings unavailable" end
+		if not ranks or not archetype_unlocks then
+			return nil, "game settings unavailable"
+		end
 		local pool = weapon_pool(catalogue, archetype_unlocks, level)
-		if #pool == 0 then return nil, "no weapons" end
+		if #pool == 0 then
+			return nil, "no weapons"
+		end
 		local weapon = rng.pick(pool)
 		local overrides, problem = credits_weapon(rng, catalogue, ranks, weapon, level, rarity_weights(level))
-		if not overrides then return nil, problem end
+		if not overrides then
+			return nil, problem
+		end
 		return weapon.id, overrides
 	end
 
@@ -501,41 +733,73 @@ function Stores.new(require, new_id, now_ms)
 	-- hud_element_tactical_overlay_blueprints.lua:424-473 read them; field names and types as the record's
 	-- contract bodies hold them (timestamps as strings of epoch ms).
 	local function kind_key(criteria)
-		return criteria.taskType .. "|" .. tostring(type(criteria.resourceTypes) == "table" and criteria.resourceTypes[1] or "")
+		return criteria.taskType
+			.. "|"
+			.. tostring(type(criteria.resourceTypes) == "table" and criteria.resourceTypes[1] or "")
 	end
 	-- A task of a type and resource the contract's tasks do not hold, of `complexity` when given.
 	local function new_task(rng, tasks, complexity)
 		local held, pool = {}, {}
-		for _, task in ipairs(tasks) do held[kind_key(task.criteria)] = true end
+		for _, task in ipairs(tasks) do
+			held[kind_key(task.criteria)] = true
+		end
 		for _, kind in ipairs(CONTRACT_KINDS) do
-			if not held[kind.taskType .. "|" .. (kind.resource or "")] and (not complexity or kind.complexity == complexity) then
-				for _ = 1, kind.weight do pool[#pool + 1] = kind end
+			if
+				not held[kind.taskType .. "|" .. (kind.resource or "")]
+				and (not complexity or kind.complexity == complexity)
+			then
+				for _ = 1, kind.weight do
+					pool[#pool + 1] = kind
+				end
 			end
 		end
-		if #pool == 0 then return nil end
+		if #pool == 0 then
+			return nil
+		end
 		local kind = rng.pick(pool)
 		local criteria = { taskType = kind.taskType, count = kind.count, value = 0, complexity = kind.complexity }
-		if kind.resource then criteria.resourceTypes = { kind.resource } end
-		if kind.taskType == "CollectPickup" then criteria.pickupType, criteria.pickupTypes = "grimoire", { "grimoire", "tome" } end
+		if kind.resource then
+			criteria.resourceTypes = { kind.resource }
+		end
+		if kind.taskType == "CollectPickup" then
+			criteria.pickupType, criteria.pickupTypes = "grimoire", { "grimoire", "tome" }
+		end
 		if kind.taskType == "KillMinions" then
 			local target = rng.pick(MINION_TARGETS)
 			criteria.enemyType, criteria.weaponType = target[1], target[2]
 		end
-		return { id = new_id(), fulfilled = false, rewarded = false, reward = { type = "marks", amount = kind.marks },
-			criteria = criteria }
+		return {
+			id = new_id(),
+			fulfilled = false,
+			rewarded = false,
+			reward = { type = "marks", amount = kind.marks },
+			criteria = criteria,
+		}
 	end
 	-- A new contract, or nil and a reason. Weekly rotation as the record's: refreshTime the last ms before
 	-- Monday 00:00 UTC by the client's clock (epoch day 4 was a Monday).
 	function stores.contract()
 		local now = now_ms()
-		if type(now) ~= "number" or now ~= now then return nil, "clock unavailable" end
+		if type(now) ~= "number" or now ~= now then
+			return nil, "clock unavailable"
+		end
 		now = math.floor(now)
 		local refresh = (math.floor((now + 3 * DAY_MS) / WEEK_MS) + 1) * WEEK_MS - 3 * DAY_MS - 1
-		local contract = { id = new_id(), rotation = "week", creationTime = string.format("%d", now),
-			refreshTime = string.format("%d", refresh), reward = { type = "marks", amount = CONTRACT_REWARD },
-			rerollCost = { type = "credits", amount = 0 }, fulfilled = false, rewarded = false, tasks = {} }
+		local contract = {
+			id = new_id(),
+			rotation = "week",
+			creationTime = string.format("%d", now),
+			refreshTime = string.format("%d", refresh),
+			reward = { type = "marks", amount = CONTRACT_REWARD },
+			rerollCost = { type = "credits", amount = 0 },
+			fulfilled = false,
+			rewarded = false,
+			tasks = {},
+		}
 		local rng = generator(tostring(contract.id))
-		for _ = 1, CONTRACT_TASKS do contract.tasks[#contract.tasks + 1] = new_task(rng, contract.tasks) end
+		for _ = 1, CONTRACT_TASKS do
+			contract.tasks[#contract.tasks + 1] = new_task(rng, contract.tasks)
+		end
 		return contract
 	end
 	-- The contract with task `index` replaced by a task of another kind and the same complexity, the
@@ -544,7 +808,9 @@ function Stores.new(require, new_id, now_ms)
 		local result = copy(contract)
 		local old = result.tasks[index]
 		local task = new_task(generator(tostring(old.id) .. "|reroll"), result.tasks, old.criteria.complexity)
-		if not task then return nil, "no other task" end
+		if not task then
+			return nil, "no other task"
+		end
 		result.tasks[index] = task
 		result.rerollCost.amount = result.rerollCost.amount + REROLL_STEP
 		return result
@@ -552,7 +818,9 @@ function Stores.new(require, new_id, now_ms)
 	-- The client's clock in ms, or nil.
 	function stores.now()
 		local now = now_ms()
-		if type(now) ~= "number" or now ~= now then return nil end
+		if type(now) ~= "number" or now ~= now then
+			return nil
+		end
 		return now
 	end
 
@@ -578,9 +846,13 @@ function Stores.new(require, new_id, now_ms)
 	-- base stats by the credits rule, seeded by the new gear id. Nil and a reason without ids.
 	function stores.built_weapon(catalogue, master_id, level, seed)
 		local names = stat_names(catalogue, master_id)
-		if not names then return nil, "no weapon template" end
+		if not names then
+			return nil, "no weapon template"
+		end
 		local overrides = weapon_base(generator(seed), names, level)
-		if not overrides then return nil, "stat budget infeasible" end
+		if not overrides then
+			return nil, "stat budget infeasible"
+		end
 		return overrides
 	end
 
@@ -592,8 +864,12 @@ function Stores.new(require, new_id, now_ms)
 	function stores.perk_pool(catalogue, master_id)
 		local master, found = catalogue[master_id], catalogue_index(catalogue)
 		local kind = type(master) == "table" and master.item_type
-		if kind == "WEAPON_MELEE" then return found.melee end
-		if kind == "WEAPON_RANGED" then return found.ranged end
+		if kind == "WEAPON_MELEE" then
+			return found.melee
+		end
+		if kind == "WEAPON_RANGED" then
+			return found.ranged
+		end
 		if kind == "GADGET" and type(master.trait_restrictions) == "table" then
 			return fitting(catalogue, found.gadget_perks, master.trait_restrictions)
 		end
@@ -603,7 +879,9 @@ function Stores.new(require, new_id, now_ms)
 	function stores.trait_pool(catalogue, master_id)
 		local master, found = catalogue[master_id], catalogue_index(catalogue)
 		local kind = type(master) == "table" and master.item_type
-		if kind == "WEAPON_MELEE" or kind == "WEAPON_RANGED" then return found.traits[master.trait_category] end
+		if kind == "WEAPON_MELEE" or kind == "WEAPON_RANGED" then
+			return found.traits[master.trait_category]
+		end
 		if kind == "GADGET" and type(master.trait_restrictions) == "table" then
 			return fitting(catalogue, found.inate, master.trait_restrictions)
 		end
@@ -613,8 +891,12 @@ function Stores.new(require, new_id, now_ms)
 	function stores.rating(gadget, list, rank)
 		local ranks = setting(RANKS)
 		local entry = ranks and ranks[rank]
-		if type(entry) ~= "table" then return nil end
-		if list == "traits" and gadget then return 0 end
+		if type(entry) ~= "table" then
+			return nil
+		end
+		if list == "traits" and gadget then
+			return 0
+		end
 		return entry[list == "traits" and "trait_rating" or "perk_rating"][gadget and "gadget" or "weapon"]
 	end
 
@@ -625,10 +907,14 @@ function Stores.new(require, new_id, now_ms)
 	-- valued baseItemLevel / 100; no id twice. itemLevel adds each new entry's rating.
 	function stores.upgraded(catalogue, master_id, overrides, seed)
 		local rarities = setting(RARITIES)
-		if not rarities or not setting(RANKS) then return nil, "game settings unavailable" end
+		if not rarities or not setting(RANKS) then
+			return nil, "game settings unavailable"
+		end
 		local gadget = catalogue[master_id].item_type == "GADGET"
 		local rarity = overrides.rarity
-		if type(rarity) ~= "number" or not rarities[rarity + 2] then return nil, "rarity at maximum" end
+		if type(rarity) ~= "number" or not rarities[rarity + 2] then
+			return nil, "rarity at maximum"
+		end
 		local counts = rarities[rarity + 1][gadget and "gadget" or "weapon"]
 		local result = copy(overrides)
 		result.rarity, result.perks, result.traits = rarity + 1, result.perks or {}, result.traits or {}
@@ -637,10 +923,16 @@ function Stores.new(require, new_id, now_ms)
 			local free = {}
 			for _, id in ipairs(pool or {}) do
 				local used = false
-				for _, held in ipairs(result[list]) do used = used or held.id == id end
-				if not used then free[#free + 1] = id end
+				for _, held in ipairs(result[list]) do
+					used = used or held.id == id
+				end
+				if not used then
+					free[#free + 1] = id
+				end
 			end
-			if #free == 0 then return false end
+			if #free == 0 then
+				return false
+			end
 			entry.id = rng.pick(free)
 			result[list][#result[list] + 1] = entry
 			if type(result.itemLevel) == "number" then
@@ -650,12 +942,16 @@ function Stores.new(require, new_id, now_ms)
 		end
 		while #result.perks < counts.num_perks do
 			local rank = gadget and GADGET_PERK_RANK or WEAPON_PERK_RANK
-			if not add("perks", stores.perk_pool(catalogue, master_id), { rarity = rank }) then return nil, "perk pool exhausted" end
+			if not add("perks", stores.perk_pool(catalogue, master_id), { rarity = rank }) then
+				return nil, "perk pool exhausted"
+			end
 		end
 		while #result.traits < counts.num_traits do
 			local entry = gadget and { rarity = INATE_RANK, value = (result.baseItemLevel or 0) / 100 }
 				or { rarity = rng.pick(TRAIT_RANKS) }
-			if not add("traits", stores.trait_pool(catalogue, master_id), entry) then return nil, "trait pool exhausted" end
+			if not add("traits", stores.trait_pool(catalogue, master_id), entry) then
+				return nil, "trait pool exhausted"
+			end
 		end
 		return result
 	end
@@ -663,9 +959,13 @@ function Stores.new(require, new_id, now_ms)
 	-- A weapon's expertise level, or nil without base_stats.
 	function stores.expertise_level(overrides)
 		local stats = overrides.base_stats
-		if type(stats) ~= "table" or #stats == 0 then return nil end
+		if type(stats) ~= "table" or #stats == 0 then
+			return nil
+		end
 		local sum = 0
-		for _, stat in ipairs(stats) do sum = sum + stat.value end
+		for _, stat in ipairs(stats) do
+			sum = sum + stat.value
+		end
 		return math.max(0, math.floor((round(sum * 100) - EXPERTISE_BASE) / EXPERTISE_STEP))
 	end
 	-- The overrides at a higher expertise level, or nil and a reason without ids. The total rises to the
@@ -675,26 +975,36 @@ function Stores.new(require, new_id, now_ms)
 	-- rise by the added total, as captured gear holds baseItemLevel at the total.
 	function stores.expertised(overrides, level, seed)
 		local current = stores.expertise_level(overrides)
-		if not current then return nil, "no base stats" end
+		if not current then
+			return nil, "no base stats"
+		end
 		if type(level) ~= "number" or level ~= math.floor(level) or level <= current or level > EXPERTISE_MAX then
 			return nil, "invalid expertise level"
 		end
 		local result = copy(overrides)
 		local sum = 0
-		for _, stat in ipairs(result.base_stats) do sum = sum + stat.value end
+		for _, stat in ipairs(result.base_stats) do
+			sum = sum + stat.value
+		end
 		local increase = EXPERTISE_BASE + EXPERTISE_STEP * level - round(sum * 100)
 		local added, open = {}, {}
 		for index, stat in ipairs(result.base_stats) do
 			added[index] = 0
-			if round(stat.value * 100) < STAT_MAX then open[#open + 1] = index end
+			if round(stat.value * 100) < STAT_MAX then
+				open[#open + 1] = index
+			end
 		end
 		local rng = generator(seed)
 		for _ = 1, increase do
-			if #open == 0 then return nil, "stat budget infeasible" end
+			if #open == 0 then
+				return nil, "stat budget infeasible"
+			end
 			local slot = rng.integer(1, #open)
 			local index = open[slot]
 			added[index] = added[index] + 1
-			if round(result.base_stats[index].value * 100) + added[index] >= STAT_MAX then table.remove(open, slot) end
+			if round(result.base_stats[index].value * 100) + added[index] >= STAT_MAX then
+				table.remove(open, slot)
+			end
 		end
 		local increases = result.expertise_stat_increases or {}
 		result.expertise_stat_increases = increases
@@ -703,7 +1013,9 @@ function Stores.new(require, new_id, now_ms)
 				stat.value = stat.value + added[index] / 100
 				local entry
 				for _, held in ipairs(increases) do
-					if held.name == stat.name then entry = held end
+					if held.name == stat.name then
+						entry = held
+					end
 				end
 				if not entry then
 					entry = { name = stat.name, value = 0 }
@@ -713,7 +1025,9 @@ function Stores.new(require, new_id, now_ms)
 			end
 		end
 		result.baseItemLevel = (result.baseItemLevel or round(sum * 100)) + increase
-		if type(result.itemLevel) == "number" then result.itemLevel = result.itemLevel + increase end
+		if type(result.itemLevel) == "number" then
+			result.itemLevel = result.itemLevel + increase
+		end
 		return result
 	end
 

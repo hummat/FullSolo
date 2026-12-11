@@ -10,8 +10,20 @@ local M = {}
 local DIR = "./../mods/FullSoloProbe/"
 local MAX_DEPTH = 24
 local SECRET_KEYS = {
-	"token", "ticket", "jwt", "password", "secret", "authorization", "cookie",
-	"credential", "signature", "policy", "key-pair", "pem", "cert", "invite_code",
+	"token",
+	"ticket",
+	"jwt",
+	"password",
+	"secret",
+	"authorization",
+	"cookie",
+	"credential",
+	"signature",
+	"policy",
+	"key-pair",
+	"pem",
+	"cert",
+	"invite_code",
 }
 -- Exact keys that contain a secret substring but hold ordinary game data (legal acceptance state).
 local NON_SECRET_KEYS = { privacy_policy = true }
@@ -58,18 +70,21 @@ local function clean_url(url)
 		return url
 	end
 
-	return (url:gsub("([%?&])([^=&]+)=([^&]*)", function(sep, key, value)
-		if is_secret_key(key) then
-			return sep .. key .. "=<redacted>"
-		end
+	return (
+		url:gsub("([%?&])([^=&]+)=([^&]*)", function(sep, key, value)
+			if is_secret_key(key) then
+				return sep .. key .. "=<redacted>"
+			end
 
-		return sep .. key .. "=" .. value
-	end))
+			return sep .. key .. "=" .. value
+		end)
+	)
 end
 
 M.clean_url = clean_url
 
-local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+local ESCAPES =
+	{ ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
 local function quote(s)
 	return '"' .. s:gsub('[%c"\\]', function(c)
@@ -151,7 +166,13 @@ local function encode(value, out, depth, seen)
 
 				out[#out + 1] = quote(key) .. ":"
 
-				if type(k) == "string" and is_secret_key(k) and v ~= nil and type(v) ~= "boolean" and type(v) ~= "table" then
+				if
+					type(k) == "string"
+					and is_secret_key(k)
+					and v ~= nil
+					and type(v) ~= "boolean"
+					and type(v) ~= "table"
+				then
 					out[#out + 1] = '"<redacted>"'
 				else
 					encode(v, out, depth + 1, seen)

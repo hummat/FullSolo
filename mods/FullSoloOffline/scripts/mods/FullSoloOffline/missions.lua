@@ -38,24 +38,43 @@ local HIGH = {
 	{ name = "default", dangers = { 2, 3, 4 } },
 	{ name = "darkness_01", dangers = { 2, 3, 4, 5 }, extra = DARKNESS },
 	{ name = "hunting_grounds_01", dangers = { 2, 3, 4, 5 }, extra = DARKNESS },
-	{ name = "more_resistance_01", dangers = { 2, 3, 4, 5 },
-		extra = { [2] = { 5950, 1800 }, [3] = { 11855, 2490 }, [4] = { 15960, 3210 }, [5] = { 19600, 3270 } } },
-	{ name = "toxic_gas_01", dangers = { 2, 3, 4, 5 },
-		extra = { [2] = { 4465, 1650 }, [3] = { 8890, 2285 }, [4] = { 11970, 2945 }, [5] = { 14700, 3000 } } },
+	{
+		name = "more_resistance_01",
+		dangers = { 2, 3, 4, 5 },
+		extra = { [2] = { 5950, 1800 }, [3] = { 11855, 2490 }, [4] = { 15960, 3210 }, [5] = { 19600, 3270 } },
+	},
+	{
+		name = "toxic_gas_01",
+		dangers = { 2, 3, 4, 5 },
+		extra = { [2] = { 4465, 1650 }, [3] = { 8890, 2285 }, [4] = { 11970, 2945 }, [5] = { 14700, 3000 } },
+	},
 	{ name = "ventilation_purge_01", dangers = { 2, 3 }, extra = { [2] = { 2605, 750 }, [3] = { 5185, 1040 } } },
-	{ name = "ventilation_purge_with_snipers_01", dangers = { 4, 5 }, extra = { [4] = { 11970, 3210 }, [5] = { 14700, 3270 } } },
-	{ name = "waves_of_specials_01", dangers = { 2, 3, 4 },
-		extra = { [2] = { 4465, 1800 }, [3] = { 8890, 2490 }, [4] = { 11970, 3210 } } },
+	{
+		name = "ventilation_purge_with_snipers_01",
+		dangers = { 4, 5 },
+		extra = { [4] = { 11970, 3210 }, [5] = { 14700, 3270 } },
+	},
+	{
+		name = "waves_of_specials_01",
+		dangers = { 2, 3, 4 },
+		extra = { [2] = { 4465, 1800 }, [3] = { 8890, 2490 }, [4] = { 11970, 3210 } },
+	},
 	{ name = "waves_of_specials_more_resistance_01", dangers = { 5 }, extra = { [5] = { 26950, 4360 } } },
 }
 -- Side missions of a map's groups with their recorded weights (50, 35 and 25 of 110 entries) and extra
 -- credits and xp (extraRewards.sideMission) per danger level.
 local SIDES = {
 	{ weight = 10 },
-	{ name = "side_mission_tome", weight = 7,
-		extra = { { 835, 760 }, { 1490, 1200 }, { 2965, 1660 }, { 3990, 2140 }, { 4900, 2180 } } },
-	{ name = "side_mission_grimoire", weight = 5,
-		extra = { { 2510, 475 }, { 4465, 750 }, { 8890, 1040 }, { 11970, 1340 }, { 14700, 1365 } } },
+	{
+		name = "side_mission_tome",
+		weight = 7,
+		extra = { { 835, 760 }, { 1490, 1200 }, { 2965, 1660 }, { 3990, 2140 }, { 4900, 2180 } },
+	},
+	{
+		name = "side_mission_grimoire",
+		weight = 5,
+		extra = { { 2510, 475 }, { 4465, 750 }, { 8890, 1040 }, { 11970, 1340 }, { 14700, 1365 } },
+	},
 }
 -- Maps left off the common entries. The operations maps (operations_mission_templates.lua) were recorded
 -- on common entries only at a reduced mission size whose rewards FullSolo has not fitted; km_enforcer_twins
@@ -70,14 +89,29 @@ local EXCLUDED = { op_train = true, op_no_mans_land = true, km_enforcer_twins = 
 -- the other 36, the operations maps at danger 3 to 5, paid 5 xp less.
 local STORY_SIZE = { op_train = 0.45, op_no_mans_land = 0.75 }
 local STORY = {
-	player_journey_01 = { 0.25, 0 }, player_journey_02 = { 0.2, 0.1 }, player_journey_03 = { 0.15, 0.2 },
-	player_journey_04 = { 0.1, 0.3 }, player_journey_05 = { 0.05, 0.4 }, player_journey_06_A = { 0, 0.5 },
-	player_journey_06_B = { 0, 0.5 }, player_journey_07_A = { 0, 0.6 }, player_journey_07_B = { 0, 0.6 },
-	player_journey_08 = { 0, 0.8 }, player_journey_09 = { 0, 0.8 }, player_journey_010 = { 0, 0.8 },
-	player_journey_011_A = { 0, 0.8 }, player_journey_011_B = { 0, 0.8 }, player_journey_012_A = { 0, 0.8 },
-	player_journey_013_A = { 0, 0.8 }, player_journey_014 = { 0, 0.8 },
-	story_spillway_01 = { 0.25, 0.3 }, story_spillway_02 = { 0.25, 0.3 }, story_spillway_03 = { 0.25, 0.3 },
-	story_nomansland_01 = { 0, 0.2 }, story_nomansland_02 = { 0, 0.2 }, story_nomansland_03 = { 0, 0.2 },
+	player_journey_01 = { 0.25, 0 },
+	player_journey_02 = { 0.2, 0.1 },
+	player_journey_03 = { 0.15, 0.2 },
+	player_journey_04 = { 0.1, 0.3 },
+	player_journey_05 = { 0.05, 0.4 },
+	player_journey_06_A = { 0, 0.5 },
+	player_journey_06_B = { 0, 0.5 },
+	player_journey_07_A = { 0, 0.6 },
+	player_journey_07_B = { 0, 0.6 },
+	player_journey_08 = { 0, 0.8 },
+	player_journey_09 = { 0, 0.8 },
+	player_journey_010 = { 0, 0.8 },
+	player_journey_011_A = { 0, 0.8 },
+	player_journey_011_B = { 0, 0.8 },
+	player_journey_012_A = { 0, 0.8 },
+	player_journey_013_A = { 0, 0.8 },
+	player_journey_014 = { 0, 0.8 },
+	story_spillway_01 = { 0.25, 0.3 },
+	story_spillway_02 = { 0.25, 0.3 },
+	story_spillway_03 = { 0.25, 0.3 },
+	story_nomansland_01 = { 0, 0.2 },
+	story_nomansland_02 = { 0, 0.2 },
+	story_nomansland_03 = { 0, 0.2 },
 }
 -- Maelstrom entries (issue #31). Each of the six distinct recorded boards carried one Maelstrom pair on a
 -- map none of its common entries used: flash_mission_NN at danger 3 (4,4) and high_flash_mission_NN at
@@ -93,19 +127,27 @@ local MAELSTROM = {
 }
 
 local function copy(value)
-	if type(value) ~= "table" then return value end
+	if type(value) ~= "table" then
+		return value
+	end
 	local result = {}
-	for key, child in pairs(value) do result[key] = copy(child) end
+	for key, child in pairs(value) do
+		result[key] = copy(child)
+	end
 	return result
 end
 
 local function weighted(rng, options)
 	local total = 0
-	for _, option in ipairs(options) do total = total + option.weight end
+	for _, option in ipairs(options) do
+		total = total + option.weight
+	end
 	local roll = rng.integer(1, total)
 	for _, option in ipairs(options) do
 		roll = roll - option.weight
-		if roll <= 0 then return option end
+		if roll <= 0 then
+			return option
+		end
 	end
 end
 
@@ -123,11 +165,16 @@ end
 -- mutator reads (SoloPlaySettings.lua:112-123; mutator_toxic_gas_twins.lua:115-126). A Maelstrom entry
 -- (flag flash) starts as one, which selects the Maelstrom Grudge Marks (grudge_marks_utils.lua:27-60).
 function Missions.context(entry)
-	return { mission_name = entry.map, challenge = entry.challenge, resistance = entry.resistance,
-		circumstance_name = entry.circumstance, side_mission = entry.sideMission or "default",
+	return {
+		mission_name = entry.map,
+		challenge = entry.challenge,
+		resistance = entry.resistance,
+		circumstance_name = entry.circumstance,
+		side_mission = entry.sideMission or "default",
 		mission_giver_vo_override = entry.missionGiver,
 		pacing_control = entry.flags and entry.flags["activate_twins-100"] and { activate_twins = true } or nil,
-		is_flash = entry.flags and entry.flags.flash and true or nil }
+		is_flash = entry.flags and entry.flags.flash and true or nil,
+	}
 end
 
 -- generator: stores.lua's Stores.generator; now_ms: the client's server time in ms; campaigns: the captured
@@ -145,8 +192,13 @@ function Missions.new(require, generator, now_ms, campaigns)
 	local function pool(templates)
 		local maps = {}
 		for name, template in pairs(templates) do
-			if type(name) == "string" and not EXCLUDED[name] and type(template) == "table"
-				and template.mechanism_name == "adventure" and template.game_mode_name == "coop_complete_objective" then
+			if
+				type(name) == "string"
+				and not EXCLUDED[name]
+				and type(template) == "table"
+				and template.mechanism_name == "adventure"
+				and template.game_mode_name == "coop_complete_objective"
+			then
 				maps[#maps + 1] = name
 			end
 		end
@@ -158,7 +210,9 @@ function Missions.new(require, generator, now_ms, campaigns)
 	local function known(options, names)
 		local result = {}
 		for _, option in ipairs(options) do
-			if not option.name or (names and names[option.name]) then result[#result + 1] = option end
+			if not option.name or (names and names[option.name]) then
+				result[#result + 1] = option
+			end
 		end
 		return result
 	end
@@ -166,16 +220,25 @@ function Missions.new(require, generator, now_ms, campaigns)
 	local boards = {}
 	-- The board of rotation `index`, or nil and a reason. Cached for the current and previous rotation.
 	local function build(index)
-		if boards[index] then return boards[index] end
+		if boards[index] then
+			return boards[index]
+		end
 		local templates = setting(MISSION_TEMPLATES)
 		local objectives = setting(OBJECTIVE_TEMPLATES)
 		local circumstances = setting(CIRCUMSTANCE_TEMPLATES)
-		if not (templates and circumstances) then return nil, "mission settings unavailable" end
+		if not (templates and circumstances) then
+			return nil, "mission settings unavailable"
+		end
 		local maps = pool(templates)
-		if #maps == 0 then return nil, "no adventure missions" end
+		if #maps == 0 then
+			return nil, "no adventure missions"
+		end
 		local low, high = known(LOW, circumstances), known(HIGH, circumstances)
-		local sides = known(SIDES, objectives and type(objectives.side_mission) == "table" and objectives.side_mission.objectives)
-		if #low == 0 or #high == 0 then return nil, "board circumstances unknown" end
+		local sides =
+			known(SIDES, objectives and type(objectives.side_mission) == "table" and objectives.side_mission.objectives)
+		if #low == 0 or #high == 0 then
+			return nil, "board circumstances unknown"
+		end
 		local rng = generator("mission-board|" .. index)
 		for i = #maps, 2, -1 do
 			local j = rng.integer(1, i)
@@ -188,20 +251,38 @@ function Missions.new(require, generator, now_ms, campaigns)
 			for _, danger in ipairs(dangers) do
 				local altered = circumstance.name ~= "default"
 				local entry = {
-					id = rng.uuid(), map = map, challenge = DANGERS[danger][1], resistance = DANGERS[danger][2],
-					circumstance = circumstance.name, category = category or "common", credits = BASE[danger][1], xp = BASE[danger][2],
-					start = string.format("%d", start), expiry = string.format("%d", expiry), requiredLevel = 1,
+					id = rng.uuid(),
+					map = map,
+					challenge = DANGERS[danger][1],
+					resistance = DANGERS[danger][2],
+					circumstance = circumstance.name,
+					category = category or "common",
+					credits = BASE[danger][1],
+					xp = BASE[danger][2],
+					start = string.format("%d", start),
+					expiry = string.format("%d", expiry),
+					requiredLevel = 1,
 					-- The template's briefing voice, as SoloPlay picks it (SoloPlay.lua:98-108).
-					missionGiver = brief and brief.vo_profile or "sergeant_a", missionSize = 1,
-					displayIndex = #entries + 1, flags = {},
-					extraRewards = { circumstance = pair(altered and circumstance.extra and circumstance.extra[danger]),
-						sideMission = pair(side.name and side.extra[danger]) },
+					missionGiver = brief and brief.vo_profile or "sergeant_a",
+					missionSize = 1,
+					displayIndex = #entries + 1,
+					flags = {},
+					extraRewards = {
+						circumstance = pair(altered and circumstance.extra and circumstance.extra[danger]),
+						sideMission = pair(side.name and side.extra[danger]),
+					},
 					sideMission = side.name,
 				}
 				-- mission_board_view_blueprints.lua:1712-1718 reads flags.side; the records set altered too.
-				if altered then entry.flags.altered = {} end
-				if side.name then entry.flags.side = {} end
-				if category == "maelstrom" then entry.flags.flash = {} end
+				if altered then
+					entry.flags.altered = {}
+				end
+				if side.name then
+					entry.flags.side = {}
+				end
+				if category == "maelstrom" then
+					entry.flags.flash = {}
+				end
 				entries[#entries + 1] = entry
 			end
 		end
@@ -215,7 +296,9 @@ function Missions.new(require, generator, now_ms, campaigns)
 		local flashes = {}
 		for name in pairs(circumstances) do
 			local number = type(name) == "string" and name:match("^flash_mission_(%d+)$")
-			if number and circumstances["high_" .. name] then flashes[#flashes + 1] = number end
+			if number and circumstances["high_" .. name] then
+				flashes[#flashes + 1] = number
+			end
 		end
 		table.sort(flashes)
 		local flash_map = maps[MAPS_PER_BOARD + 1]
@@ -224,30 +307,60 @@ function Missions.new(require, generator, now_ms, campaigns)
 			local share = MAELSTROM[number] or MAELSTROM["03"]
 			for i, danger in ipairs({ 3, 5 }) do
 				local extra = { round5(share[1][i] * BASE[danger][1]), round5(share[2][i] * (BASE[danger][2] - 100)) }
-				add(flash_map, { name = (i == 2 and "high_" or "") .. "flash_mission_" .. number, extra = { [danger] = extra } },
-					{ danger }, {}, "maelstrom")
+				add(
+					flash_map,
+					{ name = (i == 2 and "high_" or "") .. "flash_mission_" .. number, extra = { [danger] = extra } },
+					{ danger },
+					{},
+					"maelstrom"
+				)
 			end
 		end
 		-- Story entries for every campaign mission and circumstance the game knows (STORY).
-		local campaign_list = type(campaigns) == "table" and type(campaigns.campaigns) == "table" and campaigns.campaigns or {}
+		local campaign_list = type(campaigns) == "table"
+				and type(campaigns.campaigns) == "table"
+				and campaigns.campaigns
+			or {}
 		for _, campaign in ipairs(campaign_list) do
-			for _, mission in ipairs(type(campaign) == "table" and type(campaign.missions) == "table" and campaign.missions or {}) do
+			for _, mission in
+				ipairs(type(campaign) == "table" and type(campaign.missions) == "table" and campaign.missions or {})
+			do
 				local map = type(mission) == "table" and mission.mission
-				if type(map) == "string" and type(templates[map]) == "table" and type(mission.circumstance) == "table" then
+				if
+					type(map) == "string"
+					and type(templates[map]) == "table"
+					and type(mission.circumstance) == "table"
+				then
 					local size = STORY_SIZE[map] or 1
 					local flags = { altered = {} }
-					for _, flag in ipairs(type(mission.flags) == "table" and mission.flags or {}) do flags[flag] = {} end
+					for _, flag in ipairs(type(mission.flags) == "table" and mission.flags or {}) do
+						flags[flag] = {}
+					end
 					local giver = type(mission.missionGiver) == "table" and mission.missionGiver[1] or "sergeant_a"
 					for _, circumstance in ipairs(mission.circumstance) do
 						local share = STORY[circumstance]
 						for danger, levels in ipairs(circumstances[circumstance] and DANGERS or {}) do
 							local credits, xp = BASE[danger][1] * size, (BASE[danger][2] - 100) * size
 							entries[#entries + 1] = {
-								id = rng.uuid(), map = map, challenge = levels[1], resistance = levels[2],
-								circumstance = circumstance, category = "story", credits = round5(credits), xp = round5(100 + xp),
-								start = string.format("%d", start), expiry = string.format("%d", expiry), requiredLevel = 1,
-								missionGiver = giver, missionSize = size, displayIndex = #entries + 1, flags = copy(flags),
-								extraRewards = { circumstance = share and { credits = round5(share[1] * credits), xp = round5(share[2] * xp) } },
+								id = rng.uuid(),
+								map = map,
+								challenge = levels[1],
+								resistance = levels[2],
+								circumstance = circumstance,
+								category = "story",
+								credits = round5(credits),
+								xp = round5(100 + xp),
+								start = string.format("%d", start),
+								expiry = string.format("%d", expiry),
+								requiredLevel = 1,
+								missionGiver = giver,
+								missionSize = size,
+								displayIndex = #entries + 1,
+								flags = copy(flags),
+								extraRewards = {
+									circumstance = share
+										and { credits = round5(share[1] * credits), xp = round5(share[2] * xp) },
+								},
 							}
 						end
 					end
@@ -261,7 +374,9 @@ function Missions.new(require, generator, now_ms, campaigns)
 		}
 		boards[index] = board
 		for k in pairs(boards) do
-			if k < index - 1 or k > index + 1 then boards[k] = nil end
+			if k < index - 1 or k > index + 1 then
+				boards[k] = nil
+			end
 		end
 		return board
 	end
@@ -275,7 +390,9 @@ function Missions.new(require, generator, now_ms, campaigns)
 		now = now or now_ms()
 		local index = missions.rotation(now)
 		local board, problem = build(index)
-		if not board then return nil, problem end
+		if not board then
+			return nil, problem
+		end
 		return copy(board), index, math.max(math.floor(((index + 1) * Missions.ROTATION_MS - now) / 1000), 0)
 	end
 	-- The entry with this id on the current or the previous board (the view may still show it at the turn
@@ -285,7 +402,9 @@ function Missions.new(require, generator, now_ms, campaigns)
 		for _, k in ipairs({ index, index - 1 }) do
 			local board = build(k)
 			for _, entry in ipairs(board and board.missions or {}) do
-				if entry.id == id then return copy(entry) end
+				if entry.id == id then
+					return copy(entry)
+				end
 			end
 		end
 	end
@@ -298,11 +417,26 @@ function Missions.new(require, generator, now_ms, campaigns)
 	function missions.reward(entry, side_done)
 		local credits, xp, circumstance_xp, side_mission_xp = entry.credits, entry.xp, 0, 0
 		local extra = entry.extraRewards or {}
-		if extra.circumstance then credits, circumstance_xp = credits + extra.circumstance.credits, extra.circumstance.xp end
-		if side_done and extra.sideMission then credits, side_mission_xp = credits + extra.sideMission.credits, extra.sideMission.xp end
-		return { credits = credits, xp = xp + circumstance_xp + side_mission_xp, circumstance_xp = circumstance_xp,
-			side_mission_xp = side_mission_xp, label = "index=" .. entry.displayIndex .. " map=" .. entry.map
-			.. " circumstance=" .. entry.circumstance .. " side=" .. (entry.sideMission and (side_done and "won" or "lost") or "none") }
+		if extra.circumstance then
+			credits, circumstance_xp = credits + extra.circumstance.credits, extra.circumstance.xp
+		end
+		if side_done and extra.sideMission then
+			credits, side_mission_xp = credits + extra.sideMission.credits, extra.sideMission.xp
+		end
+		return {
+			credits = credits,
+			xp = xp + circumstance_xp + side_mission_xp,
+			circumstance_xp = circumstance_xp,
+			side_mission_xp = side_mission_xp,
+			label = "index="
+				.. entry.displayIndex
+				.. " map="
+				.. entry.map
+				.. " circumstance="
+				.. entry.circumstance
+				.. " side="
+				.. (entry.sideMission and (side_done and "won" or "lost") or "none"),
+		}
 	end
 	return missions
 end

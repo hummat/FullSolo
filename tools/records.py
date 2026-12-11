@@ -10,14 +10,14 @@ names, character names and wallet balances are not copied.
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import statistics
 import sys
 import tempfile
+from pathlib import Path
+from typing import Any, TypeGuard
 from urllib.parse import urlsplit
-
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCAL = REPOSITORY / "local"
@@ -37,6 +37,7 @@ WALLETS = re.compile(r"/data/<id>/(?:account|characters/<id>)/wallets")
 
 
 # --- archive ---------------------------------------------------------------------------------
+
 
 def local_path(path: Path) -> Path:
     """Resolve path and refuse anything outside the repository's local/ directory."""
@@ -72,8 +73,7 @@ def archive(game: Path, destination: Path = RECORDS) -> list[tuple[str, str]]:
         else:
             conflicts.append(source.name)
     if conflicts:
-        raise ValueError("archived record differs from its source and is not a prefix of it: "
-                         + ", ".join(conflicts))
+        raise ValueError("archived record differs from its source and is not a prefix of it: " + ", ".join(conflicts))
     destination.mkdir(parents=True, exist_ok=True)
     for action, source, target in plan:
         if action == "skipped":
@@ -91,6 +91,7 @@ def archive(game: Path, destination: Path = RECORDS) -> list[tuple[str, str]]:
 
 
 # --- reading records -------------------------------------------------------------------------
+
 
 def read_records(path: Path) -> list[dict]:
     """Parse one JSONL record; a cut-off last line (record still being written) is dropped."""
@@ -151,8 +152,9 @@ def is_id_key(key: str) -> bool:
 
 def scalars(table: dict) -> dict:
     """Scalar fields of a table, minus identifier keys, UUIDs scrubbed."""
-    return {key: scrub(value) for key, value in table.items()
-            if not isinstance(value, (dict, list)) and not is_id_key(key)}
+    return {
+        key: scrub(value) for key, value in table.items() if not isinstance(value, (dict, list)) and not is_id_key(key)
+    }
 
 
 def spread(values: list) -> dict:
@@ -168,7 +170,8 @@ def overrides_fields(overrides: object) -> dict:
 
 # --- end-of-round reports --------------------------------------------------------------------
 
-def is_eor(body: object) -> bool:
+
+def is_eor(body: object) -> TypeGuard[dict]:
     """GameplaySession polls /gameplay/sessions/<id> and then GETs that body's _links.eor.href
     (gameplay_session.lua:24-44, backend_utilities.lua:128-177); ProgressionManager reads
     body.eor with .mission and .team.participants (progression_manager.lua:95-108,735-746).
@@ -186,7 +189,7 @@ def mission_won(mission: dict, participant: dict) -> bool | None:
         return mission["win"]
     for stat in as_list(participant.get("sessionStatistics")):
         if isinstance(stat, dict) and stat.get("typePath") == "mission":
-            for specifier in (stat.get("sessionValue") or {}):
+            for specifier in stat.get("sessionValue") or {}:
                 for part in specifier.split("|"):
                     if part.startswith("win:"):
                         return part == "win:true"
@@ -202,7 +205,7 @@ def participant_rewards(participant: dict) -> dict:
         if isinstance(stats, dict) and stats.get("type") in ("character", "account"):
             xp[stats["type"]] = stats.get("currentXp", 0) - stats.get("startXp", 0)
             levels[stats["type"]] = {"start": stats.get("startLevel"), "current": stats.get("currentLevel")}
-    currencies: dict[str, int] = {}
+    currencies: dict[str | None, int] = {}
     xp_cards = 0
     items = []
     level_ups = []
@@ -226,10 +229,21 @@ def participant_rewards(participant: dict) -> dict:
                 card_items.append(item)
         items.extend(card_items)
         if card.get("kind") == "levelUp":
-            level_ups.append({"target": card.get("target"), "level": card.get("level"),
-                              "items": [item["master_id"] for item in card_items]})
-    return {"xp_gained": xp, "levels": levels, "xp_reward_cards": xp_cards,
-            "currencies": currencies, "items": items, "level_ups": level_ups}
+            level_ups.append(
+                {
+                    "target": card.get("target"),
+                    "level": card.get("level"),
+                    "items": [item["master_id"] for item in card_items],
+                }
+            )
+    return {
+        "xp_gained": xp,
+        "levels": levels,
+        "xp_reward_cards": xp_cards,
+        "currencies": currencies,
+        "items": items,
+        "level_ups": level_ups,
+    }
 
 
 def summarise_eor(record: dict, body: dict, accounts: set[str]) -> dict:
@@ -246,10 +260,13 @@ def summarise_eor(record: dict, body: dict, accounts: set[str]) -> dict:
     game_mode = mission.get("gameModeDetails")
     if isinstance(game_mode, dict):
         details["gameModeDetails"] = scalars(game_mode)
-    details["sideMissions"] = [scalars(side) for side in as_list(mission.get("sideMissions"))
-                               if isinstance(side, dict)]
-    result = {"seq": record.get("seq"), "path": request_path(record), "mission": details,
-              "participants": len(participants)}
+    details["sideMissions"] = [scalars(side) for side in as_list(mission.get("sideMissions")) if isinstance(side, dict)]
+    result = {
+        "seq": record.get("seq"),
+        "path": request_path(record),
+        "mission": details,
+        "participants": len(participants),
+    }
     if participant is None:
         result["local_participant"] = None
         return result
@@ -260,6 +277,7 @@ def summarise_eor(record: dict, body: dict, accounts: set[str]) -> dict:
 
 # --- other sections --------------------------------------------------------------------------
 
+
 def summarise_board(missions: dict[str, dict]) -> dict:
     """Credits/xp offered per challenge and circumstance over unique mission-board entries."""
     groups: dict[str, dict[str, list]] = {"by_challenge": {}, "by_circumstance": {}}
@@ -267,23 +285,29 @@ def summarise_board(missions: dict[str, dict]) -> dict:
     categories: dict[str, int] = {}
     flags: dict[str, int] = {}
     for mission in missions.values():
-        for group, key in (("by_challenge", mission.get("challenge")), ("by_circumstance", mission.get("circumstance"))):
+        for group, key in (
+            ("by_challenge", mission.get("challenge")),
+            ("by_circumstance", mission.get("circumstance")),
+        ):
             groups[group].setdefault(str(key), []).append(mission)
         for kind, reward in (mission.get("extraRewards") or {}).items():
             extra.setdefault(kind, []).append(reward)
         category = str(mission.get("category"))
         categories[category] = categories.get(category, 0) + 1
-        for flag in (mission.get("flags") or {}):
+        for flag in mission.get("flags") or {}:
             name = UUID.sub("<id>", flag)
             flags[name] = flags.get(name, 0) + 1
 
     def offered(entries: list[dict]) -> dict:
-        return {"missions": len(entries),
-                "credits": spread([entry.get("credits", 0) for entry in entries]),
-                "xp": spread([entry.get("xp", 0) for entry in entries])}
+        return {
+            "missions": len(entries),
+            "credits": spread([entry.get("credits", 0) for entry in entries]),
+            "xp": spread([entry.get("xp", 0) for entry in entries]),
+        }
 
-    result = {group: {key: offered(entries) for key, entries in sorted(table.items())}
-              for group, table in groups.items()}
+    result: dict[str, dict] = {
+        group: {key: offered(entries) for key, entries in sorted(table.items())} for group, table in groups.items()
+    }
     result["extra_rewards"] = {kind: offered(entries) for kind, entries in sorted(extra.items())}
     result["categories"] = dict(sorted(categories.items()))
     result["flags"] = dict(sorted(flags.items()))
@@ -328,13 +352,18 @@ def crafted_item(item: object) -> dict:
     result.update(overrides_fields(overrides))
     for kind in ("traits", "perks"):
         if overrides.get(kind):
-            result[kind] = [scrub({key: entry.get(key) for key in ("id", "rarity", "value") if key in entry})
-                            for entry in as_list(overrides[kind]) if isinstance(entry, dict)]
+            result[kind] = [
+                scrub({key: entry.get(key) for key in ("id", "rarity", "value") if key in entry})
+                for entry in as_list(overrides[kind])
+                if isinstance(entry, dict)
+            ]
     return result
 
 
 def summary(files: list[Path]) -> dict:
-    sections = {name: {"sources": set()} for name in ("missions", "mission_board", "stores", "crafting", "contracts")}
+    sections: dict[str, dict[str, Any]] = {
+        name: {"sources": set()} for name in ("missions", "mission_board", "stores", "crafting", "contracts")
+    }
     eors = []
     board: dict[str, dict] = {}
     board_responses = 0
@@ -355,9 +384,15 @@ def summary(files: list[Path]) -> dict:
             method = str(record.get("method", "GET")).upper()
             body = response_body(record)
             if method == "POST" and CRAFTING.fullmatch(route):
-                request = record.get("request_body") if isinstance(record.get("request_body"), dict) else {}
-                entry = {"source": path.name, "seq": record.get("seq"), "op": request.get("op"),
-                         "request": scrub({key: value for key, value in request.items() if key != "op"})}
+                request = record.get("request_body")
+                if not isinstance(request, dict):
+                    request = {}
+                entry = {
+                    "source": path.name,
+                    "seq": record.get("seq"),
+                    "op": request.get("op"),
+                    "request": scrub({key: value for key, value in request.items() if key != "op"}),
+                }
                 if isinstance(body, dict):
                     entry["items"] = [crafted_item(item) for item in as_list(body.get("items"))]
                     entry["traits"] = [crafted_item(item) for item in as_list(body.get("traits"))]
@@ -396,14 +431,24 @@ def summary(files: list[Path]) -> dict:
                     if isinstance(mission, dict):
                         board.setdefault(str(mission.get("id")), mission)
                 sections["mission_board"]["sources"].add(path.name)
-            elif method == "GET" and STOREFRONT.fullmatch(route) and isinstance(body, dict):
-                name = STOREFRONT.fullmatch(route).group(1)
-                store = stores.setdefault(name, {"responses": 0, "offers": {}, "current_rotation_end": set(),
-                                                 "rerolls_this_rotation": set(), "sources": set()})
+            elif method == "GET" and (storefront := STOREFRONT.fullmatch(route)) and isinstance(body, dict):
+                name = storefront.group(1)
+                store = stores.setdefault(
+                    name,
+                    {
+                        "responses": 0,
+                        "offers": {},
+                        "current_rotation_end": set(),
+                        "rerolls_this_rotation": set(),
+                        "sources": set(),
+                    },
+                )
                 store["responses"] += 1
                 store["sources"].add(path.name)
-                for field, key in (("currentRotationEnd", "current_rotation_end"),
-                                   ("rerollsThisRotation", "rerolls_this_rotation")):
+                for field, key in (
+                    ("currentRotationEnd", "current_rotation_end"),
+                    ("rerollsThisRotation", "rerolls_this_rotation"),
+                ):
                     if field in body:
                         store[key].add(body[field])
                 for section in ("public", "personal"):
@@ -417,25 +462,37 @@ def summary(files: list[Path]) -> dict:
                 seq = record.get("seq", 0)
                 # Keep the latest state of each contract within the files read.
                 if key not in contracts or seq >= contracts[key][0]:
-                    contracts[key] = (seq, {
-                        "source": path.name,
-                        **scalars(contract),
-                        "reward": scrub(contract.get("reward")),
-                        "reroll_cost": scrub(contract.get("rerollCost")),
-                        "tasks": [{"criteria": scrub(task.get("criteria")), "reward": scrub(task.get("reward")),
-                                   **scalars(task)}
-                                  for task in as_list(contract.get("tasks")) if isinstance(task, dict)],
-                    })
+                    contracts[key] = (
+                        seq,
+                        {
+                            "source": path.name,
+                            **scalars(contract),
+                            "reward": scrub(contract.get("reward")),
+                            "reroll_cost": scrub(contract.get("rerollCost")),
+                            "tasks": [
+                                {
+                                    "criteria": scrub(task.get("criteria")),
+                                    "reward": scrub(task.get("reward")),
+                                    **scalars(task),
+                                }
+                                for task in as_list(contract.get("tasks"))
+                                if isinstance(task, dict)
+                            ],
+                        },
+                    )
                 sections["contracts"]["sources"].add(path.name)
 
     sections["missions"]["reports"] = eors
     sections["mission_board"].update(responses=board_responses, unique_missions=len(board), **summarise_board(board))
     sections["stores"]["storefronts"] = {
-        name: {"responses": store["responses"], "sources": sorted(store["sources"]),
-               "offer_count": len(store["offers"]),
-               "current_rotation_end": sorted(store["current_rotation_end"]),
-               "rerolls_this_rotation": sorted(store["rerolls_this_rotation"]),
-               "offers": sorted(store["offers"].values(), key=lambda offer: json.dumps(offer, sort_keys=True))}
+        name: {
+            "responses": store["responses"],
+            "sources": sorted(store["sources"]),
+            "offer_count": len(store["offers"]),
+            "current_rotation_end": sorted(store["current_rotation_end"]),
+            "rerolls_this_rotation": sorted(store["rerolls_this_rotation"]),
+            "offers": sorted(store["offers"].values(), key=lambda offer: json.dumps(offer, sort_keys=True)),
+        }
         for name, store in sorted(stores.items())
     }
     sections["crafting"]["operations"] = crafting

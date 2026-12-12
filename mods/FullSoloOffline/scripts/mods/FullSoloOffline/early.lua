@@ -33,6 +33,8 @@ local function show_notices()
 	end
 end
 
+local show_import
+
 local function caller_state()
 	local probe = rawget(_G, "FULLSOLO_PROBE")
 	local current = probe and probe.current_state or state.current
@@ -80,6 +82,9 @@ end
 BackendManager.update = function(_, _, t)
 	if notices[1] then
 		show_notices()
+	end
+	if show_import then
+		show_import()
 	end
 	if
 		state.phase ~= "not-started"
@@ -231,33 +236,33 @@ local stores = Stores.new(require, function()
 end, function()
 	return Managers.backend:get_server_time()
 end)
-local function read_json(filename)
-	-- DML binaries/mod_loader:19-33 retains io after the global is removed.
-	local file = Mods.lua.io.open("./../mods/FullSoloOffline/data/" .. filename, "rb")
-	if not file then
-		log("DATA " .. filename .. " missing")
-		return nil
+local mod_dir = "./../mods/FullSoloOffline/"
+local import_dir = mod_dir .. "import/"
+local json = { encode = cjson.encode, decode = cjson.decode }
+local io = Mods.lua.io -- DML binaries/mod_loader:19-33 retains io after the global is removed.
+local function read_json(path)
+	local bytes = Save.read_file(io, path)
+	if not bytes then
+		return bytes
 	end
-	local bytes = file:read("*a")
-	file:close()
 	-- cjson is a game global: backend_manager.lua:244; no decoder dependency added.
-	local ok, value = pcall(cjson.decode, bytes)
+	local ok, value = pcall(json.decode, bytes)
 	if not ok then
-		log("DATA " .. filename .. " invalid-json")
-		return nil
+		return false
 	end
 	return value
 end
-local data, manifest = Router.load(read_json)
 -- The hub's mission board (issue #12): boards generated per rotation of the same clock, with story entries
 -- from the captured campaigns list.
 local Missions = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/missions")
 if type(Missions) ~= "table" then
 	error("FullSoloOffline missions unavailable; startup refused")
 end
-local missions = Missions.new(require, Stores.generator, function()
-	return Managers.backend:get_server_time()
-end, type(data) == "table" and data.campaigns or nil)
+local function new_missions(data)
+	return Missions.new(require, Stores.generator, function()
+		return Managers.backend:get_server_time()
+	end, data.campaigns)
+end
 -- Havoc (issue #12): orders on the captured settings' rank system, each carrying the data string the game's
 -- own generator writes (utilities/havoc.lua:16-135), read while an order is made in the hub. The account's
 -- captured online Havoc state seeds the first order (havoc.lua Havoc.seed). It is read here, not by
@@ -267,26 +272,122 @@ local Havoc = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/hav
 if type(Havoc) ~= "table" then
 	error("FullSoloOffline havoc unavailable; startup refused")
 end
-local havoc_captured = {}
-if type(manifest) == "table" and type(manifest.files) == "table" then
-	for key, name in pairs({
-		orders = "havoc_orders",
-		summary = "havoc_summary",
-		latest = "havoc_latest",
-		status = "havoc_status",
-	}) do
-		if manifest.files[name .. ".json"] then
-			havoc_captured[key] = read_json(name .. ".json")
+local function load_dataset(dir, complete)
+	local seen, missing = {}, false
+	local function read(filename)
+		seen[filename] = true
+		local body = read_json(dir .. filename)
+		if not body then
+			missing = true
+			log("DATA " .. filename .. " missing or invalid-json")
+		end
+		return body or nil
+	end
+	local data, manifest = Router.load(read)
+	local havoc_captured = {}
+	if type(manifest) == "table" and type(manifest.files) == "table" then
+		for key, name in pairs({
+			orders = "havoc_orders",
+			summary = "havoc_summary",
+			latest = "havoc_latest",
+			status = "havoc_status",
+		}) do
+			if manifest.files[name .. ".json"] then
+				havoc_captured[key] = read(name .. ".json")
+			end
+		end
+		if complete then
+			for name in pairs(manifest.files) do
+				if not name:match("^[%w_%.%-]+%.json$") or name:find("..", 1, true) then
+					return nil
+				end
+				if not seen[name] then
+					read(name)
+				end
+			end
 		end
 	end
+	local valid = Router.validate(data, manifest)
+	if complete and (missing or not valid) then
+		return nil
+	end
+	local havoc, havoc_problem = Havoc.new(require, data.havoc_settings, function(rank)
+		return require("scripts/utilities/havoc").generate_havoc_data(rank)
+	end, function()
+		return Managers.backend:get_server_time()
+	end, function()
+		return Application.guid()
+	end, havoc_captured)
+	return {
+		data = data,
+		manifest = manifest,
+		havoc = havoc,
+		havoc_problem = havoc_problem,
+		binding = valid and {
+			capture_sha256 = manifest.capture_sha256,
+			account_sub = data.authentication.sub,
+			offline_import_id = manifest.offline_import_id,
+		} or nil,
+		validate = function(saved_state)
+			return Router.validate_state(data, saved_state, creation, havoc)
+		end,
+		migrate = function(saved_state)
+			return Router.migrate_gear_ids(data, saved_state, Stores.gear_id)
+		end,
+	}
 end
-local havoc, havoc_problem = Havoc.new(require, type(data) == "table" and data.havoc_settings or nil, function(rank)
-	return require("scripts/utilities/havoc").generate_havoc_data(rank)
-end, function()
-	return Managers.backend:get_server_time()
-end, function()
-	return Application.guid()
-end, havoc_captured)
+
+local Import = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/import")
+if type(Import) ~= "table" then
+	error("FullSoloOffline import unavailable; startup refused")
+end
+-- The launcher may have stopped between its two directory renames. The base is still
+-- available under import/base, and the same slot tag selects the staged dataset.
+local base_dir = mod_dir .. "data/"
+if
+	Save.read_file(io, base_dir .. "manifest.json") == nil and Save.read_file(io, import_dir .. "base/manifest.json")
+then
+	base_dir = import_dir .. "base/"
+end
+local selected = assert(load_dataset(base_dir))
+local store, pending
+if selected.binding then
+	selected, store, pending = Import.resolve(selected, {
+		read_json = function(name)
+			return read_json(import_dir .. name)
+		end,
+		read = function(name)
+			return Save.read_file(io, import_dir .. name)
+		end,
+		load_staged = function()
+			-- A malformed optional entry can fail while Router.load or Havoc builds its indexes.
+			local ok, dataset = pcall(load_dataset, import_dir .. "data/", true)
+			return ok and dataset or nil
+		end,
+		open = function(dataset, alternate)
+			return Save.open(
+				io,
+				json,
+				"./../mods/FullSoloSave/",
+				dataset.binding,
+				dataset.validate,
+				log,
+				dataset.migrate,
+				alternate
+			)
+		end,
+		notify = notify,
+	})
+	if not store then
+		log("STARTUP refused: local save unavailable; native auth remains inactive")
+		notify(
+			"FullSolo is not running: it refused the local save. The [FullSoloOffline] lines in the game log say why."
+		)
+		return
+	end
+end
+local data, manifest, havoc, havoc_problem = selected.data, selected.manifest, selected.havoc, selected.havoc_problem
+local missions = new_missions(data)
 if havoc then
 	log(
 		"HAVOC seed rank="
@@ -305,32 +406,6 @@ if havoc then
 else
 	log("HAVOC unavailable (" .. havoc_problem .. ")")
 end
-local store
-if Router.validate(data, manifest) then
-	-- local-save-design §1: two slots in a marked directory outside the mod (cwd is binaries, as for
-	-- read_json). Save.open logs SAVE loaded/fresh/disabled/refused itself, and SAVE migrated when it
-	-- rewrote gear ids of an older save (issue #21).
-	store = Save.open(
-		Mods.lua.io,
-		{ encode = cjson.encode, decode = cjson.decode },
-		"./../mods/FullSoloSave/",
-		{ capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub },
-		function(saved_state)
-			return Router.validate_state(data, saved_state, creation, havoc)
-		end,
-		log,
-		function(saved_state)
-			return Router.migrate_gear_ids(data, saved_state, Stores.gear_id)
-		end
-	)
-	if not store then
-		log("STARTUP refused: local save unavailable; native auth remains inactive")
-		notify(
-			"FullSolo is not running: it refused the local save. The [FullSoloOffline] lines in the game log say why."
-		)
-		return
-	end
-end
 -- Router.new revalidates, logs each dataset problem and returns nil before using a missing store.
 local router =
 	Router.new(data, manifest, Promise, log, caller_state, store, creation, stores, require, notify, missions, havoc)
@@ -340,6 +415,67 @@ if not router then
 		"FullSolo is not running: its offline data is incomplete. The [FullSoloOffline] lines in the game log say why."
 	)
 	return
+end
+if pending then
+	local function mark_import(accept)
+		if store.generation ~= pending.base_generation then
+			notify("FullSolo skipped the online import: the save generation changed.")
+			return
+		end
+		if not Save.write_verified(io, import_dir .. (accept and "accept" or "decline"), pending.id) then
+			notify("FullSolo could not save your import choice.")
+		elseif accept then
+			-- The main menu's Quit Game confirmation calls this (system_view_content_list.lua:209-230).
+			Application.quit()
+		end
+	end
+	show_import = function()
+		local ui = Managers.ui
+		-- Let the stock news view and any other popup finish first (main_menu_view.lua:605;
+		-- ui_manager.lua:687-689,1464-1507; constant_element_popup_handler.lua:516 accepts raw labels).
+		if not ui or not ui:view_active("main_menu_view") or ui:view_active("news_view") or ui:handling_popups() then
+			return
+		end
+		show_import = nil
+		if store.generation ~= pending.base_generation then
+			notify("FullSolo skipped the online import: the save generation changed.")
+			return
+		end
+		local lines = { "Importing replaces offline progress for these operatives:" }
+		for _, operative in ipairs(pending.operatives) do
+			lines[#lines + 1] = string.format(
+				"%s (%s): level %d offline, level %d online",
+				operative.name,
+				operative.archetype,
+				operative.offline_level,
+				operative.online_level
+			)
+		end
+		Managers.event:trigger("event_show_ui_popup", {
+			title_text_unlocalized = "Import online progress?",
+			description_text_unlocalized = table.concat(lines, "\n"),
+			type = "warning",
+			options = {
+				{
+					text = "Import and quit",
+					no_localization = true,
+					close_on_pressed = true,
+					callback = function()
+						mark_import(true)
+					end,
+				},
+				{
+					text = "Keep offline progress",
+					no_localization = true,
+					close_on_pressed = true,
+					hotkey = "back",
+					callback = function()
+						mark_import(false)
+					end,
+				},
+			},
+		})
+	end
 end
 Router.install(BackendManager, router)
 -- state_main_menu.lua:176-196 awaits this write before SoloPlay can start a mission.

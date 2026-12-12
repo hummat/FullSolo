@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+from bisect import bisect_right
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -100,7 +101,9 @@ def dataset_account(dataset: Path, manifest: dict) -> str:
     return match.group(1).lower()
 
 
-def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False) -> Path:
+def merge_game_data(
+    base: Path, capture: Path, out: Path, hub_only: bool = False, *, required: tuple[str, ...] = ()
+) -> Path:
     """Write <base hash>+<new hash>/ under `out`: the base with the new capture's game data, or with
     `hub_only` with just its hub circumstance."""
     out = local_path(out)
@@ -114,6 +117,7 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
     with tempfile.TemporaryDirectory(dir=LOCAL) as scratch:
         extract(capture, Path(scratch))
         (new,) = Path(scratch).iterdir()
+        require_entries(new, required)
         new_manifest = read_json(new / "manifest.json")
         if dataset_account(new, new_manifest) != account:
             raise ValueError("the new capture belongs to another account")
@@ -151,7 +155,12 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
         if hub_only:
             game_data = {
                 key: base_manifest[key]
-                for key in ("game_version", "game_data_source_capture", "game_data_capture_sha256")
+                for key in (
+                    "game_version",
+                    "game_data_source_capture",
+                    "game_data_capture_sha256",
+                    "game_data_capture_mtime_ns",
+                )
                 if key in base_manifest
             }
         else:
@@ -159,6 +168,7 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
                 "game_version": new_manifest["game_version"],
                 "game_data_source_capture": new_manifest["source_capture"],
                 "game_data_capture_sha256": new_hash,
+                "game_data_capture_mtime_ns": new_manifest["capture_mtime_ns"],
             }
         destination = local_path(game_data_destination(base_manifest, new_hash, out))
         if destination.exists():
@@ -172,10 +182,16 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
             "capture_sha256": base_hash,
             "base_manifest_sha256": base_manifest["manifest_sha256"],
             "extracted_at": base_manifest["extracted_at"],
+            **({"capture_mtime_ns": base_manifest["capture_mtime_ns"]} if "capture_mtime_ns" in base_manifest else {}),
             "merged_at": datetime.now(UTC).isoformat(),
             "records_read": base_manifest["records_read"],
             **game_data,
             **({"operative_sync": base_manifest["operative_sync"]} if "operative_sync" in base_manifest else {}),
+            **{
+                key: base_manifest[key]
+                for key in ("offline_import_id", "offline_import_capture_sha256")
+                if key in base_manifest
+            },
             "files": files,
         }
         # The extractor's fingerprint: canonical manifest content before adding its own digest.
@@ -297,7 +313,16 @@ def reset_operative(state: dict, operative: str, refreshed: dict[str, dict], dro
             overlay.pop(uuid, None)
 
 
-def merge_operative(base: Path, capture: Path, out: Path, name: str, state: dict) -> Path:
+def merge_operative(
+    base: Path,
+    capture: Path,
+    out: Path,
+    name: str,
+    state: dict,
+    *,
+    operative_id: str | None = None,
+    extracted: Path | None = None,
+) -> Path:
     """Replace one captured operative and update its save deltas; preserve the base binding and game data."""
     out = local_path(out)
     manifest = read_json(base / "manifest.json")
@@ -307,13 +332,17 @@ def merge_operative(base: Path, capture: Path, out: Path, name: str, state: dict
     base_ids = {character["id"] for character in characters}
     LOCAL.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=LOCAL) as scratch:
-        extract(capture, Path(scratch))
-        (new,) = Path(scratch).iterdir()
+        if extracted is None:
+            extract(capture, Path(scratch))
+            (new,) = Path(scratch).iterdir()
+        else:
+            new = extracted
         newer = read_json(new / "manifest.json")
         if dataset_account(new, newer) != account:
             raise ValueError("the new capture belongs to another account")
         online = own_roster(new, newer, account)
-        matching = [character for character in list_field(online, "characters") if character.get("name") == name]
+        key, value = ("name", name) if operative_id is None else ("id", operative_id)
+        matching = [character for character in list_field(online, "characters") if character.get(key) == value]
         if len(matching) != 1:
             problem = "no operative has" if not matching else "more than one operative has"
             raise ValueError(f"{problem} the name {name!r} in the account's capture")
@@ -442,6 +471,115 @@ def merge_operative(base: Path, capture: Path, out: Path, name: str, state: dict
         destination.parent.mkdir(parents=True, exist_ok=True)
         staged.rename(destination)
     return destination
+
+
+def require_entries(dataset: Path, required: tuple[str, ...]) -> None:
+    missing = [name for name in required if not (dataset / f"{name}.json").is_file()]
+    if missing:
+        raise ValueError("it lacks " + ", ".join(missing))
+
+
+def character_progress(dataset: Path) -> dict[str, dict]:
+    result = {}
+    for entry in list_field(read_json(dataset / "progression.json"), "progressionInfo"):
+        if entry.get("type") == "character" and isinstance(entry.get("id"), str):
+            if entry["id"] in result:
+                raise ValueError("the capture lists an operative's progression twice")
+            result[entry["id"]] = entry
+    return result
+
+
+def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, required: tuple[str, ...]) -> bool:
+    """Prepare a pending import without changing the installed dataset or save."""
+    manifest = read_json(base / "manifest.json")
+    account = dataset_account(base, manifest)
+    if account != slot["account_sub"].lower() or manifest["capture_sha256"] != slot["capture_sha256"]:
+        raise ValueError("the import base does not match the local save")
+    with capture.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if digest == manifest.get("offline_import_capture_sha256"):
+        return False
+    token = hashlib.sha256(f"{manifest['manifest_sha256']}:{digest}:{slot['generation']}".encode()).hexdigest()
+    pending = destination / "pending.json"
+    if pending.is_file() and not (destination / "decline").exists():
+        try:
+            if read_json(pending).get("id") == token:
+                return True
+        except (ValueError, AttributeError):
+            pass
+
+    LOCAL.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=LOCAL) as scratch:
+        work = Path(scratch)
+        extract(capture, work)
+        (new,) = work.iterdir()
+        require_entries(new, required)
+        newer = read_json(new / "manifest.json")
+        if dataset_account(new, newer) != account:
+            raise ValueError("the new capture belongs to another account")
+        local_roster = list_field(own_roster(base, manifest, account), "characters")
+        online_roster = {entry["id"]: entry for entry in list_field(own_roster(new, newer, account), "characters")}
+        offline_progress = character_progress(base)
+        online_progress = character_progress(new)
+        curve_file = base / "experience_table_character.json"
+        curve = read_json(curve_file).get("levelCurve", []) if curve_file.is_file() else []
+        state = slot["state"]
+        summary = []
+        dataset = base
+        for character in local_roster:
+            operative = character["id"]
+            online = online_roster.get(operative)
+            level = online_progress.get(operative, {})
+            local = offline_progress.get(operative, {})
+            old_xp, new_xp = local.get("currentXp", 0), level.get("currentXp")
+            if online is None or type(new_xp) is not int or type(old_xp) is not int or new_xp <= old_xp:
+                continue
+            offline_level = local.get("currentLevel", 1)
+            saved_xp = state.get("progression", {}).get(operative, {}).get("currentXp")
+            if saved_xp is not None and curve:
+                offline_level = max(offline_level, bisect_right(curve, saved_xp))
+            summary.append(
+                {
+                    "name": online["name"],
+                    "archetype": online["archetype"],
+                    "offline_level": offline_level,
+                    "online_level": level["currentLevel"],
+                }
+            )
+            merged = merge_operative(
+                dataset, capture, work, online["name"], state, operative_id=operative, extracted=new
+            )
+            if dataset != base:
+                shutil.rmtree(dataset)
+            dataset = merged
+        if not summary:
+            return False
+
+        updated = read_json(dataset / "manifest.json")
+        updated.pop("manifest_sha256")
+        updated["offline_import_id"] = token
+        updated["offline_import_capture_sha256"] = digest
+        canonical = json.dumps(updated, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        updated["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        (dataset / "manifest.json").write_text(json.dumps(updated, ensure_ascii=False) + "\n", encoding="utf-8")
+        with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+            staging = Path(temp) / destination.name
+            shutil.copytree(dataset, staging / "data")
+            metadata = {
+                "id": token,
+                "base_manifest_sha256": manifest["manifest_sha256"],
+                "manifest_sha256": updated["manifest_sha256"],
+                "capture_sha256": slot["capture_sha256"],
+                "account_sub": slot["account_sub"],
+                "base_generation": slot["generation"],
+                "operatives": summary,
+            }
+            (staging / "state.json").write_text(json.dumps(state, allow_nan=False) + "\n", encoding="utf-8")
+            (staging / "pending.json").write_text(json.dumps(metadata, allow_nan=False) + "\n", encoding="utf-8")
+            if destination.exists():
+                shutil.rmtree(destination)
+            staging.rename(destination)
+    return True
 
 
 def master_id(item: Any) -> str | None:

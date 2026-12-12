@@ -282,43 +282,39 @@ local PATH_METHODS = {
 	["BackendManager.url_request"] = true,
 }
 
--- Record mode: the user's own online sessions, kept as the basis for FullSolo's economy rules
--- (GitHub issue #3). Test runs load autopilot (fullsolo-run.sh capture and offline) or
--- FullSoloOffline (offline and play), and the player tool's online command asks for a capture
--- with the marker file FULLSOLO_CAPTURE (tools/fullsolo.py); every other load order is recorded.
--- DML lists every mod before it runs the first descriptor (mods/base/mod_manager.lua
--- _build_mod_table, _load_mod). An unreadable list keeps the test behaviour.
-local CAPTURE_MARKER = "./../mods/FullSoloProbe/FULLSOLO_CAPTURE"
-
-local function is_record_mode()
-	local marker = Mods.lua.io.open(CAPTURE_MARKER, "r")
-
+-- Player captures are numbered on request; plain online play replaces one snapshot.
+-- An unmanaged load order keeps the standalone record mode unless it loads a test mod.
+-- DML builds the list before the first descriptor (mods/base/mod_manager.lua _build_mod_table, _load_mod).
+local function marked(name)
+	local marker = Mods.lua.io.open("./../mods/FullSoloProbe/" .. name, "r")
 	if marker then
 		marker:close()
-
-		return false
+		return true
 	end
+	return false
+end
 
+local function capture_mode()
+	if marked("FULLSOLO_CAPTURE") then
+		return "test"
+	end
 	local managers = rawget(_G, "Managers")
 	local mod_manager = type(managers) == "table" and rawget(managers, "mod")
 	local entries = type(mod_manager) == "table" and rawget(mod_manager, "_mods")
-
 	if type(entries) ~= "table" then
-		return false
+		return "test"
 	end
-
 	for _, entry in pairs(entries) do
 		local name = type(entry) == "table" and entry.name
-
 		if name == "autopilot" or name == "FullSoloOffline" then
-			return false
+			return "test"
 		end
 	end
-
-	return true
+	return marked("FULLSOLO_ONLINE") and "online" or "record"
 end
 
-local record_mode = is_record_mode()
+local mode = capture_mode()
+local record_mode, online_mode = mode == "record", mode == "online"
 
 state.record_mode = record_mode
 
@@ -332,6 +328,8 @@ if capture then
 	if record_mode then
 		-- UTC launch time; DML keeps os in Mods.lua (binaries/mod_loader:26-31).
 		capture.set_name_format("record-" .. Mods.lua.os.date("!%Y%m%dT%H%M%SZ") .. "-%d.jsonl")
+	elseif online_mode then
+		capture.replace_file("online.jsonl")
 	end
 
 	capture.set_context(function()
@@ -339,10 +337,11 @@ if capture then
 	end)
 end
 
--- Record mode keeps every backend response but drops the promise copies, which repeat those
--- responses in consumed form (33 MB of a 54 MB launch in capture 9).
-local MAX_HTTP_PER_PATH = record_mode and math.huge or 5
-local PROMISE_SAMPLES = record_mode and 0 or 3
+-- Online keeps later responses as well: extract_local_data.py picks the last successful record.
+-- The two small identity promises supply the account and selected character; HTTP holds the rest.
+local MAX_HTTP_PER_PATH = mode == "test" and 5 or math.huge
+local PROMISE_SAMPLES = mode == "test" and 3 or 0
+local ONLINE_PROMISES = { ["BackendManager.authenticate"] = true, ["Account.get_selected_character"] = true }
 
 state.http_counts = {}
 -- Requests the DMF script issues itself (FullSoloProbe.lua fetch_operatives). Each entry lists
@@ -378,6 +377,13 @@ local function probe_initiated(target)
 end
 
 local function capture_http(label, target, options, promise)
+	if
+		online_mode
+		and label == "BackendManager.url_request"
+		and (type(target) ~= "string" or not target:find("/items/versions/", 1, true))
+	then
+		return
+	end
 	local key = label .. " " .. tostring(target)
 	local n = (state.http_counts[key] or 0) + 1
 	local initiator = probe_initiated(target) and "probe" or nil
@@ -440,7 +446,12 @@ local function make_wrapper(label, orig)
 	return function(...)
 		local ok, n = pcall(record, label)
 
-		if capture and ok and type(n) == "number" and n <= PROMISE_SAMPLES then
+		if
+			capture
+			and ok
+			and type(n) == "number"
+			and (n <= PROMISE_SAMPLES or online_mode and ONLINE_PROMISES[label])
+		then
 			return pass_promise(label, n, orig(...))
 		end
 
@@ -797,7 +808,7 @@ log(
 	tostring(rawget(_G, "FRAME_INDEX")),
 	tostring(rawget(_G, "HAS_STEAM")),
 	steam_connected(),
-	record_mode and "record" or "test"
+	mode
 )
 if capture then
 	local capture_path, capture_error = capture.path()

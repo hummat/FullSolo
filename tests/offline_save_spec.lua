@@ -336,3 +336,126 @@ describe("offline save", function()
 		end
 	end)
 end)
+
+describe("offline operative import", function()
+	local Import = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/import.lua")
+	local import_id = string.rep("b", 64)
+	local base = { binding = binding, manifest = { manifest_sha256 = string.rep("c", 64) }, validate = validate_state }
+	local staged = {
+		binding = {
+			account_sub = binding.account_sub,
+			capture_sha256 = binding.capture_sha256,
+			offline_import_id = import_id,
+		},
+		manifest = { manifest_sha256 = string.rep("d", 64) },
+		validate = function(state)
+			return type(state) == "table" and state.mission_seq == 21
+		end,
+	}
+	local pending, state, markers, dataset
+
+	before_each(function()
+		reset({ [marker] = "fullsolo-local-save", [slot_a] = slot(7, { mission_seq = 22 }) })
+		pending = {
+			id = import_id,
+			account_sub = binding.account_sub,
+			capture_sha256 = binding.capture_sha256,
+			base_generation = 7,
+			base_manifest_sha256 = base.manifest.manifest_sha256,
+			manifest_sha256 = staged.manifest.manifest_sha256,
+			operatives = { { name = "Fixture", archetype = "veteran", offline_level = 25, online_level = 20 } },
+		}
+		state = { mission_seq = 21 }
+		markers, dataset = { accept = import_id }, staged
+	end)
+
+	local function start()
+		return Import.resolve(base, {
+			read_json = function(name)
+				return name == "pending.json" and pending or state
+			end,
+			read = function(name)
+				return markers[name]
+			end,
+			load_staged = function()
+				return dataset
+			end,
+			open = function(selected, alternate)
+				return Save.open(mock_io, json, dir, selected.binding, selected.validate, log, nil, alternate)
+			end,
+			notify = log,
+		})
+	end
+
+	local function assert_base()
+		local selected, store = start()
+		assert.equals(base, selected)
+		assert.equals(7, store.generation)
+		assert.equals(22, store.state.mission_seq)
+		assert.same({}, writes)
+	end
+
+	it("offers the import before consent and honours a decline", function()
+		markers.accept = nil
+		local selected, store, offer = start()
+		assert.equals(base, selected)
+		assert.equals(7, store.generation)
+		assert.equals(import_id, offer.id)
+		markers.decline = import_id
+		local _, _, declined = start()
+		assert.is_nil(declined)
+		assert.same({}, writes)
+	end)
+
+	it("commits an accepted import to the other slot and resumes without writing again", function()
+		local selected, store = start()
+		assert.equals(staged, selected)
+		assert.equals(8, store.generation)
+		assert.same(state, store.state)
+		assert.equals(import_id, decode(files[slot_b]).offline_import_id)
+		assert.equals(7, decode(files[slot_a]).generation)
+
+		selected, store = start()
+		assert.equals(staged, selected)
+		assert.equals(8, store.generation)
+		assert.same({ slot_b }, writes)
+		assert(staged.validate(store.state))
+	end)
+
+	it("keeps the previous data and save when the generation changed", function()
+		pending.base_generation = 6
+		assert_base()
+		assert.is_true(logged("generation changed"))
+	end)
+
+	it("keeps the previous data and save when the account differs", function()
+		pending.account_sub = foreign_id
+		assert_base()
+	end)
+
+	it("keeps the previous data and save when the staged dataset is missing", function()
+		dataset = nil
+		assert_base()
+		assert.is_true(logged("is damaged"))
+	end)
+
+	it("keeps the previous data and save when the staged state is damaged", function()
+		state.mission_seq = "invalid"
+		assert_base()
+		assert.is_true(logged("is damaged"))
+	end)
+
+	it("keeps the old pair after a torn write and retries the import on restart", function()
+		faults.readback = slot_b
+		local selected, store = start()
+		assert.equals(base, selected)
+		assert.equals(7, store.generation)
+		assert.equals(22, store.state.mission_seq)
+		assert.is_true(logged("read%-back mismatch"))
+		faults.readback = nil
+		selected, store = start()
+		assert.equals(staged, selected)
+		assert.equals(8, store.generation)
+		assert.same({ slot_b, slot_b }, writes)
+	end)
+end)

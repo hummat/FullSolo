@@ -13,7 +13,9 @@
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #
-# capture runs online to the main menu with the probe and keeps its capture.
+# capture runs online to the main menu with the probe and keeps its capture. It also loads
+# FullSoloSync, as the player tool's online does, so the run logs the build sync's plan for the
+# player's own save; the autopilot never answers its popup, so the sync writes nothing.
 # offline blocks the game's network with the root-installed copy of
 # tools/darktide-netblock.sh, asks tools/darktide-launch.sh (the Steam launch
 # prefix) for one blocked launch, and checks that the game landed in the block's
@@ -120,9 +122,9 @@ capture() {
 			*) usage ;;
 		esac
 	done
-	prepare "$label" FullSoloProbe.zip
-	install_zips FullSoloProbe.zip
-	run_autopilot --mods FullSoloProbe,autopilot,SoloPlay --stop-at main_menu
+	prepare "$label" FullSoloProbe.zip FullSoloSync.zip
+	install_zips FullSoloProbe.zip FullSoloSync.zip
+	run_autopilot --mods FullSoloProbe,FullSoloSync,autopilot,SoloPlay --stop-at main_menu
 	collect
 	[[ -z $captured ]] || echo "extract: python3 tools/extract_local_data.py $captured --out local/data"
 	return "$runner_status"

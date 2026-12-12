@@ -70,6 +70,9 @@ class GameFolder(unittest.TestCase):
         self.data = self.mods / "FullSoloOffline" / "data"
         self.installed_build = self.mods / "FullSoloOffline" / fullsolo.INSTALLED_BUILD
         self.marker = self.mods / "FullSoloProbe" / fullsolo.CAPTURE_MARKER
+        self.online_marker = self.marker.with_name(fullsolo.ONLINE_MARKER)
+        self.online_capture = self.marker.with_name(fullsolo.ONLINE_CAPTURE)
+        self.pending = self.data.with_name("import")
         self.save = self.mods / fullsolo.SAVE
         self.start = time.time()
         self.captures = 0
@@ -109,7 +112,9 @@ class GameFolder(unittest.TestCase):
         os.utime(path, (stamp, stamp))
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
-    def operative_capture(self, tag: str, *, id: str = FIRST, slots: int = 3, cut_gear: bool = False) -> Path:
+    def operative_capture(
+        self, tag: str, *, id: str = FIRST, slots: int = 3, cut_gear: bool = False, batch: bool = False
+    ) -> Path:
         def gear(uuid: str, owner: str, rarity: int) -> dict:
             return {
                 "uuid": uuid,
@@ -167,10 +172,29 @@ class GameFolder(unittest.TestCase):
             "talentPoints": 16,
             "expertisePoints": 0,
         }
+        levels = [] if base else [progression]
+        if batch:
+            levels = [
+                dict(
+                    progression,
+                    currentLevel=1,
+                    currentXp=0,
+                    currentXpInLevel=0,
+                    neededXpForNextLevel=10,
+                ),
+                dict(
+                    progression,
+                    id=CREATED_ONLINE,
+                    currentLevel=1,
+                    currentXp=0,
+                    currentXpInLevel=0,
+                    neededXpForNextLevel=10,
+                ),
+            ]
         records = {
             **{path: required.get(path, {}) for path in REQUIRED_PATHS},
             f"{prefix}/characters": {"characters": [target, other]},
-            f"{prefix}/progression": {"progressionInfo": [] if base else [progression]},
+            f"{prefix}/progression": {"progressionInfo": levels},
             f"{prefix}/account/wallets": account_wallet,
             "/game-settings": {"properties": {"tag": tag}},
             GEAR: {
@@ -184,6 +208,17 @@ class GameFolder(unittest.TestCase):
                 "_links": {"next": {"href": GEAR + "&cursor=next"}},
             },
         }
+        if batch:
+            records["/data/experience-table/character"] = {"levelCurve": [0, 10, 30]}
+            if not base:
+                # The score screen refetched only this operative after the mission.
+                records[f"{prefix}/progression/character/{FIRST}"] = dict(
+                    levels[0], currentLevel=2, currentXp=10, neededXpForNextLevel=20
+                )
+            # A foreign operative's record can occur after our own progression with the same entity id.
+            records[f"/data/{FOREIGN}/progression"] = {
+                "progressionInfo": [dict(progression, id=CREATED_ONLINE, currentXp=99999)]
+            }
         if not cut_gear:
             records[GEAR + "&cursor=next"] = {
                 "_embedded": {"items": [] if base else [gear("online", id, 4)]},
@@ -259,7 +294,7 @@ class GameFolder(unittest.TestCase):
         (self.save / "slot-b.json").write_text(json.dumps(dict(slot, generation=2, state={})), encoding="utf-8")
         return slot
 
-    def assert_lua_loads_slot(self) -> None:
+    def assert_lua_loads_slot(self, generation: int = 4) -> None:
         def literal(value: object) -> str:
             # Fixture strings are ASCII, and JSON's escapes for them are also Lua string escapes.
             if isinstance(value, dict):
@@ -285,8 +320,9 @@ local opened = assert(Save.open({{open = function(path)
         return {{read = function() return bytes end, close = function() end}}
     end
 end}}, {{decode = function(bytes) return files[bytes] end}}, "",
-{{capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub}}, validate, function() end))
-assert(opened.generation == 4)
+{{capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub,
+  offline_import_id = manifest.offline_import_id}}, validate, function() end))
+assert(opened.generation == {generation})
 assert(validate(opened.state))
 '''
         result = subprocess.run(["luajit", "-"], input=lua, text=True, capture_output=True, timeout=5)
@@ -300,11 +336,119 @@ assert(validate(opened.state))
             if path.is_file()
         }
 
-    def test_force_capture_without_a_game_update(self):
+    def test_force_capture_without_a_game_update_keeps_the_rolling_snapshot(self):
         self.operative_save()
+        binaries = self.mods.parent / "binaries"
+        binaries.mkdir()
+        script = """
+Managers = { mod = { _mods = { { name = "FullSoloProbe" } } } }
+Mods = { lua = { io = io }, file = { dofile = function(path) return dofile("../mods/" .. path .. ".lua") end } }
+Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
+"""
+
+        def launch_probe() -> None:
+            result = subprocess.run(
+                ["luajit", "-"], cwd=binaries, input=script, text=True, capture_output=True, timeout=5
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        fullsolo.online(self.mods)
+        self.online_capture.write_text("previous online session\n", encoding="utf-8")
+        launch_probe()
+        self.assertEqual(self.online_capture.read_bytes(), b"")
+        self.assertFalse((self.marker.parent / "capture-002.jsonl").exists())
+        self.online_capture.write_text("latest online session\n", encoding="utf-8")
         fullsolo.online(self.mods, capture=True)
         self.assertEqual(self.marker.read_text(), "100")
         self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+        self.assertFalse(self.online_marker.exists())
+        launch_probe()
+        self.assertTrue((self.marker.parent / "capture-002.jsonl").is_file())
+        self.assertEqual(self.online_capture.read_text(encoding="utf-8"), "latest online session\n")
+
+    def test_import_stages_only_newer_own_operative_and_keeps_active_save(self):
+        self.operative_save()
+        # Add an offline level to an operative whose captured baseline is level 1.
+        original = self.operative_capture("base", batch=True)
+        fullsolo.build(self.mods, original, new_save=True)
+        snapshot = read(self.data / "manifest.json")
+        base = {
+            "version": 1,
+            "account_sub": ACCOUNT,
+            "capture_sha256": snapshot["capture_sha256"],
+            "generation": 5,
+            "state": {"progression": {FIRST: {"currentXp": 35}}, "mission_seq": 9},
+        }
+        slot = self.save / "slot-a.json"
+        slot.parent.mkdir()
+        (self.save / fullsolo.MARKER).write_text(fullsolo.MARKER_CONTENT, encoding="utf-8")
+        slot.write_text(json.dumps(base), encoding="utf-8")
+        source = self.operative_capture("online", batch=True)
+        source.rename(self.online_capture)
+        before = (self.data / "characters.json").read_bytes()
+        fullsolo.offline(self.mods)
+
+        pending = read(self.pending / "pending.json")
+        self.assertEqual(
+            pending["operatives"],
+            [
+                {"name": "Scum", "archetype": "broker", "offline_level": 3, "online_level": 2},
+            ],
+        )
+        self.assertEqual(read(self.pending / "state.json"), {"progression": {}, "mission_seq": 9})
+        self.assertEqual(read(slot), base)
+        self.assertEqual((self.data / "characters.json").read_bytes(), before)
+        staged = self.pending / "data"
+        target, other = read(staged / "characters.json")["characters"]
+        self.assertEqual(target["inventory"], {"slot_primary": "online"})
+        self.assertEqual(other["vocation"]["talents"], "base:Other")
+
+        decline = self.pending / "decline"
+        decline.write_text(pending["id"], encoding="utf-8")
+        fullsolo.offline(self.mods)
+        self.assertFalse(decline.exists(), "a declined import was not replaced")
+        base["generation"] = 6
+        slot.write_text(json.dumps(base), encoding="utf-8")
+        fullsolo.offline(self.mods)
+        refreshed = read(self.pending / "pending.json")
+        self.assertEqual(refreshed["base_generation"], 6)
+        self.assertNotEqual(refreshed["id"], pending["id"], "a stale import kept its earlier accept token")
+        pending = refreshed
+        # Simulate the save generation that Lua wrote, then interrupt the first finalization rename.
+        (self.pending / "accept").write_text(pending["id"], encoding="utf-8")
+        committed = dict(base, generation=7, state=read(self.pending / "state.json"), offline_import_id=pending["id"])
+        committed_path = self.save / "slot-b.json"
+        committed_path.write_text(json.dumps(committed), encoding="utf-8")
+        self.data.rename(self.pending / "base")
+        fullsolo.offline(self.mods)
+        self.assertEqual(read(self.data / "characters.json")["characters"][0], target)
+        self.assertEqual(read(committed_path), committed)
+        self.assertFalse(self.pending.exists())
+        self.assert_lua_loads_slot(generation=7)
+
+    def test_offline_picks_newest_capture_and_ignores_a_cut_off_snapshot(self):
+        self.operative_save()
+        numbered = self.operative_capture("numbered")
+        snapshot = self.operative_capture("snapshot")
+        snapshot.rename(self.online_capture)
+        fullsolo.offline(self.mods)
+        self.assertEqual(read(self.data / "manifest.json")["game_data_source_capture"], self.online_capture.name)
+        new_numbered = self.operative_capture("latest-numbered")
+        fullsolo.offline(self.mods)
+        self.assertEqual(read(self.data / "manifest.json")["game_data_source_capture"], new_numbered.name)
+        self.assertTrue(numbered.exists(), "offline removed a numbered capture")
+        before = self.snapshot()
+        self.operative_capture("cut").replace(self.online_capture)
+        with self.online_capture.open("a", encoding="utf-8") as file:
+            file.write('{"seq":')
+        stamp = self.start + self.captures
+        os.utime(self.online_capture, (stamp, stamp))
+        self.out.seek(0)
+        self.out.truncate()
+        fullsolo.offline(self.mods)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.out.getvalue().count("Warning:"), 1)
+        self.assertIn("online.jsonl is unusable", self.out.getvalue())
 
     def test_sync_operative_imports_online_progress_and_preserves_other_save_state(self):
         before = self.operative_save(deleted=True)
@@ -431,7 +575,7 @@ assert(validate(opened.state))
             mod_lines(self.order), ["SoloPlay", "BetterBots", "NumericUI"], "online must drop only FullSolo's mods"
         )
 
-    def test_online_records_only_when_the_offline_data_needs_it(self):
+    def test_online_chooses_numbered_capture_only_when_needed(self):
         self.online()
         self.assertEqual(self.marker.read_text(encoding="utf-8"), "100", "no offline data: no recording")
         self.assertEqual(
@@ -445,14 +589,16 @@ assert(validate(opened.state))
         self.assertEqual(self.installed_build.read_text(encoding="utf-8"), "100")
 
         self.online()
-        self.assertFalse(self.marker.exists(), "the same game build recorded again")
-        self.assertEqual(mod_lines(self.order), ["SoloPlay", "BetterBots", "NumericUI"])
+        self.assertFalse(self.marker.exists(), "the same game build requested a numbered capture")
+        self.assertTrue(self.online_marker.is_file(), "plain online did not request its snapshot")
+        self.assertEqual(mod_lines(self.order), ["FullSoloProbe", "SoloPlay", "BetterBots", "NumericUI"])
         self.app_manifest.unlink()
         self.online()
         self.assertFalse(self.marker.exists(), "an unreadable build id counts as a game update")
         self.set_build("101")
         self.online()
         self.assertEqual(self.marker.read_text(encoding="utf-8"), "101", "a game update recorded nothing")
+        self.assertFalse(self.online_marker.exists(), "a numbered capture also started the online snapshot")
         self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
         self.marker.unlink()
         self.installed_build.write_text("101", encoding="utf-8")
@@ -461,6 +607,53 @@ assert(validate(opened.state))
         self.installed_build.unlink()
         self.online()
         self.assertTrue(self.marker.is_file(), "data without a build record (an earlier release) recorded nothing")
+
+    def test_online_loads_the_build_sync_only_with_a_saved_slot(self):
+        sync = self.mods / "FullSoloSync"
+        self.online()
+        self.write_capture("old")
+        fullsolo.offline(self.mods)
+        self.online()
+        self.assertNotIn("FullSoloSync", mod_lines(self.order), "a save without a slot has no build to apply")
+        self.assertFalse(sync.exists())
+
+        binding = {"capture_sha256": read(self.data / "manifest.json")["capture_sha256"], "generation": 1}
+        (self.save / "slot-b.json").write_text(json.dumps(binding), encoding="utf-8")
+        for capture in (False, True):
+            with self.subTest(capture=capture):
+                fullsolo.online(self.mods, capture=capture)
+                self.assertEqual(mod_lines(self.order)[:2], ["FullSoloProbe", "FullSoloSync"])
+                self.assertNotIn("FullSoloOffline", mod_lines(self.order))
+                self.assertTrue((sync / "FullSoloSync.mod").is_file())
+                self.assertTrue((sync / "scripts" / "mods" / "FullSoloSync" / "plan.lua").is_file())
+        self.marker.unlink()
+
+        fullsolo.offline(self.mods)
+        self.assertNotIn("FullSoloSync", mod_lines(self.order), "the offline game must not load the build sync")
+        (self.save / fullsolo.MARKER).write_text("another tool's save", encoding="utf-8")
+        fullsolo.online(self.mods)
+        self.assertNotIn("FullSoloSync", mod_lines(self.order), "an unmarked save directory loaded the build sync")
+
+    def test_online_switches_online_without_the_build_sync_when_the_save_marker_is_unreadable(self):
+        self.online()
+        self.write_capture("old")
+        fullsolo.offline(self.mods)
+        binding = {"capture_sha256": read(self.data / "manifest.json")["capture_sha256"], "generation": 1}
+        (self.save / "slot-a.json").write_text(json.dumps(binding), encoding="utf-8")
+        marker = self.save / fullsolo.MARKER
+        for name, damage in (
+            ("invalid UTF-8", lambda: marker.write_bytes(b"\xff\xfe fullsolo")),
+            ("a directory", lambda: (marker.unlink(), marker.mkdir())),
+        ):
+            with self.subTest(marker=name):
+                marker.write_text(fullsolo.MARKER_CONTENT, encoding="utf-8")
+                fullsolo.offline(self.mods)
+                self.assertIn("FullSoloOffline", mod_lines(self.order))
+                damage()
+                fullsolo.online(self.mods)
+                self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+                self.assertNotIn("FullSoloOffline", mod_lines(self.order), "the game stayed offline")
+                self.assertNotIn("FullSoloSync", mod_lines(self.order))
 
     def test_rebuild_from_a_new_capture_keeps_progress_and_captures(self):
         self.online()

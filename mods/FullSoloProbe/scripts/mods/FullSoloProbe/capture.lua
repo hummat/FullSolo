@@ -1,5 +1,5 @@
 -- Raw local capture for FullSolo research: one JSON object per line in
--- mods/FullSoloProbe/capture-<n>.jsonl, or record-<UTC launch time>-<n>.jsonl in record mode.
+-- mods/FullSoloProbe/capture-<n>.jsonl, record-<UTC launch time>-<n>.jsonl or online.jsonl.
 -- Contains account, character and item data and stays on the test machine or in ignored
 -- evidence/ and local/. Values under auth-secret keys (tokens, tickets, signatures) and JWT
 -- strings are replaced before writing.
@@ -30,6 +30,7 @@ local NON_SECRET_KEYS = { privacy_policy = true }
 
 local file, path, open_error, seq, disabled = nil, nil, nil, 0, false
 local name_format = "capture-%03d.jsonl"
+local replace_name
 local context = function()
 	return nil, nil
 end
@@ -212,6 +213,14 @@ local function open()
 		return nil
 	end
 
+	if replace_name then
+		path = DIR .. replace_name
+		file, open_error = io_lib.open(path, "w")
+		disabled = file == nil
+
+		return file
+	end
+
 	for n = 1, 999 do
 		local candidate = DIR .. string.format(name_format, n)
 		local existing = io_lib.open(candidate, "r")
@@ -243,6 +252,11 @@ end
 -- Takes a string.format pattern with one %d; call before the first write.
 function M.set_name_format(format)
 	name_format = format
+end
+
+-- Call before opening the file; a player launch replaces the previous online snapshot.
+function M.replace_file(name)
+	replace_name = name
 end
 
 function M.set_context(fn)

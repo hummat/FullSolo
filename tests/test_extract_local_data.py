@@ -134,6 +134,36 @@ class ExtractorBoundary(unittest.TestCase):
         self.assertEqual(set(files), {"characters.json"})
         self.assertEqual(json.loads((folder / "characters.json").read_text()), roster)
 
+    def test_overlays_only_progression_replies_newer_than_the_aggregate(self):
+        prefix = f"/data/{ACCOUNT}/progression"
+        first = {"id": FIRST, "type": "character", "currentXp": 35, "currentLevel": 3}
+        second = {"id": SECOND, "type": "character", "currentXp": 23, "currentLevel": 2}
+        updated = dict(first, currentXp=80, currentLevel=4)
+        wallets = f"{CHARACTERS_PATH}{FIRST}/wallets"
+        folder, files = self.extract_records(
+            http_record(1, f"{prefix}/character/{SECOND}", dict(second, currentXp=12)),
+            http_record(2, wallets, {"wallets": []}),
+            http_record(3, prefix, {"progressionInfo": [first, second]}),
+            http_record(7, f"{prefix}/character/{FIRST}", updated),
+            http_record(6, f"{prefix}/character/{FIRST}", dict(first, currentXp=45)),
+            http_record(8, wallets, {"wallets": [{"balance": {"amount": 33}}]}),
+        )
+        self.assertEqual(set(files), {"progression.json", f"character_wallets.{FIRST}.json"})
+        self.assertEqual(json.loads((folder / "progression.json").read_text()), {"progressionInfo": [updated, second]})
+        self.assertEqual(
+            json.loads((folder / f"character_wallets.{FIRST}.json").read_text())["wallets"],
+            [{"balance": {"amount": 33}}],
+        )
+
+    def test_does_not_overlay_a_foreign_accounts_newer_progression(self):
+        first = {"id": FIRST, "type": "character", "currentXp": 35, "currentLevel": 3}
+        aggregate = {"progressionInfo": [first]}
+        folder, _ = self.extract_records(
+            http_record(1, f"/data/{ACCOUNT}/progression", aggregate),
+            http_record(2, f"/data/{SECOND}/progression/character/{FIRST}", dict(first, currentXp=100)),
+        )
+        self.assertEqual(json.loads((folder / "progression.json").read_text()), aggregate)
+
     def test_refuses_a_roster_without_account_identity(self):
         capture = self.outside / "capture.jsonl"
         capture.write_text(http_record(1, CHARACTERS_PATH.rstrip("/"), {"characters": []}) + "\n")

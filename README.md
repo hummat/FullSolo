@@ -2,7 +2,7 @@
 
 FullSolo adds progression to [Darktide](https://store.steampowered.com/app/1361210/)'s solo missions. [Solo Play](https://www.nexusmods.com/warhammer40kdarktide/mods/176) already lets you play any mission alone with bots, but those missions pay nothing: your operative earns no experience, credits or loot. With FullSolo they pay experience, credits, materials and sometimes a weapon, your operatives level up to 30, and you spend what they earn at the Mourningstar's vendors and at Hadron.
 
-FullSolo can't send that progress to your [Fatshark](https://www.fatsharkgames.com/) account: Fatshark's servers never granted those rewards, and submitting them would put the account at risk. So it keeps your progress in a local save on your PC. You start the game online once, and FullSolo records your account. From then on it answers the game's requests to Fatshark's servers itself, from that copy. Your online account stays as it was. If you played [Vermintide 2](https://store.steampowered.com/app/552500/), this will sound familiar: in November 2026 Fatshark [announced](https://www.vermintide.com/news/mod-tools-out-now) local, offline progression for Vermintide 2's Modded Realm. It [copies your official save](https://forums.fatsharkgames.com/t/mod-tools-out-now/127983/28) the first time you enter it, and the loot and experience you earn there stay apart from the Official Realm. Darktide has no such mode, so FullSolo builds one from your own account.
+FullSolo can't send that progress to your [Fatshark](https://www.fatsharkgames.com/) account: Fatshark's servers never granted those rewards, and submitting them would put the account at risk. So it keeps your progress in a local save on your PC. You start the game online once, and FullSolo records your account. From then on it answers the game's requests to Fatshark's servers itself, from that copy. Your online account keeps its own progress. FullSolo changes one thing there, and only after you confirm it: when you start the game online, it offers to give your online operatives the builds you set up offline, using gear, cosmetics and talent points they already have online (see [Take your offline builds online](#take-your-offline-builds-online)). If you played [Vermintide 2](https://store.steampowered.com/app/552500/), this will sound familiar: in November 2026 Fatshark [announced](https://www.vermintide.com/news/mod-tools-out-now) local, offline progression for Vermintide 2's Modded Realm. It [copies your official save](https://forums.fatsharkgames.com/t/mod-tools-out-now/127983/28) the first time you enter it, and the loot and experience you earn there stay apart from the Official Realm. Darktide has no such mode, so FullSolo builds one from your own account.
 
 Since the game no longer talks to Fatshark's servers, FullSolo also keeps it playable while they are down for maintenance or an outage, and after Fatshark switches them off for good. Without FullSolo, Darktide stops at the title screen whenever it can't reach them, even if you only want to play alone.
 
@@ -60,17 +60,31 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 
 ## Back to online play
 
-`Play online.bat` (Linux: `online`) switches FullSolo off, and the next start is a normal online start without the probe. Your local save stays, and `offline` picks it up again.
+`Play online.bat` (Linux: `online`) switches the offline adapter off and loads the probe. Each normal online start replaces `mods/FullSoloProbe/online.jsonl` with a recording of that session. Your local save stays where it is. The first run, a game update or `online --capture` writes a numbered capture instead, which later starts leave alone.
 
-### Bring one operative's online progress offline
+### Take your offline builds online
 
-Run `python3 tools/fullsolo.py online --capture` (Windows: `& ".\Play online.bat" --capture`), start Darktide online and wait a few seconds at operative selection before quitting through the game menu. Run `offline` (Windows: `Play offline.bat`) to install the recording's game data as usual.
+Once you have a local save, `online` also installs the FullSoloSync mod. When the online game reaches the operative selection, FullSoloSync compares each online operative with its offline version. If you equipped other gear or cosmetics offline or changed talents, it asks you in a popup whether to apply that build online. The popup lists, per operative, what it would change and what it keeps as it is. Press Apply to change the builds, or Not now to leave them for this start; it asks again at the next online start.
+
+FullSoloSync only rearranges what your online account already owns, through the same calls the game's inventory and talent screens make. It changes weapons, curios, worn cosmetics and talents; emotes, poses, portrait frames, insignias and titles stay as they are online. It leaves out gear you bought or earned offline, gear that belongs to another operative, a curio slot the online operative has not unlocked yet, and an item that would end up in two slots at once. A talent tree stays as it is online if it needs more points than the online operative has or breaks a rule the talent screen enforces. A weapon you upgraded offline goes on in its online state. FullSoloSync never buys, crafts or spends anything, and it ignores operatives you created or deleted offline. It does nothing when your save belongs to another account or looks damaged.
+
+Your answer counts for the main menu you gave it in. If you leave the main menu, hit an error or sign in to another account before the changes go out, FullSoloSync stops and sends nothing more. When the online service refuses a change, FullSoloSync also stops there, reloads your operatives and tells you which changes already went through.
+
+### Bring online progress offline
+
+After playing online, quit through the game menu and run `offline` (Windows: `Play offline.bat`). If the newest recording has more experience for an operative than the copy you started with offline, FullSolo offers to import it at the next offline operative selection. The popup shows your current offline level alongside the online level, so you can see if your offline operative has gone further.
+
+Return to operative selection before quitting to bring your newest items along.
+
+Choose **Import and quit** to replace those operatives' offline progress with their online progress. Start Darktide again to load it. Your other operatives and account progress stay as they are. Choose **Keep offline progress** to continue with your save; the popup stays away until you run `offline` again.
+
+To pick one operative yourself, including one you created online since the first recording, use the command below. A normal online start gives it a recording to use.
 
 With the game closed, run `python3 tools/fullsolo.py sync-operative "Operative Name"` (Windows: `.\python\python.exe tools\fullsolo.py sync-operative "Operative Name"`). This takes the operative's level, talents, equipment and other progress from the newest recording. You can pick a different recording with `--capture "path/to/capture.jsonl"`. The import replaces that operative's offline progress and keeps your other operatives, offline purchases and account progress. A new online operative needs a free slot.
 
 ## After a game update
 
-An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. `online` compares the game's Steam build with the one your offline data came from and loads the probe again when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
+An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. `online` compares the game's Steam build with the one your offline data came from and asks the probe for a numbered capture when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
 
 A game update also switches mods off. `online` and `offline` switch them on again with the Mod Loader's `dtkit-patch`. On Linux, put the Linux `dtkit-patch` from its [releases](https://github.com/manshanko/dtkit-patch/releases) into the game's `tools` folder once, next to `dtkit-patch.exe`.
 
@@ -80,7 +94,7 @@ For a new FullSolo release, unpack it and run `offline` from the new folder. It 
 
 ## Your data
 
-The recording, FullSolo's `local/` folder and `mods/FullSoloOffline/data` hold your account data, operatives and items. The probe removes login tokens before writing anything, but keep these files to yourself and don't share a FullSoloOffline folder built from them.
+The recording, FullSolo's `local/` folder and the `data` and `import` folders in `mods/FullSoloOffline` hold your account data, operatives and items. The probe removes login tokens before writing anything, but keep these files to yourself and don't share a FullSoloOffline folder built from them.
 
 To back up the save, copy `mods/FullSoloSave` while the game is closed. To uninstall, remove the FullSoloOffline and FullSoloProbe lines from `mods/mod_load_order.txt`, then delete `mods/FullSoloOffline`, `mods/FullSoloProbe` and, if you no longer want the save, `mods/FullSoloSave`.
 

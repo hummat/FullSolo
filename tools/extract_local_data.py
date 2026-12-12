@@ -144,6 +144,14 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
     url = urlsplit(record.get("path", ""))
     path = UUID.sub("<id>", url.path)
     entry = HTTP_ENTRIES.get(path)
+    if path == "/data/<id>/progression/character/<id>":
+        character = url.path.rsplit("/", 1)[1].lower()
+        body = value["body"]
+        # progression.lua:24-56: the single GET returns the entry directly;
+        # the aggregate wraps entries in progressionInfo.
+        if isinstance(body, dict) and body.get("id") == character and body.get("type") == "character":
+            return f"operative_progression.{character}", path, body
+        return None
     if path == "/v2/data/<id>/account/gear":
         # Keep each captured pagination URL distinct, including its query.
         entry = "gear_page_" + hashlib.sha256(record["path"].encode()).hexdigest()[:12]
@@ -172,6 +180,19 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
             entry += "." + character
         return entry, path, value["body"]
     return None
+
+
+def overlay_progression(aggregate: dict, by_owner: dict, account: str) -> None:
+    body = aggregate["value"]
+    entries = body.get("progressionInfo") if isinstance(body, dict) else None
+    if not isinstance(entries, list):
+        return
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or entry.get("type") != "character":
+            continue
+        newer = by_owner.get((f"operative_progression.{entry.get('id')}", account))
+        if newer and newer["seq"] > aggregate["seq"]:
+            entries[index] = newer["value"]
 
 
 def redacted_paths(value: object, entry: str, path: str = "") -> list[str]:
@@ -247,7 +268,13 @@ def extract(capture: Path, out: Path) -> None:
         raise ValueError("the capture does not identify a single signed-in account")
     (account,) = accounts
     selected = {entry: value for (entry, owner), value in by_owner.items() if owner is None}
-    selected.update((entry, value) for (entry, owner), value in by_owner.items() if owner == account)
+    selected.update(
+        (entry, value)
+        for (entry, owner), value in by_owner.items()
+        if owner == account and not entry.startswith("operative_progression.")
+    )
+    if "progression" in selected:
+        overlay_progression(selected["progression"], by_owner, account)
     status = selected.get("version_status")
     game_version = parse_qs(urlsplit(status["request_path"]).query).get("gameVersion", [None])[0] if status else None
     profile = selected.get("local_player_profile")
@@ -270,6 +297,7 @@ def extract(capture: Path, out: Path) -> None:
     manifest = {
         "source_capture": capture.name,
         "capture_sha256": sha256,
+        "capture_mtime_ns": capture.stat().st_mtime_ns,
         "extracted_at": datetime.now(UTC).isoformat(),
         "game_version": game_version,
         "records_read": records,

@@ -2720,6 +2720,7 @@ describe("offline router", function()
 		early_store = mock_store(true)
 		save_opens, save_refused = {}, false
 		local Save = {
+			read_file = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua").read_file,
 			open = function(io, json, dir, binding, validate_state, save_log)
 				save_opens[#save_opens + 1] = {
 					io = io,
@@ -2742,6 +2743,9 @@ describe("offline router", function()
 				io = {
 					open = function(path)
 						local filename = path:match("([^/]+)$")
+						if filename ~= "manifest.json" and data[filename:gsub("%.json$", "")] == nil then
+							return nil
+						end
 						return {
 							read = function()
 								return filename
@@ -2763,6 +2767,9 @@ describe("offline router", function()
 						)
 						or path:match("/havoc$") and dofile(
 							"mods/FullSoloOffline/scripts/mods/FullSoloOffline/havoc.lua"
+						)
+						or path:match("/import$") and dofile(
+							"mods/FullSoloOffline/scripts/mods/FullSoloOffline/import.lua"
 						)
 						or Router
 				end,

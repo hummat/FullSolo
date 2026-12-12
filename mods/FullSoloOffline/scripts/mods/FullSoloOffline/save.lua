@@ -42,7 +42,7 @@ end
 -- Returns "absent", "damaged", "refused" (with reason) or "valid" (with the decoded slot and the number
 -- of ids migrate_state rewrote). migrate_state, if given, rewrites the state in place before validation
 -- and returns that number, or nil and a reason that refuses the save.
-local function load_slot(io, json, path, binding, validate_state, migrate_state)
+local function load_slot(io, json, path, binding, validators, imports)
 	local bytes = read_file(io, path)
 	if bytes == nil then
 		return "absent"
@@ -72,6 +72,15 @@ local function load_slot(io, json, path, binding, validate_state, migrate_state)
 	if slot.account_sub ~= binding.account_sub then
 		return "refused", "binding mismatch (account)"
 	end
+	local import = slot.offline_import_id
+	if import ~= binding.offline_import_id then
+		local alternate = imports and import == imports.id and imports
+		if not alternate or slot.generation <= alternate.base_generation then
+			return "damaged"
+		end
+		validators = alternate
+	end
+	local migrate_state = validators.migrate
 	local migrated = 0
 	if migrate_state then
 		local count, problem = migrate_state(slot.state)
@@ -80,7 +89,7 @@ local function load_slot(io, json, path, binding, validate_state, migrate_state)
 		end
 		migrated = count
 	end
-	local valid = validate_state(slot.state)
+	local valid = validators.validate(slot.state)
 	if not valid then
 		return "damaged"
 	end
@@ -90,7 +99,7 @@ end
 local Store = {}
 Store.__index = Store
 
-function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
+function Save.open(io, json, dir, binding, validate_state, log, migrate_state, imports)
 	local function refuse(reason)
 		log("SAVE refused " .. reason)
 		return nil, reason
@@ -122,10 +131,12 @@ function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
 	then
 		return refuse("binding unavailable")
 	end
+	store.import_id = binding.offline_import_id
 
+	local validators = { validate = validate_state, migrate = migrate_state }
 	local status, slots, migrated = {}, {}, {}
 	for name, file in pairs(SLOTS) do
-		local result, detail, count = load_slot(io, json, dir .. file, binding, validate_state, migrate_state)
+		local result, detail, count = load_slot(io, json, dir .. file, binding, validators, imports)
 		if result == "refused" then
 			return refuse(detail .. " in slot " .. name)
 		end
@@ -155,6 +166,10 @@ function Save.open(io, json, dir, binding, validate_state, log, migrate_state)
 		log("SAVE slot " .. other .. " damaged; using " .. newest)
 	end
 	store.generation, store.state, store._target = slots[newest].generation, slots[newest].state, other
+	local id = slots[newest].offline_import_id
+	if imports and id == imports.id then
+		store.import_id, store._validate = id, imports.validate
+	end
 	log("SAVE loaded generation=" .. store.generation)
 	-- The rewritten ids reach the slots with the next write.
 	if migrated[newest] > 0 then
@@ -183,19 +198,15 @@ local function write_verified(io, path, bytes)
 	end
 	return true
 end
+Save.read_file = read_file
+Save.write_verified = write_verified
 
-function Store:commit(mutate)
+local function commit_state(self, copy, validate, import_id)
 	if not self.enabled then
 		return false, "save disabled"
 	end
 	local log = self._log
-	local copy = deep_copy(self.state)
-	local ok, err = pcall(mutate, copy)
-	if not ok then
-		log("SAVE write failed (mutation error)")
-		return false, "mutation error: " .. tostring(err)
-	end
-	local valid, problem = self._validate(copy)
+	local valid, problem = validate(copy)
 	if not valid then
 		log("SAVE write failed (invalid state)")
 		return false, "invalid state: " .. tostring(problem)
@@ -206,6 +217,7 @@ function Store:commit(mutate)
 		generation = generation,
 		capture_sha256 = self._binding.capture_sha256,
 		account_sub = self._binding.account_sub,
+		offline_import_id = import_id,
 		state = copy,
 	})
 	if not encoded or type(bytes) ~= "string" then
@@ -220,8 +232,29 @@ function Store:commit(mutate)
 		return false, reason
 	end
 	self.state, self.generation, self._target = copy, generation, OTHER[target]
+	self.import_id, self._validate = import_id, validate
 	log("SAVE wrote generation=" .. generation)
 	return true
+end
+
+function Store:commit(mutate)
+	if not self.enabled then
+		return false, "save disabled"
+	end
+	local copy = deep_copy(self.state)
+	local ok, err = pcall(mutate, copy)
+	if not ok then
+		self._log("SAVE write failed (mutation error)")
+		return false, "mutation error: " .. tostring(err)
+	end
+	return commit_state(self, copy, self._validate, self.import_id)
+end
+
+function Store:commit_import(state, import)
+	if self.generation ~= import.base_generation or not is_generation(self.generation + 1) then
+		return false, "save generation changed"
+	end
+	return commit_state(self, state, import.validate, import.id)
 end
 
 return Save

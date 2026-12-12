@@ -28,15 +28,16 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
 from extract_local_data import LOCAL, REPOSITORY, extract
-from resync import game_data_destination, merge_game_data, merge_operative, report_unavailable
+from resync import game_data_destination, merge_game_data, merge_operative, report_unavailable, stage_import
 
 GAME_FOLDER = "Warhammer 40,000 DARKTIDE"
 LOAD_ORDER = "mod_load_order.txt"
-OURS = ("FullSoloOffline", "FullSoloProbe")
+OURS = ("FullSoloOffline", "FullSoloProbe", "FullSoloSync")
 # The save directory and marker the adapter requires (save.lua:8-10, tools/fullsolo-run.sh:41-42).
 SAVE = "FullSoloSave"
 MARKER = "FULLSOLO_SAVE"
@@ -45,9 +46,10 @@ SLOTS = ("slot-a.json", "slot-b.json")
 LIBRARY_PATH = re.compile(r'"path"\s+"((?:[^"\\]|\\.)*)"')
 APP_MANIFEST = "appmanifest_1361210.acf"
 BUILD_ID = re.compile(r'"buildid"\s+"(\d+)"')
-# FullSoloProbe runs in capture mode while this file exists (early.lua is_record_mode); it holds the Steam
-# build id the recording is for.
+# The numbered capture marker holds the Steam build id the recording is for.
 CAPTURE_MARKER = "FULLSOLO_CAPTURE"
+ONLINE_MARKER = "FULLSOLO_ONLINE"
+ONLINE_CAPTURE = "online.jsonl"
 # The Steam build id the installed offline data was recorded on, next to data/ so install_mod keeps it.
 INSTALLED_BUILD = "STEAM_BUILDID"
 # Router.required (FullSoloOffline router.lua:10-16): the adapter refuses to start without these entries.
@@ -198,6 +200,10 @@ def check_save(mods: Path, manifest: dict | None) -> bool:
     marker = save / MARKER
     if not marker.is_file() or marker.read_text(encoding="utf-8").rstrip() != MARKER_CONTENT:
         raise SetupError(f"{save} exists without the FullSolo marker: move it aside")
+    data = mods / "FullSoloOffline" / "data"
+    if manifest and (data.with_name("import") / "accept").is_file() and any((save / name).is_file() for name in SLOTS):
+        bound_slot(mods, data, manifest, allow_torn=True)
+        return True
     bindings = {read_json(save / name)["capture_sha256"] for name in SLOTS if (save / name).is_file()}
     if bindings and (manifest is None or bindings != {manifest["capture_sha256"]}):
         raise SetupError(
@@ -214,7 +220,7 @@ def saved_state(mods: Path) -> dict | None:
     return newest.get("state") if newest else None
 
 
-def bound_slot(mods: Path, data: Path, manifest: dict) -> tuple[dict, Path]:
+def bound_slot(mods: Path, data: Path, manifest: dict, *, allow_torn: bool = False) -> tuple[dict, Path]:
     """Return the newest save slot and the path of its alternate (save.lua:45-87,126-157)."""
     save = mods / SAVE
     marker = save / MARKER
@@ -228,8 +234,12 @@ def bound_slot(mods: Path, data: Path, manifest: dict) -> tuple[dict, Path]:
         try:
             slot = read_json(path)
         except ValueError as error:
+            if allow_torn:
+                continue
             raise SetupError("the local save has an unreadable slot") from error
         if not isinstance(slot, dict):
+            if allow_torn:
+                continue
             raise SetupError("the local save has a damaged slot")
         if slot.get("capture_sha256") != manifest["capture_sha256"]:
             raise SetupError("the local save belongs to offline data that is not installed")
@@ -315,20 +325,33 @@ def switch_mods_on(game: Path) -> None:
 
 def newest_capture(mods: Path, since: float = 0) -> Path | None:
     """The newest capture in mods/FullSoloProbe written at or after `since`."""
-    captures = [path for path in (mods / "FullSoloProbe").glob("capture-*.jsonl") if path.stat().st_mtime >= since]
-    return max(captures, key=lambda path: path.stat().st_mtime, default=None)
+    probe = mods / "FullSoloProbe"
+    captures = list(probe.glob("capture-*.jsonl"))
+    snapshot = probe / ONLINE_CAPTURE
+    if not since and snapshot.is_file():
+        captures.append(snapshot)
+    stamped = [(path.stat().st_mtime_ns, path) for path in captures if path.is_file()]
+    newest = max((entry for entry in stamped if entry[0] >= since * 1_000_000_000), default=None)
+    return newest[1] if newest is not None else None
 
 
-def prepare(source: Path, digest: str, manifest: dict | None, progress: bool, data: Path) -> Path:
+def prepare(
+    source: Path, digest: str, manifest: dict | None, progress: bool, data: Path, *, out: Path | None = None
+) -> Path:
     """The dataset to install from `source`: merged into the installed data when the save holds progress."""
+    out = LOCAL / "data" if out is None else out
     try:
         if manifest and progress:
             # Game data from the new capture; account, operatives and the save binding stay.
-            merged = game_data_destination(manifest, digest, LOCAL / "data")
-            dataset = merged if (merged / "manifest.json").is_file() else merge_game_data(data, source, LOCAL / "data")
+            merged = game_data_destination(manifest, digest, out)
+            dataset = (
+                merged
+                if (merged / "manifest.json").is_file()
+                else merge_game_data(data, source, out, required=REQUIRED)
+            )
         else:
-            extract(source, LOCAL / "data")
-            dataset = LOCAL / "data" / digest[:12]
+            extract(source, out)
+            dataset = out / digest[:12]
     except json.JSONDecodeError:
         raise CaptureError("it ends in a cut-off record") from None
     except (ValueError, OSError, KeyError) as error:
@@ -340,7 +363,9 @@ def prepare(source: Path, digest: str, manifest: dict | None, progress: bool, da
     return dataset
 
 
-def build(mods: Path, source: Path | None, new_save: bool) -> None:
+def build(mods: Path, source: Path | None, new_save: bool, *, keep_account: bool = False) -> None:
+    if not keep_account:
+        finalize_import(mods)
     source = source or newest_capture(mods)
     if source is None:
         raise SetupError(f"no capture in {mods / 'FullSoloProbe'}: " + RECORD_AGAIN)
@@ -354,20 +379,29 @@ def build(mods: Path, source: Path | None, new_save: bool) -> None:
         print(f"Moved the old save to {aside}")
     progress = check_save(mods, manifest)
     data = mods / "FullSoloOffline" / "data"
-    if manifest and digest in (manifest["capture_sha256"], manifest.get("game_data_capture_sha256")):
-        dataset = None
+    if manifest and not new_save and digest in (manifest["capture_sha256"], manifest.get("game_data_capture_sha256")):
+        install_mod(mods, "FullSoloOffline")
         print(f"Offline data is already built from {source.name}")
-    else:
-        dataset = prepare(source, digest, manifest, progress, data)
-    install_mod(mods, "FullSoloOffline")
-    if dataset is not None:
+        return
+    with ExitStack() as cleanup:
+        out = None
+        if source.name == ONLINE_CAPTURE:
+            # The rolling online file must not create one permanent cache of its dataset per session.
+            LOCAL.mkdir(exist_ok=True)
+            out = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=LOCAL)))
+        dataset = prepare(source, digest, manifest, progress or keep_account, data, out=out)
+        install_mod(mods, "FullSoloOffline")
         install_dataset(data, dataset)
-        print(f"Installed offline data from {source.name}")
+    print(f"Installed offline data from {source.name}")
+    if manifest and (data.with_name("import") / "accept").is_file() and progress and not new_save:
+        state = bound_slot(mods, data, manifest, allow_torn=True)[0]["state"]
+    else:
         state = saved_state(mods) if progress else None
-        report_unavailable(data, [state] if state is not None else [])
+    report_unavailable(data, [state] if state is not None else [])
 
 
 def sync_operative(mods: Path, name: str, source: Path | None) -> None:
+    finalize_import(mods)
     source = source or newest_capture(mods)
     if source is None:
         raise SetupError(f"no capture in {mods / 'FullSoloProbe'}: run online --capture and record your account")
@@ -394,6 +428,23 @@ def sync_operative(mods: Path, name: str, source: Path | None) -> None:
     report_unavailable(data, [state])
 
 
+def sync_mods(mods: Path) -> list[str]:
+    """Install FullSoloSync and return its load-order entry when a marked local save has a slot to apply.
+
+    An unreadable or unexpected marker leaves FullSoloSync out, and online play goes on without it. The
+    mod itself decides in game whether the save fits the signed-in account; it only reads the save.
+    """
+    save = mods / SAVE
+    try:
+        marker = (save / MARKER).read_bytes()
+    except OSError:
+        return []
+    if marker.rstrip() != MARKER_CONTENT.encode() or not any((save / name).is_file() for name in SLOTS):
+        return []
+    install_mod(mods, "FullSoloSync")
+    return ["FullSoloSync"]
+
+
 def needs_capture(mods: Path, build_id: str | None) -> bool:
     """No offline data, no record of its Steam build, a known build id that differs from the record, or a
     recording that offline could not use yet (its marker stays)."""
@@ -409,20 +460,22 @@ def needs_capture(mods: Path, build_id: str | None) -> bool:
 
 def online(mods: Path, capture: bool = False) -> None:
     build_id = steam_build(mods)
-    marker = mods / "FullSoloProbe" / CAPTURE_MARKER
+    probe = install_mod(mods, "FullSoloProbe")
+    marker = probe / CAPTURE_MARKER
+    online_marker = probe / ONLINE_MARKER
     if capture or needs_capture(mods, build_id):
-        install_mod(mods, "FullSoloProbe")
+        online_marker.unlink(missing_ok=True)
         marker.write_text(build_id or "", encoding="utf-8")
-        set_load_order(mods, ["FullSoloProbe"])
+        set_load_order(mods, ["FullSoloProbe", *sync_mods(mods)])
         print(
             "The next start records your account data for offline play. Start Darktide from Steam while online, "
             "wait a few seconds once the operative selection has loaded, then quit through the game menu."
         )
         print("Next: run offline (Play offline)")
         return
-    marker.unlink(missing_ok=True)
-    set_load_order(mods, [])
-    print(f"Darktide starts online again; the local save stays in {mods / SAVE}")
+    online_marker.touch()
+    set_load_order(mods, ["FullSoloProbe", *sync_mods(mods)])
+    print(f"Darktide starts online again and replaces {ONLINE_CAPTURE}; the local save stays in {mods / SAVE}")
 
 
 def data_source(manifest: dict) -> str:
@@ -430,44 +483,121 @@ def data_source(manifest: dict) -> str:
     return manifest.get("game_data_source_capture") or manifest["source_capture"]
 
 
+def finalize_import(mods: Path) -> None:
+    """Move an already committed import into data/ without touching either save slot."""
+    data = mods / "FullSoloOffline" / "data"
+    pending = data.with_name("import")
+    if not (pending / "pending.json").is_file() or not (pending / "accept").is_file():
+        return
+    metadata = read_json(pending / "pending.json")
+    backup, staged = pending / "base", pending / "data"
+    base = data if data.is_dir() else backup
+    manifest = read_json(base / "manifest.json")
+    slot, _ = bound_slot(mods, base, manifest, allow_torn=True)
+    if slot.get("offline_import_id") != metadata["id"]:
+        return
+    if (
+        (pending / "accept").read_text(encoding="utf-8") != metadata["id"]
+        or slot["generation"] <= metadata["base_generation"]
+        or slot["capture_sha256"] != metadata["capture_sha256"]
+        or slot["account_sub"] != metadata["account_sub"]
+    ):
+        raise SetupError("the committed operative import does not match the local save")
+    if manifest.get("offline_import_id") != metadata["id"]:
+        imported = read_json(staged / "manifest.json")
+        if (
+            manifest["manifest_sha256"] != metadata["base_manifest_sha256"]
+            or imported.get("offline_import_id") != metadata["id"]
+            or imported["manifest_sha256"] != metadata["manifest_sha256"]
+            or imported["capture_sha256"] != slot["capture_sha256"]
+            or read_json(staged / "authentication.json")["sub"] != slot["account_sub"]
+            or any(not (staged / name).is_file() for name in imported["files"])
+        ):
+            raise SetupError("the committed operative import is incomplete")
+        if data.is_dir():
+            data.rename(backup)
+        try:
+            staged.rename(data)
+        except OSError:
+            backup.rename(data)
+            raise
+    with tempfile.TemporaryDirectory(dir=data.parent) as temp:
+        pending.rename(Path(temp) / pending.name)
+    print("Kept the imported operative progress in the installed offline data")
+
+
+def offer_import(mods: Path, manifest: dict, capture: Path) -> None:
+    probe = mods / "FullSoloProbe"
+    filename = manifest["source_capture"]
+    origin = probe / filename
+    # Older installs lack a recording timestamp; extraction cannot predate the recording it read.
+    since = manifest.get("capture_mtime_ns")
+    if since is None:
+        since = (
+            origin.stat().st_mtime_ns
+            if origin.is_file()
+            else int(datetime.fromisoformat(manifest["extracted_at"]).timestamp() * 1_000_000_000)
+        )
+    if capture.stat().st_mtime_ns <= since:
+        return
+    mod = mods / "FullSoloOffline"
+    data, pending = mod / "data", mod / "import"
+    if not any((mods / SAVE / filename).is_file() for filename in SLOTS):
+        return
+    slot, _ = bound_slot(mods, data, manifest, allow_torn=(pending / "accept").is_file())
+    if slot.get("offline_import_id") not in (None, manifest.get("offline_import_id")):
+        raise SetupError("the local save still refers to an unfinalized operative import")
+    if stage_import(data, capture, slot, pending, required=REQUIRED):
+        print("FullSolo will offer to import online operative progress at the main menu")
+    elif pending.is_dir():
+        shutil.rmtree(pending)
+
+
 def offline(mods: Path) -> None:
     if not (mods / "SoloPlay").is_dir():
         raise SetupError(f"{mods / 'SoloPlay'} is missing: install SoloPlay first")
+    finalize_import(mods)
     manifest = installed_manifest(mods)
     marker = mods / "FullSoloProbe" / CAPTURE_MARKER
-    if marker.is_file():
-        # Only a capture written after online placed the marker belongs to the requested recording.
-        source = newest_capture(mods, marker.stat().st_mtime)
-        try:
-            if source is None:
-                raise CaptureError("no capture was recorded after online (Play online)")
-            build(mods, source, False)
-        except CaptureError as error:
-            name = source.name if source else "The recording"
-            if manifest is None:
-                raise SetupError(f"{name} is unusable ({error}): " + RECORD_AGAIN) from error
-            print(
-                f"Warning: {name} is unusable ({error}). Keeping the offline data from {data_source(manifest)}. "
-                "The next online (Play online) records again."
-            )
-            install_mod(mods, "FullSoloOffline")
-        else:
+    requested = marker.is_file()
+    source = newest_capture(mods, marker.stat().st_mtime if requested else 0)
+    if source and manifest and not requested:
+        since = manifest.get("game_data_capture_mtime_ns", manifest.get("capture_mtime_ns", 0))
+        if source.stat().st_mtime_ns < since:
+            source = None
+    try:
+        if source is not None:
+            build(mods, source, False, keep_account=manifest is not None)
+            manifest = installed_manifest(mods)
+        elif requested:
+            raise CaptureError("no capture was recorded after online (Play online)")
+    except CaptureError as error:
+        name = source.name if source else "The recording"
+        if manifest is None:
+            raise SetupError(f"{name} is unusable ({error}): " + RECORD_AGAIN) from error
+        print(f"Warning: {name} is unusable ({error}). Keeping the offline data from {data_source(manifest)}.")
+        source = None
+    else:
+        if requested:
             (mods / "FullSoloOffline" / INSTALLED_BUILD).write_text(
                 marker.read_text(encoding="utf-8"), encoding="utf-8"
             )
             marker.unlink()
-            manifest = installed_manifest(mods)
-    elif manifest is None:
+    if manifest is None:
         raise SetupError("FullSoloOffline has no offline data: " + RECORD_AGAIN.replace(" again", ""))
-    else:
+    if source is None:
         install_mod(mods, "FullSoloOffline")
-        print(f"Offline data is already built from {data_source(manifest)}")
     check_save(mods, manifest)
     save = mods / SAVE
     if not save.exists():
         save.mkdir()
         (save / MARKER).write_text(MARKER_CONTENT, encoding="utf-8")
         print(f"Created the local save in {save}")
+    if source is not None:
+        try:
+            offer_import(mods, manifest, source)
+        except (SetupError, ValueError, KeyError) as error:
+            print(f"Warning: could not offer an operative import ({error})")
     set_load_order(mods, ["FullSoloOffline", "SoloPlay"])
     print(
         "Next: start Darktide from Steam; Steam itself must be online. Run online (Play online) before playing "

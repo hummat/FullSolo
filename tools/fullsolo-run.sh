@@ -247,13 +247,14 @@ finish_offline() {
 }
 
 # The user mods of the player's mod_load_order.txt, in its order, comma-separated, without the
-# mods play loads itself (FullSoloOffline, FullSoloProbe, SoloPlay) and without the autopilot.
+# mods play loads itself (FullSoloOffline, FullSoloProbe, SoloPlay), without the autopilot and
+# without FullSoloControl, whose launch option leaves a load order without it alone.
 user_load_order() {
 	local order=$GAME/mods/mod_load_order.txt
 	[[ -f $order ]] || die "--user-mods: missing $order"
 	awk '!/^[[:space:]]*(--|$)/ {
 		sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
-		if ($0 !~ /^(FullSoloOffline|FullSoloProbe|SoloPlay|autopilot)$/) print
+		if ($0 !~ /^(FullSoloOffline|FullSoloProbe|FullSoloControl|SoloPlay|autopilot)$/) print
 	}' "$order" | paste -sd, -
 }
 

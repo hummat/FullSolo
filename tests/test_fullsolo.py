@@ -912,6 +912,15 @@ for _, line in ipairs(shown) do print(line) end
         self.assertIn("Darktide was updated", shown[0][1])
         alert.assert_not_called()
 
+        # A test run (tools/fullsolo-run.sh) loads its own mods without FullSoloControl: launch changes nothing.
+        fullsolo.set_load_order(self.mods, ["FullSoloOffline", "FullSoloProbe", "autopilot", "SoloPlay"])
+        run_order = self.order.read_bytes()
+        choice.write_text("online", encoding="utf-8")
+        fullsolo.launch(self.mods.parent)
+        self.assertEqual(self.order.read_bytes(), run_order, "launch rewrote a test run's load order")
+        self.assertEqual(choice.read_text(encoding="utf-8"), "online", "a test run used up the player's choice")
+        fullsolo.set_load_order(self.mods, ["FullSoloProbe", fullsolo.CONTROL])
+
         # With mods switched off FullSoloControl cannot load, so the desktop shows the failure.
         database.write_bytes(b"database")
         choice.write_text("offline", encoding="utf-8")

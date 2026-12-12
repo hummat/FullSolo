@@ -71,7 +71,7 @@ At the title screen, a FullSolo notice says what it did. A red notice means it c
 
 After a game update, the launch option starts the game online and records your account, since an offline start would end at a sign-in error. Wait a few seconds at the operative selection, choose Offline as the next start and quit; the start after that builds the new offline data and plays offline.
 
-The launch option points at the FullSolo folder you ran it from. After unpacking a new release elsewhere, replace it with the one the new folder prints. To stop using it, clear Darktide's launch options in Steam.
+The launch option points at the FullSolo folder you ran it from. After unpacking a new release elsewhere, replace it with the one the new folder prints. It changes nothing while `mods/mod_load_order.txt` lacks FullSoloControl, which `online` and `offline` add, so a load order you set up yourself stays as it is. To stop using it, clear Darktide's launch options in Steam. If Darktide already has launch options, put FullSolo's in front of them and keep `%command%` once, at the end.
 
 ## Back to online play
 

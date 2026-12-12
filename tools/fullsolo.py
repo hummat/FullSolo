@@ -767,6 +767,16 @@ def launch(game: Path | None) -> None:
     except (SetupError, OSError) as error:
         alert(f"FullSolo could not find Darktide's mods folder: {error}. Darktide starts without FullSolo's changes.")
         return
+    try:
+        managed = CONTROL in load_order(mods)
+    except (OSError, ValueError) as error:
+        alert(f"FullSolo could not read {mods / LOAD_ORDER}: {error}. Darktide starts without FullSolo's changes.")
+        return
+    if not managed:
+        # Only online and offline list FullSoloControl, so another load order is the player's own or a test run's
+        # (tools/fullsolo-run.sh): leave it and a pending choice alone.
+        print(f"FullSolo leaves this start alone: {mods / LOAD_ORDER} does not list {CONTROL}", file=sys.stderr)
+        return
     choice, kind, notice = "", "ok", ""
     output = io.StringIO()
     try:

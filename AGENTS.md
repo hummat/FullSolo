@@ -20,7 +20,7 @@ Keep FullSolo separate from BetterBots. Changes to sibling repositories need the
 ## Account, data and distribution safety
 
 - Use a legally obtained installation. Do not unlock unowned content or premium entitlements, extract credentials, or attack official services.
-- Keep local identities, inventory and saves in a separate namespace. Never send local progression, currency, equipment or achievement changes to official endpoints.
+- Keep local identities, inventory and saves in a separate namespace. Never send local progression, currency, equipment or achievement changes to official endpoints. One exception, which the user approved on 2026-12-12: while the game runs online and after the player confirms it in an in-game popup, FullSolo may rearrange an operative's build to match the offline save. That covers equipped gear, talents and worn cosmetics, through the game's own client functions, and only with items, cosmetics and talent points the live online profile already has. It never buys, crafts, spends currency, claims rewards, or creates or deletes operatives, and it skips any item that exists only offline.
 - Before executing code that can write account state, verify isolation. Maintained write paths must fail closed if their destination is ambiguous and need tests for that boundary.
 - Do not change system-wide networking or the live account to test a hypothesis. Scope network blocking/capture to the game process or an isolated test environment, and record how to restore the environment.
 - Keep game executables, assets, decompiled dumps, account exports and raw captures out of Git. Use ignored `local/`, `evidence/` or `saves/` directories; publish only redacted findings and code we can distribute.

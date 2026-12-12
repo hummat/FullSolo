@@ -152,6 +152,15 @@ class ResyncGameData(unittest.TestCase):
         capture = self.write_capture("partial.jsonl", capture_lines("new", game_data=False))
         self.assert_refused(self.base, capture, self.out, "lacks game data")
 
+    def test_store_the_new_capture_did_not_open_keeps_its_rotation(self):
+        # A plain online start (fullsolo.py online) quits at the operative selection and opens no store,
+        # so its online.jsonl lacks the storefronts a longer session added to the base.
+        lines = [line for line in capture_lines("new") if "/store/storefront/" not in line]
+        merged = resync.merge_game_data(self.base, self.write_capture("menu_only.jsonl", lines), self.out)
+        storefront = f"storefront_marks_store_veteran.{FIRST}.json"
+        self.assertEqual(self.read(merged, storefront), {"tag": "old"}, "the unopened store lost its rotation")
+        self.assertEqual(self.read(merged, "game_settings.json"), {"tag": "new"})
+
     def test_hub_circumstance_kept_without_hub_sync_and_replaced_with_one(self):
         # fullsolo.py online captures quit at the operative selection, before the hub server's sync
         # (mechanism_hub.lua:399-409), so a merge without one keeps the base's hub circumstance.

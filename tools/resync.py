@@ -143,8 +143,14 @@ def merge_game_data(
         )
         for name in dropped:
             del new_files[name]
-        # Optional entries the new capture lacks stay the base's, like account and operative files.
-        kept = {name for name in base_game_data - new_files.keys() if entry_name(name) in OPTIONAL_GAME_DATA}
+        # Optional entries the new capture lacks stay the base's, like account and operative files. Stores
+        # load only when a session opens them (an online start that quits at the operative selection opens
+        # none), so a store the new capture did not visit keeps its earlier rotation.
+        kept = {
+            name
+            for name in base_game_data - new_files.keys()
+            if entry_name(name) in OPTIONAL_GAME_DATA or entry_name(name).startswith("storefront_")
+        }
         base_game_data -= kept
         missing = sorted({described(entry_name(name)) for name in base_game_data - new_files.keys()})
         if missing:

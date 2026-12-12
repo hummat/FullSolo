@@ -3389,7 +3389,8 @@ function Router.new(
 	-- The currency of an operative's generated personal store, or nil when that store is not generated.
 	-- A created operative's stores are always generated. A captured operative keeps its captured store
 	-- until currentRotationEnd passes on the client's clock, then gets generated ones, since online the
-	-- offers rotate and vendor_view_base.lua:633-643 refetches every frame once the end has passed.
+	-- offers rotate and vendor_view_base.lua:633-643 refetches every frame once the end has passed. A
+	-- captured operative whose store the capture lacks (never opened online) gets a generated one at once.
 	local function generated_currency(id, name)
 		local currency = personal_store(id, name)
 		if created(id) or not currency then
@@ -3398,7 +3399,7 @@ function Router.new(
 		local captured_store = data["storefront_" .. name .. "." .. id]
 		local ending = type(captured_store) == "table" and tonumber(captured_store.currentRotationEnd)
 		local now = stores and stores.now()
-		if ending and now and ending <= now then
+		if captured_store == nil or ending and now and ending <= now then
 			return currency
 		end
 	end

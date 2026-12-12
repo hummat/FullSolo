@@ -684,6 +684,17 @@ describe("offline stores", function()
 		now = saved_now
 	end)
 
+	-- A captured operative whose store the capture lacks, since it never opened that vendor online, gets a
+	-- generated one instead of a denial.
+	it("generates a captured operative's store the capture lacks", function()
+		local key = "storefront_credits_store_veteran." .. veteran_id
+		local captured = data[key]
+		data[key] = nil
+		local generated = request(store_path("credits_store_veteran", veteran_id, true))
+		data[key] = captured
+		assert.is_true(generated and #generated.personal == 25, "uncaptured store of a captured operative denied")
+	end)
+
 	-- Level 30: gadgets join, rarity 2 and 3 weapons carry catalogue perks and blessings that fit.
 	it("adds gadgets and fitting perks and blessings at level 30", function()
 		store.state.progression = { [created_id] = { currentXp = 29000 } }

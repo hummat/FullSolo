@@ -2002,16 +2002,18 @@ describe("offline router", function()
 		end
 	end)
 
-	-- A created operative starts as one created online with the journey skipped, whatever the template's journey.
-	it("starts a created operative as one created online with the journey skipped", function()
+	-- A created operative starts the player journey at its first mission, as online before the hub's skip popup
+	-- (mechanism_hub.lua:219-266), and its skip completes the journey. One created by FullSolo 0.4 or earlier
+	-- has no saved journey entry and keeps the access of an operative created online with the journey skipped.
+	it("starts a created operative at the journey's first mission and saves its journey skip", function()
 		assert.is_true(
 			creating:title_request(created_path .. "/access").value.body._links == nil
-				and access_entry(creating, created_id, "campaign", "player-journey").completed == true
-				and access_entry(creating, created_id, "mission", "dm_stockpile").completed == true
-				and access_entry(creating, created_id, "hub_facility", "armoury").unlocked == true
-				and access_entry(creating, created_id, "mission", "fm_cargo").completed == false
-				and access_entry(creating, created_id, "campaign", "spillway").completed == false,
-			"created access not the skipped journey's"
+				and access_entry(creating, created_id, "mission", "km_station").unlocked == true
+				and access_entry(creating, created_id, "mission", "km_station").completed == false
+				and access_entry(creating, created_id, "mission", "dm_stockpile").unlocked == false
+				and access_entry(creating, created_id, "hub_facility", "armoury").unlocked == false
+				and access_entry(creating, created_id, "campaign", "player-journey").completed == false,
+			"created operative not at the journey's first mission"
 		)
 		assert.is_true(
 			creating:title_request(created_path .. "/difficulty").value.body.difficulty.current.challenge == 2
@@ -2025,13 +2027,35 @@ describe("offline router", function()
 			"created defaults not served"
 		)
 		rejected(creating:title_request(created_path .. "/unknown"), "uncaptured created route served")
-		local skip = creating:title_request(
-			created_path .. "/campaigns/player-journey/skip",
-			{ method = "POST", body = { player_journey_option_popup = true } }
-		)
+		local function skip()
+			return creating:title_request(
+				created_path .. "/campaigns/player-journey/skip",
+				{ method = "POST", body = { player_journey_option_popup = true } }
+			)
+		end
+		local saved_journey = creating_store.state.campaigns[created_id]
+		creating_store.state.campaigns[created_id] = nil
+		local before = creating_store.generation
+		local earlier = skip()
 		assert.is_true(
-			skip.state == "fulfilled" and skip.value.status == 202,
-			"journey skip of a created operative refused"
+			earlier.state == "fulfilled"
+				and earlier.value.status == 202
+				and creating_store.generation == before
+				and access_entry(creating, created_id, "campaign", "player-journey").completed == true
+				and access_entry(creating, created_id, "hub_facility", "armoury").unlocked == true
+				and access_entry(creating, created_id, "campaign", "spillway").completed == false,
+			"earlier created operative lost its skipped journey"
+		)
+		creating_store.state.campaigns[created_id] = saved_journey
+		local skipped = skip()
+		assert.is_true(
+			skipped.state == "fulfilled"
+				and skipped.value.status == 202
+				and access_entry(creating, created_id, "campaign", "player-journey").completed == true
+				and access_entry(creating, created_id, "mission", "dm_stockpile").completed == true
+				and access_entry(creating, created_id, "hub_facility", "armoury").unlocked == true
+				and access_entry(creating, created_id, "mission", "fm_cargo").completed == false,
+			"journey skip of a created operative not saved"
 		)
 	end)
 

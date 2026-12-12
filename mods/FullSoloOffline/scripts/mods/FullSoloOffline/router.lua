@@ -1288,18 +1288,21 @@ local function progress_access(access, completed)
 	return access
 end
 
--- The access list of an operative created online with the player journey skipped, from any operative's
--- list: the journey and its missions completed, other campaigns and their missions not, and each entry
--- unlocked exactly when its prerequisites are completed. Applied to each of the five progressed operatives'
--- lists of the capture that holds such a created operative, this gives that operative's captured list.
-local function skipped_journey_access(access)
+-- A created operative's access list from any operative's list: each campaign and its missions not completed,
+-- or with `skipped` the player journey and its missions completed, and each entry unlocked exactly when its
+-- prerequisites are completed. With `skipped`, applied to each of the five progressed operatives' lists of the
+-- capture that holds an operative created online with the journey skipped, this gives that operative's
+-- captured list. Without, it opens only the entries without prerequisites (in the record's lists the journey,
+-- its first mission km_station and the group finder); no record holds an operative before its skip choice,
+-- so that list is FullSolo's rule.
+local function created_access(access, skipped)
 	local result = copy(access)
 	for _, entry in ipairs(result) do
 		if type(entry) == "table" then
 			if entry.type == "campaign" then
-				entry.completed = entry.key == "player-journey"
+				entry.completed = skipped and entry.key == "player-journey"
 			elseif entry.type == "mission" and entry.campaign ~= nil then
-				entry.completed = entry.campaign == "player-journey"
+				entry.completed = skipped and entry.campaign == "player-journey"
 			end
 			entry.unlocked = false
 		end
@@ -2735,27 +2738,43 @@ function Router.new(
 		local body = data["character_access." .. tostring(id)]
 		return type(body) == "table" and type(body.access) == "table" and body or nil
 	end
-	-- A created operative's journey GETs (mission_board.lua:241-292) follow the operative created online with
-	-- the journey skipped (issue #28): skipped_journey_access over a captured list, the selected operative's
-	-- first, and the difficulty and skip answers it was served. Without any captured list, creation is denied.
-	local created_journey
+	-- A created operative's journey GETs (mission_board.lua:241-292): an access list created_access derives
+	-- from a captured list, the selected operative's first, and the difficulty and skip answers the record's
+	-- created operative was served. Without any captured list, creation is denied. Online a new operative
+	-- starts the player journey at its first mission until it skips the journey in the hub's popup
+	-- (mechanism_hub.lua:219-266). Creation saves an empty player-journey entry in `campaigns` for that, and
+	-- the skip and won journey missions fill it. Operatives created by FullSolo 0.4 or earlier have no such
+	-- entry and keep the access of an operative created online with the journey skipped (issue #28).
+	local created_journey, skipped_journey
 	local journey_source = access_body(data.selected_character)
 	for _, character in ipairs(data.characters.characters) do
 		journey_source = journey_source or access_body(character.id)
 	end
 	if journey_source then
 		created_journey = {
-			["/access"] = { status = 200, body = { access = skipped_journey_access(journey_source.access) } },
+			["/access"] = { status = 200, body = { access = created_access(journey_source.access, false) } },
 			["/difficulty"] = { status = 200, body = copy(CREATED_DIFFICULTY) },
 			["/campaigns/player-journey/skip"] = { status = 200, body = { skippable = true } },
 		}
+		skipped_journey = { access = created_access(journey_source.access, true) }
+	end
+	local function journey_from_start(id)
+		local saved = store.state.campaigns and store.state.campaigns[id]
+		return saved ~= nil and saved["player-journey"] ~= nil
+	end
+	-- A created operative's access body before saved story progress, or nil.
+	local function created_access_body(id)
+		if not created_journey then
+			return nil
+		end
+		return journey_from_start(id) and created_journey["/access"].body or skipped_journey
 	end
 	local story_index = index_story(data)
 	-- An operative's access list as served, saved story progress included, or nil.
 	local function access_list(id)
 		local body = access_body(id)
 		if created(id) then
-			body = created_journey and created_journey["/access"].body
+			body = created_access_body(id)
 		end
 		if not body then
 			return nil
@@ -5043,6 +5062,8 @@ function Router.new(
 		return function(draft)
 			draft.created = draft.created or {}
 			draft.created[id] = copy(entry)
+			-- The new operative plays the player journey from its first mission (journey_from_start).
+			section(draft, "campaigns", id)["player-journey"] = {}
 		end, { status = 200, body = { character = copy(entry.character), characterId = id } }
 	end
 	-- The main menu's deletion: state_main_menu.lua:115-129 -> profiles_service.lua:154-165 ->
@@ -5114,6 +5135,41 @@ function Router.new(
 			end
 		end, { status = 200, body = {} }
 	end
+	-- mission_board.lua:279-316 POST <characters>/<char>/campaigns/player-journey/skip with
+	-- { player_journey_option_popup = true }, offered only when the skip GET answers skippable; the record
+	-- answered 202 with an empty body. The skip saves every journey mission of the campaigns list as completed,
+	-- which gives the access created_access derives with the journey skipped; whether the server's skip changes
+	-- more, such as the difficulty, is unobserved. Returns the delta and the response; nil and the response
+	-- for an operative created by FullSolo 0.4 or earlier, which already has that access; or false and a reason.
+	local function skip_journey(id, body)
+		local eligible, listed
+		if created(id) then
+			if not journey_from_start(id) then
+				return nil, { status = 202, body = {} }
+			end
+			eligible = created_journey and created_journey["/campaigns/player-journey/skip"].body
+			listed = created_access_body(id)
+		elseif operative(id) then
+			eligible, listed = data["character_journey_skip." .. id], access_body(id)
+		end
+		if
+			type(eligible) ~= "table"
+			or eligible.skippable ~= true
+			or not listed
+			or not story_index["player-journey"]
+			or type(body) ~= "table"
+			or body.player_journey_option_popup ~= true
+		then
+			return false, "journey skip not offered"
+		end
+		return function(draft)
+			local saved = section(draft, "campaigns", id)
+			saved["player-journey"] = saved["player-journey"] or {}
+			for mission in pairs(story_index["player-journey"]) do
+				saved["player-journey"][mission] = true
+			end
+		end, { status = 202, body = {} }
+	end
 	-- characters.lua:402-419 GET /data/characters/name/<url-encoded>/check?archetype=<name>, read as
 	-- body.permitted (character_appearance_view.lua:1838-1851). The companion name check sends
 	-- ?nameType=comp alone (profiles_service.lua:234-235); other nameType values are denied.
@@ -5146,6 +5202,7 @@ function Router.new(
 		if created_journey and created_journey[rest] then
 			local response = copy(created_journey[rest])
 			if rest == "/access" then
+				response.body = copy(created_access_body(id))
 				overlay("character_access." .. id, response.body)
 			end
 			if rest == "/difficulty" then
@@ -5436,47 +5493,27 @@ function Router.new(
 					"FullSolo saved your operative's deletion"
 				)
 			end
-			-- mission_board.lua:279-316 POST <characters>/<char>/campaigns/player-journey/skip with
-			-- { player_journey_option_popup = true }, offered only when the skip GET answers skippable; the
-			-- record answered 202 with an empty body. A created operative already has the post-skip access, so
-			-- FullSolo resolves it without a change. A captured operative whose captured skip GET is skippable
-			-- saves every journey mission of the campaigns list as completed, which gives the access
-			-- skipped_journey_access derives; whether the server's skip changes more, such as the difficulty,
-			-- is unobserved.
 			local skip_id = not url
 				and method == "POST"
 				and type(path) == "string"
 				and path:match(
 					"^" .. character_prefix:gsub("%-", "%%-") .. "(" .. UUID .. ")/campaigns/player%-journey/skip$"
 				)
-			if skip_id and created(skip_id) then
-				log(
-					"REQUEST POST "
-						.. Router.display_path(path)
-						.. " resolved (created skipped) state="
-						.. select(1, caller_state())
-				)
-				return Promise.resolved({ status = 202, body = {} })
-			end
-			if skip_id and operatives[skip_id] and not deleted(skip_id) then
-				local eligible, body = data["character_journey_skip." .. skip_id], options.body
-				if
-					type(eligible) ~= "table"
-					or eligible.skippable ~= true
-					or not access_body(skip_id)
-					or not story_index["player-journey"]
-					or type(body) ~= "table"
-					or body.player_journey_option_popup ~= true
-				then
-					return denied(method, path, "journey skip not offered")
+			if skip_id then
+				local mutate, response = skip_journey(skip_id, options.body)
+				if mutate == nil then
+					log(
+						"REQUEST POST "
+							.. Router.display_path(path)
+							.. " resolved (created skipped) state="
+							.. select(1, caller_state())
+					)
+					return Promise.resolved(response)
 				end
-				return save("CAMPAIGN skipped player-journey index=" .. index_of(skip_id), function(draft)
-					local saved = section(draft, "campaigns", skip_id)
-					saved["player-journey"] = saved["player-journey"] or {}
-					for mission in pairs(story_index["player-journey"]) do
-						saved["player-journey"][mission] = true
-					end
-				end, { status = 202, body = {} })
+				if not mutate then
+					return denied(method, path, response)
+				end
+				return save("CAMPAIGN skipped player-journey index=" .. index_of(skip_id), mutate, response)
 			end
 			-- Crafting, mastery tier claims and blessing purchases (issues #8, #9).
 			if not url and method == "POST" and path == crafting_path then

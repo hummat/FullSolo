@@ -6,6 +6,8 @@ FullSolo investigates fully offline Darktide for game preservation. Read `README
 
 The goal, set by the user, is to create, fully level and upgrade an operative offline, as in Vermintide 2, with the Mourningstar and its vendors served from a local save. Milestones 2 to 4 in `docs/validation.md` cover the first offline session, and the GitHub issues track the rest. Automated blocked runs meet the acceptance criteria of milestones 3 and 4. The user's blocked play session of 2026-12-05 met milestone 2: its mission ended through its own level flow, which the autopilot cannot produce yet ([#16](https://github.com/hummat/FullSolo/issues/16)). No milestone or issue waits for another unless its code depends on it. Do not claim more without new evidence.
 
+Issues close on best effort, since no one can play every operative in every mode. Each separate code path an issue adds must have run once in the game, in a played session or a blocked automated run. Variants that differ only in data the tests or the decompiled source cover, such as other archetypes or other operatives, may stay unrun. Where the autopilot can drive a variant, run it blocked instead of assuming it works. The closing comment names the run that covers the issue and the variants assumed to work, and a bug report reopens the issue.
+
 Keep FullSolo separate from BetterBots. Changes to sibling repositories need their own task scope; their documentation is research context, not FullSolo's implementation contract.
 
 ## Source discipline

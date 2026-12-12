@@ -63,7 +63,7 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 
 [size=3][b]Switch in the game[/b][/size]
 
-With a Steam launch option, you choose online or offline in the game instead of running a launcher. After the first [font=Courier New]Play online[/font] or [font=Courier New]Play offline[/font], run [font=Courier New]tools/fullsolo.py[/font] without a command (see the README) and paste the launch option it prints into Darktide's Properties in Steam. Then set Next start under Options, Mod Options, FullSolo, quit and start the game again from Steam. A notice at the title screen says what FullSolo did, in red with the reason if it failed. After a game update, that start plays online and records your account by itself.
+With a Steam launch option, you choose online or offline in the game instead of running a launcher. This works on Linux; on Windows it is untested, and if FullSolo's folder moves, Darktide won't start until you remove the launch option. After the first [font=Courier New]Play online[/font] or [font=Courier New]Play offline[/font], run [font=Courier New]tools/fullsolo.py[/font] without a command (see the README) and paste the launch option it prints into Darktide's Properties in Steam. Then set Next start under Options, Mod Options, FullSolo, quit and start the game again from Steam. A notice at the title screen says what FullSolo did, in red with the reason if it failed. After a game update, that start plays online and records your account by itself.
 
 [size=3][b]Back online and after game updates[/b][/size]
 
@@ -75,7 +75,7 @@ After a game update, an offline start ends at a sign-in error, and a FullSolo no
 
 A game update also switches mods off, and [font=Courier New]Play online[/font] and [font=Courier New]Play offline[/font] switch them on again with the Mod Loader's dtkit-patch. On Linux, put the Linux dtkit-patch from its [url=https://github.com/manshanko/dtkit-patch/releases]releases[/url] into the game's [font=Courier New]tools[/font] folder once.
 
-For a new FullSolo version, unpack it and run [font=Courier New]Play offline[/font] from the new folder. It reinstalls the mods and keeps your offline data and your save.
+For a new FullSolo version, unpack it into the same folder as before, replacing the old files, and run [font=Courier New]Play offline[/font]. It reinstalls the mods and keeps your offline data and your save.
 
 [size=3][b]Known limits[/b][/size]
 

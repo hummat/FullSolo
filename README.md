@@ -41,7 +41,7 @@ Still missing: new operatives can't play the prologue ([#32](https://github.com/
 
 ## Install
 
-Download the latest release from the [releases page](https://github.com/hummat/FullSolo/releases) and unpack it somewhere permanent, such as your Documents folder. FullSolo keeps your offline data in its `local/` folder, so don't delete it after installing.
+Download the latest release from the [releases page](https://github.com/hummat/FullSolo/releases) and unpack it somewhere permanent, such as your Documents folder. FullSolo keeps your offline data in its `local/` folder, so don't delete it after installing. Unpack later releases into the same folder and let them replace the old files.
 
 On Windows, take `FullSolo-<version>-windows.zip`. It contains Python from python.org and two launchers, `Play online.bat` and `Play offline.bat`, so there is nothing else to install. Double-click a launcher to run it; its window stays open until you press a key, so you can read what it did.
 
@@ -62,7 +62,7 @@ Your other mods stay in the load order. The played session ran with 29 other mod
 
 ## Switch in the game
 
-Instead of running a launcher before each start, you can choose online or offline in the game. This needs a Steam launch option that runs FullSolo before Darktide starts. Set it up once, after the first `online` or `offline` has installed FullSolo's mods:
+The launchers above are the normal way to switch. You can also choose online or offline in the game, with a Steam launch option that runs FullSolo before Darktide starts. This works on Linux. On Windows it is untested, and if FullSolo's folder moves or is deleted, Darktide won't start until you remove the launch option, so Windows players should keep using the launchers unless they want to try it. Set it up once, after the first `online` or `offline` has installed FullSolo's mods:
 
 1. Run `python3 tools/fullsolo.py` (Windows: `.\python\python.exe tools\fullsolo.py` in a terminal in the FullSolo folder) and copy the text after "Launch option for Darktide in Steam:".
 2. In Steam, open Darktide's Properties and paste that text into Launch Options on the General page.
@@ -73,7 +73,7 @@ At the title screen, a FullSolo notice says what it did. A red notice means it c
 
 After a game update, the launch option starts the game online and records your account, since an offline start would end at a sign-in error. Wait a few seconds at the operative selection, choose Offline as the next start and quit; the start after that builds the new offline data and plays offline.
 
-The launch option points at the FullSolo folder you ran it from. After unpacking a new release elsewhere, replace it with the one the new folder prints. It changes nothing while `mods/mod_load_order.txt` lacks FullSoloControl, which `online` and `offline` add, so a load order you set up yourself stays as it is. To stop using it, clear Darktide's launch options in Steam. If Darktide already has launch options, put FullSolo's in front of them and keep `%command%` once, at the end.
+The launch option points at the FullSolo folder you ran it from, which is one more reason to unpack new releases into that folder. On Linux, Darktide still starts if the folder moves or is deleted, without FullSolo's switch. On Windows it doesn't start until you clear the launch option in Steam or paste the one the new folder prints. The launch option changes nothing while `mods/mod_load_order.txt` lacks FullSoloControl, which `online` and `offline` add, so a load order you set up yourself stays as it is. To stop using it, clear Darktide's launch options in Steam. If Darktide already has launch options, FullSolo's line goes first: on Linux it ends with `; %command%`, so put your options between the `;` and `%command%`, such as `…; gamemoderun %command%`; on Windows keep `%command%` once, at the end.
 
 ## Back to online play
 

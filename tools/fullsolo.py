@@ -9,7 +9,7 @@
   build     build the offline data from a chosen capture (--capture) or start a new save (--new-save)
   sync-operative  take one operative's online progress from a capture; keep the rest of the save
   launch    Steam runs this before each start of Darktide with FullSolo's launch option, which status
-            prints: it applies the next start chosen in FullSolo's mod options, then starts the game
+            prints: it applies the next start chosen in FullSolo's mod options before the game starts
 
 online and offline first switch mods on again with Darktide Mod Loader's dtkit-patch when a game update
 has switched them off. The game folder comes from --game, the DARKTIDE_DIR environment variable or the
@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -814,12 +815,23 @@ def launch(game: Path | None) -> None:
 
 
 def launch_option(game: Path) -> str:
-    """The launch option for Darktide in Steam that runs launch before each start."""
+    """The launch option for Darktide in Steam that runs launch before each start.
+
+    Steam runs a Linux launch option as one /bin/sh -c script (its process list on 2026-12-12), so after
+    `; %command%` the game starts even when FullSolo's folder or Python is gone. On Windows Steam starts the
+    line's first program without a shell, so launch starts the game itself, and a missing FullSolo folder or
+    Python keeps Darktide from starting.
+    """
     python = Path(sys.executable)
+    script = Path(__file__).resolve()
+    if sys.platform != "win32":
+        return (
+            f"{shlex.quote(str(python))} {shlex.quote(str(script))} launch --game {shlex.quote(str(game))}; %command%"
+        )
     windowless = python.with_name("pythonw.exe")
-    if windowless.is_file():  # Windows: no console window in front of the game.
+    if windowless.is_file():  # No console window in front of the game.
         python = windowless
-    return f'"{python}" "{Path(__file__).resolve()}" launch --game "{game}" %command%'
+    return f'"{python}" "{script}" launch --game "{game}" %command%'
 
 
 def start_game(command: list[str]) -> int:
@@ -831,17 +843,15 @@ def start_game(command: list[str]) -> int:
 
 
 def main() -> int:
-    # launch passes Steam's command for the game through unparsed: launch [--game DIR] COMMAND...
+    # launch [--game DIR] [COMMAND...]: on Linux Steam's shell starts the game after it (launch_option). On Windows,
+    # and in older Linux launch options, launch starts Steam's command for the game, passed through unparsed.
     if sys.argv[1:2] == ["launch"]:
         rest = sys.argv[2:]
         game = None
         if rest[:1] == ["--game"] and len(rest) > 1:
             game, rest = Path(rest[1]), rest[2:]
-        if not rest:
-            print("fullsolo: launch needs the game's command: end the launch option with %command%", file=sys.stderr)
-            return 2
         launch(game)
-        return start_game(rest)
+        return start_game(rest) if rest else 0
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--game", type=Path, help="Darktide folder, if not found in the Steam libraries")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

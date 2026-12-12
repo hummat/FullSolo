@@ -881,8 +881,12 @@ for _, line in ipairs(shown) do print(line) end
         self.assertEqual([kind for kind, _ in shown], ["alert"])
         self.assertIn("did not switch this start to online", shown[0][1])
 
-        # The launch option applies it before the start, and that start reports it once.
-        fullsolo.launch(self.mods.parent)
+        # The launch option applies it before the start, and that start reports it once. On Linux launch exits
+        # and Steam's shell starts the game after it (launch_option).
+        execvp = self.enterContext(mock.patch.object(fullsolo.os, "execvp"))
+        with mock.patch.object(sys, "argv", ["fullsolo.py", "launch", "--game", str(self.mods.parent)]):
+            self.assertEqual(fullsolo.main(), 0)
+        execvp.assert_not_called()
         self.assertEqual(mod_lines(self.order)[:2], ["FullSoloProbe", "FullSoloControl"])
         self.assertEqual(choice.read_text(encoding="utf-8"), "", "an applied choice would apply again")
         self.assertEqual(self.run_control(), ("online", [("default", "FullSolo: this start plays online.")]))

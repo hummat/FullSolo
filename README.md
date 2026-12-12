@@ -107,7 +107,7 @@ A game update also switches mods off. `online` and `offline` switch them on agai
 
 To start over with your current online operatives instead, run `python3 tools/fullsolo.py build --new-save` after the recording (on Windows, `.\python\python.exe tools\fullsolo.py build --new-save` in a terminal in the FullSolo folder), then `offline`. It moves the old save to a dated folder next to it.
 
-For a new FullSolo release, unpack it and run `offline` from the new folder. It reinstalls the mods and keeps the installed data and your save. Offline data from FullSolo 0.1.0-alpha does not record its game version, so the first `online` after that upgrade loads the probe once more.
+For a new FullSolo release, unpack it into the same folder as before, replacing the old files, and run `offline`. It reinstalls the mods and keeps the installed data and your save. Offline data from FullSolo 0.1.0-alpha does not record its game version, so the first `online` after that upgrade loads the probe once more.
 
 ## Your data
 

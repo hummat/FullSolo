@@ -1,6 +1,8 @@
--- Pure planning for FullSoloSync: which offline build changes the live online account can take.
--- Reads the local save read-only and compares it with the live profiles; sends nothing. The engine
--- members it calls arrive through `live` (TalentLayoutParser, the layout loader), so busted can drive it.
+-- Pure planning for FullSoloSync: which offline build changes the live online account can take. A build
+-- is the equipped gear, worn cosmetics, emotes, pose, frame, insignia and title, the talents, and the
+-- skins and trinkets on the operatives' weapons. Reads the local save read-only and compares it with the
+-- live profiles and gear; sends nothing. The engine members it calls arrive through `live`
+-- (TalentLayoutParser, the layout loader), so busted can drive it.
 -- Darktide-Source-Code 7c1725139 (1.14.2).
 local Plan = {}
 
@@ -57,6 +59,16 @@ local function is_string(_, value)
 	return type(value) == "string"
 end
 
+-- The trinket slots of a weapon (items.lua:440-445).
+local TRINKET_SLOTS = { "slot_trinket_1", "slot_trinket_2" }
+local UNUSED_TRINKET = "content/items/weapons/player/trinkets/unused_trinket"
+
+-- The slot id a saved trinket path ends in, nil for any other path (router.lua:1105-1110).
+local function trinket_slot_of(path)
+	local slot_id = type(path) == "string" and path:match("([^.]+)$")
+	return (slot_id == TRINKET_SLOTS[1] or slot_id == TRINKET_SLOTS[2]) and slot_id or nil
+end
+
 -- A saved operative's fields as Router.validate_state checks them (router.lua:2150-2202). The online game
 -- lacks the captured data, so the gear ids and operative ids themselves stay unchecked here.
 local CHARACTER_FIELDS = {
@@ -78,8 +90,8 @@ local CHARACTER_FIELDS = {
 }
 
 -- The state fields the plan reads, with the offline loader's rules (save.lua:92-94 through
--- Router.validate_state: characters :2150-2202, created :1916-1953, deleted :2084-2097). A slot that
--- breaks them is damaged, as the offline game treats it.
+-- Router.validate_state: characters :2150-2202, created :1916-1953, weapon_skins and weapon_trinkets
+-- :2034-2084, deleted :2084-2097). A slot that breaks them is damaged, as the offline game treats it.
 local function valid_state(state)
 	return (
 		state.characters == nil
@@ -95,6 +107,15 @@ local function valid_state(state)
 		and (state.deleted == nil or check_map(state.deleted, function(_, value)
 			return value == true
 		end))
+		and (state.weapon_skins == nil or check_map(state.weapon_skins, is_string))
+		and (
+			state.weapon_trinkets == nil
+			or check_map(state.weapon_trinkets, function(_, trinkets)
+				return check_map(trinkets, function(path, trinket)
+					return trinket_slot_of(path) ~= nil and type(trinket) == "string"
+				end)
+			end)
+		)
 end
 
 -- "absent", "damaged", "refused" or "valid" with the slot, by the rules of save.lua:45-88. The
@@ -192,9 +213,12 @@ local function sorted_keys(map)
 	return keys
 end
 
--- The slots a build sync may change: weapons and curios (item_slot_settings.lua:234-254,375-392) and the
--- worn cosmetics, the "gear" slots (:169-214,222-233). Emotes, the end-of-round pose, frames, insignias,
--- titles and trinkets are "ui" slots (:255-366); they and every other slot stay as they are online.
+-- The slots a build sync may change: weapons and curios (item_slot_settings.lua:234-254,375-392), the
+-- worn cosmetics, the "gear" slots (:169-214,222-233), and the "ui" slots the inventory equips: insignia,
+-- portrait frame, title, the five emotes and the end-of-round pose (:255-361). The inventory equips all of
+-- them alike, by gear id through Items.equip_slot_items and ProfilesService:equip_items_in_slots
+-- (inventory_background_view.lua:887-934; items.lua:1237-1281). Trinkets (:362-366) and skins hang on a
+-- weapon instead (plan_weapon_cosmetics); every other slot stays as it is online.
 local BUILD_SLOTS = {
 	slot_primary = true,
 	slot_secondary = true,
@@ -206,6 +230,24 @@ local BUILD_SLOTS = {
 	slot_gear_lowerbody = true,
 	slot_gear_extra_cosmetic = true,
 	slot_companion_gear_full = true,
+	slot_insignia = true,
+	slot_portrait_frame = true,
+	slot_character_title = true,
+	slot_animation_emote_1 = true,
+	slot_animation_emote_2 = true,
+	slot_animation_emote_3 = true,
+	slot_animation_emote_4 = true,
+	slot_animation_emote_5 = true,
+	slot_animation_end_of_round = true,
+}
+
+-- Slots that may hold one gear id together (inventory_background_view_settings.lua:27-33).
+local SHARED_SLOTS = {
+	slot_animation_emote_1 = true,
+	slot_animation_emote_2 = true,
+	slot_animation_emote_3 = true,
+	slot_animation_emote_4 = true,
+	slot_animation_emote_5 = true,
 }
 
 -- Curio slots open at a level (player_progression_unlocks.lua:10-12); the inventory disables them below
@@ -220,17 +262,21 @@ local function add_skip(entry, what, reason)
 	entry.skipped[#entry.skipped + 1] = { what = what, reason = reason }
 end
 
--- The stock client never wears one gear id in two slots: equipping a curio worn in another slot does
--- nothing (inventory_weapons_view.lua:1203-1208,1248-1259), and loadout validation flags any other
--- duplicate (inventory_background_view.lua:3450-3457; only emote slots may share, its settings :27-33).
--- The check covers the resulting loadout, planned slots together with the slots left as they are
--- online. A planned slot that duplicates another keeps its online item, until no duplicate is left.
+-- The stock client never wears one gear id in two slots unless both are emote slots: equipping a curio
+-- worn in another slot does nothing (inventory_weapons_view.lua:1203-1208,1248-1259), and loadout
+-- validation flags any other duplicate (inventory_background_view.lua:3450-3457 with SHARED_SLOTS) and
+-- leaves a flagged slot unequipped (:903). The check covers the resulting loadout, planned slots
+-- together with the slots left as they are online. A planned slot that duplicates another keeps its
+-- online item, until no duplicate is left.
 local function drop_duplicates(entry, loadout)
 	repeat
 		local holders = {}
 		local function count(slot, gear_id)
 			if entry.gear[slot] == nil or entry.gear[slot] == gear_id then
-				holders[gear_id] = (holders[gear_id] or 0) + 1
+				local holder = holders[gear_id] or { slots = 0, exclusive = false }
+				holder.slots = holder.slots + 1
+				holder.exclusive = holder.exclusive or not SHARED_SLOTS[slot]
+				holders[gear_id] = holder
 			end
 		end
 		for slot, gear_id in pairs(loadout) do
@@ -243,7 +289,8 @@ local function drop_duplicates(entry, loadout)
 		end
 		local dropped = false
 		for _, slot in ipairs(sorted_keys(entry.gear)) do
-			if holders[entry.gear[slot]] > 1 then
+			local holder = holders[entry.gear[slot]]
+			if holder.slots > 1 and holder.exclusive then
 				add_skip(entry, slot, "already worn in another slot")
 				entry.gear[slot], entry.items[slot] = nil, nil
 				entry.changes = entry.changes - 1
@@ -253,8 +300,15 @@ local function drop_duplicates(entry, loadout)
 	until not dropped
 end
 
+-- An item's genders and archetypes fit every operative when missing or empty (items.lua:1301-1355);
+-- loadout validation leaves a slot whose item does not fit unequipped (inventory_background_view.lua:
+-- 3463-3468,903).
+local function fits_list(list, value)
+	return type(list) ~= "table" or next(list) == nil or contains(list, value)
+end
+
 -- Saved inventory slots the live account can equip, with the client's own checks
--- (items.lua:1252-1267) plus ownership as the gear service lists it (gear_service.lua:259-296).
+-- (items.lua:1252-1267, 1301-1355) plus ownership as the gear service lists it (gear_service.lua:259-296).
 -- The offline router denies masterId equips (router.lua:3431-3453), so saved slots hold gear ids only;
 -- one that is not in the live gear list exists only offline.
 local function plan_gear(entry, inventory, profile, live)
@@ -286,7 +340,11 @@ local function plan_gear(entry, inventory, profile, live)
 			reason = "unknown item"
 		elseif not contains(item.slots, slot) then
 			reason = "does not fit this slot"
-		elseif item.breeds ~= nil and not contains(item.breeds, breed) then
+		elseif
+			item.breeds ~= nil and not contains(item.breeds, breed)
+			or not fits_list(item.archetypes, profile.archetype.name)
+			or not fits_list(item.genders, profile.gender)
+		then
 			reason = "does not fit this operative"
 		end
 		if reason then
@@ -383,39 +441,282 @@ local function plan_talents(entry, vocation, profile, live)
 	end
 end
 
+-- The master id of a live gear entry, or nil.
+local function master_of(gear)
+	local instance = type(gear) == "table" and gear.masterDataInstance
+	return type(instance) == "table" and type(instance.id) == "string" and instance.id or nil
+end
+
+-- The item name an attachment node holds, by name or as an item (items.lua:447-453).
+local function attachment_item(node)
+	local item = type(node) == "table" and node.item or nil
+	if type(item) == "table" then
+		return item.name
+	end
+	return item
+end
+
+-- The value at a dotted path below root, or nil.
+local function node_at(root, path)
+	local node = root
+	for key in path:gmatch("[^.]+") do
+		if type(node) ~= "table" then
+			return nil
+		end
+		node = node[key]
+	end
+	return node
+end
+
+-- The trinket slots below an item's attachments, { [slot id] = { path = dotted path, node } }, as the
+-- client finds them (items.lua:457-499). It does not descend into keys of ItemSlotSettings, which are
+-- all slot_* names, so neither does this (as router.lua:1081-1103).
+local function trinket_slots(attachments)
+	local slots = {}
+	local function walk(node, prefix)
+		for _, key in ipairs(sorted_keys(node)) do
+			local child = node[key]
+			if type(child) == "table" then
+				local path = prefix and prefix .. "." .. key or key
+				if key == TRINKET_SLOTS[1] or key == TRINKET_SLOTS[2] then
+					slots[key] = slots[key] or { path = path, node = child }
+				elseif not key:match("^slot_") then
+					walk(child, path)
+				end
+			end
+		end
+	end
+	if type(attachments) == "table" then
+		walk(attachments)
+	end
+	return slots
+end
+
+-- The path the client attaches a trinket at on a weapon showing `skin` (items.lua:517-546,1188-1197): the
+-- weapon item's slot of the first trinket slot that the layout item does not mark unused. The layout
+-- item is the skin's preview item, or the weapon item without one.
+local function live_trinket_path(catalogue, weapon_item, skin)
+	local skin_item = type(skin) == "string" and catalogue[skin]
+	local layout = type(skin_item) == "table"
+		and type(skin_item.preview_item) == "string"
+		and catalogue[skin_item.preview_item]
+	if type(layout) ~= "table" then
+		layout = weapon_item
+	end
+	local layout_slots, weapon_slots = trinket_slots(layout.attachments), trinket_slots(weapon_item.attachments)
+	for _, slot_id in ipairs(TRINKET_SLOTS) do
+		local slot = layout_slots[slot_id]
+		if slot and attachment_item(slot.node) ~= UNUSED_TRINKET then
+			return weapon_slots[slot_id] and weapon_slots[slot_id].path
+		end
+	end
+	return nil
+end
+
+-- Live gear ids by master id, sorted, so a saved cosmetic picks the same gear on every start.
+local function gear_by_master(gear)
+	local index = {}
+	for _, gear_id in ipairs(sorted_keys(gear)) do
+		local master = master_of(gear[gear_id])
+		if master then
+			index[master] = index[master] or {}
+			table.insert(index[master], gear_id)
+		end
+	end
+	return index
+end
+
+-- Live gear of `master` that lists `slot` and that the weapon's owner holds: account gear or the owner's,
+-- as the gear service lists it to the operative (gear_service.lua:250-262) and the offline router
+-- attaches it (router.lua:3974-3981). The gear entry's slots name where it goes (router.lua:1049-1056).
+local function owned_cosmetic(live, index, master, slot, owner)
+	for _, gear_id in ipairs(index[master] or {}) do
+		local gear = live.gear[gear_id]
+		if contains(gear.slots, slot) and (type(gear.characterId) ~= "string" or gear.characterId == owner) then
+			return gear_id
+		end
+	end
+	return nil
+end
+
+local function add_cosmetic(entry, weapon, kind, attach_point, gear_id, master)
+	entry.cosmetics[#entry.cosmetics + 1] = {
+		kind = kind,
+		weapon = weapon.id,
+		weapon_item = weapon.master,
+		attach_point = attach_point,
+		gear = gear_id,
+		item = master,
+	}
+	entry.changes = entry.changes + 1
+end
+
+local function skip_cosmetic(entry, kind, weapon_id, weapon_master, reason)
+	entry.skipped[#entry.skipped + 1] =
+		{ what = kind, weapon = weapon_id, weapon_item = weapon_master, reason = reason }
+end
+
+-- A saved weapon skin: a master id, or "" to drop the override (router.lua:2012-2057,3941-4006). The
+-- weapon shows its override, else its catalogue skin (master_items.lua:122-137). A skin goes on when the
+-- owner holds it and it fits the weapon's template, as the cosmetics screen lists skins
+-- (inventory_weapon_cosmetics_view.lua:684-686,868-877). Returns the skin the weapon shows after the plan.
+local function plan_skin(entry, weapon, saved, live, index)
+	local override = weapon.overrides.slot_weapon_skin
+	override = type(override) == "string" and override or nil
+	local default = type(weapon.item.slot_weapon_skin) == "string" and weapon.item.slot_weapon_skin or nil
+	local shown = override or default
+	if saved == nil or saved == "" and override == nil or saved ~= "" and saved == shown then
+		return shown
+	end
+	if saved == "" then
+		add_cosmetic(entry, weapon, "weapon skin", "slot_weapon_skin", nil, nil)
+		return default
+	end
+	local skin = live.catalogue[saved]
+	local gear_id = owned_cosmetic(live, index, saved, "slot_weapon_skin", weapon.owner)
+	local reason
+	if not gear_id then
+		reason = "not in your online inventory"
+	elseif type(skin) ~= "table" then
+		reason = "unknown item"
+	elseif not contains(skin.weapon_template_restriction, weapon.item.weapon_template) then
+		reason = "does not fit this weapon"
+	end
+	if reason then
+		skip_cosmetic(entry, "weapon skin", weapon.id, weapon.master, reason)
+		return shown
+	end
+	add_cosmetic(entry, weapon, "weapon skin", "slot_weapon_skin", gear_id, saved)
+	return saved
+end
+
+-- A saved trinket at a dotted path below the weapon's attachments: a master id, or "" to drop the
+-- override (router.lua:2058-2084). The path must be the one the client attaches at for the skin the
+-- weapon shows after the plan (live_trinket_path), and the owner must hold the trinket in that slot.
+local function plan_trinket(entry, weapon, path, saved, skin, live, index)
+	local override = attachment_item(node_at(weapon.overrides.attachments, path))
+	local shown = override or attachment_item(node_at(weapon.item.attachments, path))
+	if saved == "" and override == nil or saved ~= "" and saved == shown then
+		return
+	end
+	local gear_id = saved ~= "" and owned_cosmetic(live, index, saved, trinket_slot_of(path), weapon.owner) or nil
+	local reason
+	if path ~= live_trinket_path(live.catalogue, weapon.item, skin) then
+		reason = "not the weapon's trinket slot"
+	elseif saved ~= "" and not gear_id then
+		reason = "not in your online inventory"
+	end
+	if reason then
+		skip_cosmetic(entry, "weapon trinket", weapon.id, weapon.master, reason)
+		return
+	end
+	add_cosmetic(entry, weapon, "weapon trinket", "attachments." .. path .. ".item", gear_id, gear_id and saved)
+end
+
+-- Saved skins and trinkets of weapons in the live gear list whose owner is an operative this plan covers
+-- (owners: character id -> entry) or the account (the account entry). A weapon's skin is planned before
+-- its trinkets, as the cosmetics screen sends them (inventory_weapon_cosmetics_view.lua:202-236): the skin
+-- decides the trinket's slot.
+local function plan_weapon_cosmetics(state, live, owners, account)
+	local skins, trinkets = state.weapon_skins or {}, state.weapon_trinkets or {}
+	local weapon_ids = {}
+	for _, map in ipairs({ skins, trinkets }) do
+		for id in pairs(map) do
+			weapon_ids[id] = true
+		end
+	end
+	if next(weapon_ids) == nil then
+		return
+	end
+	local index = gear_by_master(live.gear)
+	for _, id in ipairs(sorted_keys(weapon_ids)) do
+		local gear = live.gear[id]
+		local master = master_of(gear)
+		local item = master and live.catalogue[master]
+		-- A JSON null characterId decodes to userdata, so only a string names an owner.
+		local owner = type(gear) == "table" and type(gear.characterId) == "string" and gear.characterId or nil
+		local entry = owner and owners[owner] or account
+		local paths = sorted_keys(trinkets[id] or {})
+		local reason
+		if type(gear) ~= "table" then
+			reason = "the weapon is not in your online inventory"
+		elseif owner and not owners[owner] then
+			reason = "its operative is not synced"
+		elseif type(item) ~= "table" or type(item.weapon_template) ~= "string" then
+			reason = "not a weapon"
+		end
+		if reason then
+			if skins[id] ~= nil then
+				skip_cosmetic(entry, "weapon skin", id, master, reason)
+			end
+			for _ = 1, #paths do
+				skip_cosmetic(entry, "weapon trinket", id, master, reason)
+			end
+		else
+			local overrides = gear.masterDataInstance.overrides
+			local weapon = {
+				id = id,
+				master = master,
+				item = item,
+				owner = owner,
+				overrides = type(overrides) == "table" and overrides or {},
+			}
+			local skin = plan_skin(entry, weapon, skins[id], live, index)
+			for _, path in ipairs(paths) do
+				plan_trinket(entry, weapon, path, trinkets[id][path], skin, live, index)
+			end
+		end
+	end
+end
+
+local function new_entry(id, name)
+	return {
+		character_id = id,
+		name = name,
+		gear = {},
+		items = {},
+		talents = {},
+		cosmetics = {},
+		skipped = {},
+		changes = 0,
+	}
+end
+
 -- The plan for `state` (a validated save slot's state) against the live account: live = { profiles,
 -- gear (gear id -> gear), catalogue (master id -> item), unlocks (PlayerProgressionUnlocks), parser,
 -- layout(path) }. Returns { operatives = { { character_id, name, gear = slot -> gear id,
--- items = slot -> master id, talents = field -> talent info, skipped = { { what, reason } }, changes } } };
--- operatives the save leaves as they are online are left out. Offline-created and offline-deleted ids
--- are skipped.
+-- items = slot -> master id, talents = field -> talent info, cosmetics = { { kind, weapon (gear id),
+-- weapon_item, attach_point, gear (nil removes), item } }, skipped = { { what, reason, weapon?,
+-- weapon_item? } }, changes } } }; operatives the save leaves as they are online are left out.
+-- Offline-created and offline-deleted ids are skipped. Skins and trinkets of weapons without an owner
+-- go to a last entry with character_id "account".
 function Plan.build(state, live)
-	local plan = { operatives = {} }
 	local characters = state.characters or {}
 	local created = state.created or {}
 	local deleted = state.deleted or {}
+	local entries, owners = {}, {}
 	for _, profile in ipairs(live.profiles) do
 		local id = profile.character_id
-		local saved = characters[id]
-		if saved and created[id] == nil and deleted[id] == nil and type(profile.archetype) == "table" then
-			local entry = {
-				character_id = id,
-				name = profile.name,
-				gear = {},
-				items = {},
-				talents = {},
-				skipped = {},
-				changes = 0,
-			}
+		if created[id] == nil and deleted[id] == nil and type(profile.archetype) == "table" then
+			local entry = new_entry(id, profile.name)
+			local saved = characters[id] or {}
 			if saved.inventory then
 				plan_gear(entry, saved.inventory, profile, live)
 			end
 			if saved.vocation then
 				plan_talents(entry, saved.vocation, profile, live)
 			end
-			if entry.changes > 0 or #entry.skipped > 0 then
-				plan.operatives[#plan.operatives + 1] = entry
-			end
+			entries[#entries + 1] = entry
+			owners[id] = entry
+		end
+	end
+	local account = new_entry("account", "Account weapons")
+	plan_weapon_cosmetics(state, live, owners, account)
+	entries[#entries + 1] = account
+	local plan = { operatives = {} }
+	for _, entry in ipairs(entries) do
+		if entry.changes > 0 or #entry.skipped > 0 then
+			plan.operatives[#plan.operatives + 1] = entry
 		end
 	end
 	return plan
@@ -466,15 +767,38 @@ function Plan.log_lines(plan)
 		for _, field in ipairs(sorted_keys(entry.talents)) do
 			lines[#lines + 1] = string.format("plan character=%s %s points=%d", id, field, entry.talents[field].points)
 		end
+		for _, cosmetic in ipairs(entry.cosmetics) do
+			lines[#lines + 1] = string.format(
+				"plan character=%s %s weapon=%s at=%s gear=%s item=%s",
+				id,
+				cosmetic.kind,
+				cosmetic.weapon,
+				cosmetic.attach_point,
+				cosmetic.gear or "none",
+				cosmetic.item or "none"
+			)
+		end
 		for _, skip in ipairs(entry.skipped) do
-			lines[#lines + 1] = string.format("plan character=%s skip %s reason=%s", id, skip.what, skip.reason)
+			local what = skip.weapon and skip.what .. " weapon=" .. skip.weapon or skip.what
+			lines[#lines + 1] = string.format("plan character=%s skip %s reason=%s", id, what, skip.reason)
 		end
 	end
 	return lines
 end
 
+-- Popup names of the "ui" slots; other slots read as their id without the prefix.
+local SLOT_LABELS = {
+	slot_animation_emote_1 = "emote 1",
+	slot_animation_emote_2 = "emote 2",
+	slot_animation_emote_3 = "emote 3",
+	slot_animation_emote_4 = "emote 4",
+	slot_animation_emote_5 = "emote 5",
+	slot_animation_end_of_round = "end-of-round pose",
+	slot_character_title = "title",
+}
+
 local function slot_label(slot)
-	return (slot:gsub("^slot_", ""):gsub("_", " "))
+	return SLOT_LABELS[slot] or (slot:gsub("^slot_", ""):gsub("_", " "))
 end
 
 -- The popup text: per operative what changes and what stays. item_name(master id) names an item.
@@ -490,8 +814,18 @@ function Plan.describe(plan, item_name)
 				changes[#changes + 1] = tree.label
 			end
 		end
+		for _, cosmetic in ipairs(entry.cosmetics) do
+			changes[#changes + 1] = cosmetic.kind
+				.. " on "
+				.. item_name(cosmetic.weapon_item)
+				.. ": "
+				.. (cosmetic.item and item_name(cosmetic.item) or "removed")
+		end
 		for _, skip in ipairs(entry.skipped) do
 			local what = skip.what:match("^slot_") and slot_label(skip.what) or skip.what
+			if skip.weapon then
+				what = what .. " on " .. (skip.weapon_item and item_name(skip.weapon_item) or "a weapon")
+			end
 			skips[#skips + 1] = what .. " (" .. skip.reason .. ")"
 		end
 		local lines = { tostring(entry.name or entry.character_id) }

@@ -1,7 +1,9 @@
 -- FullSoloSync: once per game start, at the main menu of the online game, offers to rearrange the
--- online operatives' builds (equipped gear, worn cosmetics, talents) to match the offline save. It
--- reads the save read-only, plans with plan.lua, logs the plan, and writes only after the player
--- presses Apply, through the game's own clients (apply.lua). Darktide-Source-Code 7c1725139 (1.14.2).
+-- online operatives' builds (equipped gear, worn cosmetics, emotes, pose, portrait frame, insignia,
+-- title, talents, and weapon skins and trinkets) to match the offline save, with items the account
+-- already owns. It reads the save read-only, plans with plan.lua, logs the plan, and writes only after
+-- the player presses Apply, through the game's own clients (apply.lua).
+-- Darktide-Source-Code 7c1725139 (1.14.2).
 local mod = get_mod("FullSoloSync")
 local Plan = Mods.file.dofile("FullSoloSync/scripts/mods/FullSoloSync/plan")
 local Apply = Mods.file.dofile("FullSoloSync/scripts/mods/FullSoloSync/apply")
@@ -44,6 +46,7 @@ local function prepare(state_main_menu, profiles)
 		account_id = signed_in_account(),
 		profiles = profiles,
 		-- StateMainMenu.on_enter stores the account gear list and master items (state_main_menu.lua:28-30).
+		-- Each gear entry carries its overrides, the weapon's skin and trinkets (master_items.lua:122-137).
 		gear = state_main_menu._gear or {},
 		catalogue = MasterItems.get_cached() or {},
 		unlocks = require("scripts/settings/player/player_progression_unlocks"),
@@ -122,6 +125,8 @@ local function apply(plan, consent)
 	Apply.run(plan, {
 		profiles = services.profiles,
 		talents = services.talents,
+		-- Items.equip_weapon_skin and equip_weapon_trinket call it (items.lua:1185,1208).
+		gear = services.gear,
 		check = function()
 			return Apply.consent_problem(consent, {
 				offline = rawget(_G, "FULLSOLO_OFFLINE"),
@@ -130,6 +135,7 @@ local function apply(plan, consent)
 		end,
 		log = log,
 		notify = notify,
+		item_name = item_name,
 		-- The game's own refresh after a profile change (state_main_menu.lua:115-129,203-215).
 		refresh = function()
 			state:_refresh_profiles()

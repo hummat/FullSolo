@@ -23,7 +23,8 @@ function Apply.consent_problem(session, now)
 	end
 end
 
--- The writes of a plan in order: per operative the inventory PUT, then the vocation PUT.
+-- The writes of a plan in order: per operative the inventory PUT, the vocation PUT, then one override
+-- PUT per weapon skin or trinket, each weapon's skin before its trinkets (plan.lua plan_weapon_cosmetics).
 local function writes(plan)
 	local queue = {}
 	for _, entry in ipairs(plan.operatives) do
@@ -33,11 +34,17 @@ local function writes(plan)
 		if entry.talents.talents or entry.talents.expertise then
 			queue[#queue + 1] = { entry = entry, kind = "talents" }
 		end
+		for _, cosmetic in ipairs(entry.cosmetics) do
+			queue[#queue + 1] = { entry = entry, kind = cosmetic.kind, cosmetic = cosmetic }
+		end
 	end
 	return queue
 end
 
-local function label(write)
+local function label(write, ctx)
+	if write.cosmetic then
+		return write.kind .. " on " .. ctx.item_name(write.cosmetic.weapon_item)
+	end
 	return write.kind .. " of " .. tostring(write.entry.name or write.entry.character_id)
 end
 
@@ -45,6 +52,20 @@ end
 local function send(write, ctx)
 	local entry = write.entry
 	local id = entry.character_id
+	local cosmetic = write.cosmetic
+	if cosmetic then
+		ctx.log(
+			"call attach_item_as_override character=%s weapon=%s at=%s gear=%s",
+			id,
+			cosmetic.weapon,
+			cosmetic.attach_point,
+			cosmetic.gear or "none"
+		)
+		-- The stock skin and trinket calls (items.lua:1180-1186,1199-1209) through gear_service.lua:376-391
+		-- and gear.lua:125-140: PUT <account>/gear/<weapon>/overrides/<attach point> {itemRef = gear id},
+		-- without a body when the gear id is nil, which drops the override.
+		return ctx.gear:attach_item_as_override(cosmetic.weapon, cosmetic.attach_point, cosmetic.gear)
+	end
 	if write.kind == "gear" then
 		local slots = {}
 		for slot, gear_id in pairs(entry.gear) do
@@ -72,8 +93,9 @@ end
 
 -- Applies the plan write by write. Stops at the first refused write or broken consent; the profiles are
 -- then refreshed while the consent holds, and the notice names what already reached the account.
--- ctx = { profiles (ProfilesService), talents (TalentsService), check() -> consent problem or nil,
--- log(fmt, ...), notify(text), refresh() (StateMainMenu._refresh_profiles, state_main_menu.lua:115-129) }.
+-- ctx = { profiles (ProfilesService), talents (TalentsService), gear (GearService), check() -> consent
+-- problem or nil, log(fmt, ...), notify(text), item_name(master id) -> display name,
+-- refresh() (StateMainMenu._refresh_profiles, state_main_menu.lua:115-129) }.
 function Apply.run(plan, ctx)
 	local queue, applied = writes(plan), {}
 	local index = 0
@@ -99,7 +121,7 @@ function Apply.run(plan, ctx)
 			#applied
 		)
 		ctx.notify(
-			string.format("FullSolo: stopped before the %s: %s. ", label(stopped), reason)
+			string.format("FullSolo: stopped before the %s: %s. ", label(stopped, ctx), reason)
 				.. (#applied > 0 and "Already applied: the " .. names .. "." or "Nothing was applied.")
 		)
 	end
@@ -122,7 +144,7 @@ function Apply.run(plan, ctx)
 		-- promise.lua:101 Promise.next(on_fulfilled, on_rejected).
 		promise:next(function()
 			ctx.log("result %s character=%s ok", write.kind, write.entry.character_id)
-			applied[#applied + 1] = label(write)
+			applied[#applied + 1] = label(write, ctx)
 			step()
 		end, function(err)
 			ctx.log("result %s character=%s failed %s", write.kind, write.entry.character_id, tostring(err))

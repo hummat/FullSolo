@@ -17,9 +17,10 @@ end
 
 local sent, notices, refreshes, session, now, run
 
--- ProfilesService.equip_items_in_slots (profiles_service.lua:167-175) and
--- TalentsService.set_talents_for_character (talents_service.lua:58-66), each returning a promise.
-local profiles, talents = {}, {}
+-- ProfilesService.equip_items_in_slots (profiles_service.lua:167-175),
+-- TalentsService.set_talents_for_character (talents_service.lua:58-66) and
+-- GearService.attach_item_as_override (gear_service.lua:376-391), each returning a promise.
+local profiles, talents, gear = {}, {}, {}
 function profiles.equip_items_in_slots(_, character_id, gear_ids, master_ids)
 	local promise = deferred()
 	sent[#sent + 1] = { call = "equip", id = character_id, gear = gear_ids, master = master_ids, promise = promise }
@@ -36,9 +37,15 @@ function talents.set_talents_for_character(_, character_id, talent_info, special
 	}
 	return promise
 end
+function gear.attach_item_as_override(_, item_id, attach_point, gear_id)
+	local promise = deferred()
+	sent[#sent + 1] = { call = "attach", id = item_id, at = attach_point, gear = gear_id, promise = promise }
+	return promise
+end
 
 local function plan()
 	local tree = { layout = { version = 3 }, node_tiers = { a = { tier = 1 } }, points = 1 }
+	local weapon = { weapon = "gear-weapon", weapon_item = "content/items/weapons/lasgun" }
 	return {
 		account = ACCOUNT,
 		operatives = {
@@ -48,18 +55,44 @@ local function plan()
 				gear = { slot_primary = "gear-1" },
 				items = {},
 				talents = { talents = tree },
+				cosmetics = {},
 				skipped = {},
 				changes = 2,
 			},
-			{ character_id = "kasr", name = "Kasr", gear = {}, items = {}, talents = {}, skipped = {}, changes = 0 },
+			{
+				character_id = "kasr",
+				name = "Kasr",
+				gear = {},
+				items = {},
+				talents = {},
+				cosmetics = {},
+				skipped = {},
+				changes = 0,
+			},
 			{
 				character_id = "rho",
 				name = "Rho",
 				gear = { slot_gear_head = "gear-2" },
 				items = {},
 				talents = {},
+				cosmetics = {
+					{
+						kind = "weapon skin",
+						weapon = weapon.weapon,
+						weapon_item = weapon.weapon_item,
+						attach_point = "slot_weapon_skin",
+						gear = "gear-skin",
+						item = "content/items/skins/gold",
+					},
+					{
+						kind = "weapon trinket",
+						weapon = weapon.weapon,
+						weapon_item = weapon.weapon_item,
+						attach_point = "attachments.receiver.slot_trinket_1.item",
+					},
+				},
 				skipped = {},
-				changes = 1,
+				changes = 3,
 			},
 		},
 	}
@@ -70,12 +103,16 @@ local function start()
 	Apply.run(run, {
 		profiles = profiles,
 		talents = talents,
+		gear = gear,
 		check = function()
 			return Apply.consent_problem(session, now)
 		end,
 		log = function() end,
 		notify = function(text)
 			notices[#notices + 1] = text
+		end,
+		item_name = function(master_id)
+			return master_id:match("([^/]+)$")
 		end,
 		refresh = function()
 			refreshes = refreshes + 1
@@ -109,9 +146,21 @@ describe("FullSoloSync apply", function()
 		assert.is_nil(sent[2].expertise)
 		sent[2].promise.resolve()
 		sent[3].promise.resolve()
-		assert.are.same({ "equip zola", "talents zola", "equip rho" }, calls())
+		assert.are.same({ "equip zola", "talents zola", "equip rho", "attach gear-weapon" }, calls())
+		-- Items.equip_weapon_skin's request (items.lua:1180-1186).
+		assert.are.equal("slot_weapon_skin", sent[4].at)
+		assert.are.equal("gear-skin", sent[4].gear)
+		sent[4].promise.resolve()
+		-- Items.equip_weapon_trinket without a trinket item sends no gear id, the removal (items.lua:1206-1208).
+		assert.are.equal("attachments.receiver.slot_trinket_1.item", sent[5].at)
+		assert.is_nil(sent[5].gear)
+		sent[5].promise.resolve()
+		assert.are.equal(5, #sent)
 		assert.are.equal(1, refreshes)
-		assert.are.same({ "FullSolo: applied the gear of Zola, talents of Zola, gear of Rho" }, notices)
+		assert.are.same({
+			"FullSolo: applied the gear of Zola, talents of Zola, gear of Rho, weapon skin on lasgun, "
+				.. "weapon trinket on lasgun",
+		}, notices)
 	end)
 
 	it("stops at a refused write, refreshes and names what already landed", function()
@@ -172,6 +221,22 @@ describe("FullSoloSync apply", function()
 				"FullSolo: stopped before the talents of Zola: " .. ending[1] .. ". Already applied: the gear of Zola.",
 			}, notices)
 		end
+
+		-- Between two weapon cosmetics too.
+		sent, notices, refreshes = {}, {}, 0
+		session = { account = ACCOUNT }
+		now = { account_id = ACCOUNT }
+		start()
+		for index = 1, 3 do
+			sent[index].promise.resolve()
+		end
+		now.account_id = "someone-else"
+		sent[4].promise.resolve()
+		assert.are.equal(4, #sent, "the trinket write went out after the account changed")
+		assert.are.same({
+			"FullSolo: stopped before the weapon trinket on lasgun: the signed-in account changed. "
+				.. "Already applied: the gear of Zola, talents of Zola, gear of Rho, weapon skin on lasgun.",
+		}, notices)
 	end)
 
 	it("sends nothing when the consent ended before Apply", function()

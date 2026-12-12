@@ -183,21 +183,69 @@ local BROKER = {
 	specialization_talent_layout_file_path = "spec",
 }
 
--- Gear list entries as the account gear endpoint returns them (masterDataInstance.id, characterId).
-local function gear(master, owner)
-	return { masterDataInstance = { id = master }, characterId = owner }
+-- Gear list entries as the account gear endpoint returns them (masterDataInstance.id and .overrides,
+-- characterId, slots; router.lua:1039-1046 serves the same shape offline).
+local function gear(master, owner, slots, overrides)
+	return { masterDataInstance = { id = master, overrides = overrides }, characterId = owner, slots = slots }
 end
--- Master items with slots and breeds (items.lua:1254-1257).
+local LASGUN = "content/items/weapons/lasgun"
+local PISTOL = "content/items/weapons/laspistol"
+local GOLD = "content/items/skins/gold"
+local CAMO = "content/items/skins/camo"
+local RED = "content/items/skins/red"
+local BLUE = "content/items/skins/blue"
+local SKULL = "content/items/trinkets/skull"
+local BONE = "content/items/trinkets/bone"
+-- items.lua:440-441
+local UNUSED = "content/items/weapons/player/trinkets/unused_trinket"
+local EMPTY = "content/items/weapons/player/trinkets/empty_trinket"
+-- A weapon's trinket slots below its attachments, as items.lua:457-499 finds them.
+local function trinket_mounts(first, second)
+	return { receiver = { slot_trinket_1 = { item = first } }, stock = { slot_trinket_2 = { item = second } } }
+end
+-- Master items with slots, breeds, archetypes (items.lua:1254-1257,1337-1352), weapon templates and
+-- skin restrictions (inventory_weapon_cosmetics_view.lua:868-877), and preview items (items.lua:517-522).
+-- Camo's preview marks the first trinket slot unused, so with camo a trinket goes on the second.
 local CATALOGUE = {
-	["content/items/weapons/lasgun"] = { slots = { "slot_primary" }, breeds = { "human" } },
-	["content/items/weapons/laspistol"] = { slots = { "slot_secondary" }, breeds = { "human" } },
+	[LASGUN] = {
+		slots = { "slot_primary" },
+		breeds = { "human" },
+		weapon_template = "lasgun_p1_m1",
+		attachments = trinket_mounts(EMPTY, EMPTY),
+	},
+	[PISTOL] = {
+		slots = { "slot_secondary" },
+		breeds = { "human" },
+		weapon_template = "laspistol_p1_m1",
+		attachments = trinket_mounts(EMPTY, EMPTY),
+	},
 	["content/items/gear/head_hat"] = { slots = { "slot_gear_head" } },
 	["content/items/weapons/ogryn_club"] = { slots = { "slot_primary" }, breeds = { "ogryn" } },
 	["content/items/curio"] = { slots = { "slot_attachment_1" }, breeds = { "human" } },
 	["content/items/curio_any"] = { slots = { "slot_attachment_1", "slot_attachment_2", "slot_attachment_3" } },
-	["content/items/emote"] = { slots = { "slot_animation_emote_1", "slot_animation_emote_2" } },
+	["content/items/emote"] = {
+		slots = {
+			"slot_animation_emote_1",
+			"slot_animation_emote_2",
+			"slot_animation_emote_3",
+			"slot_animation_emote_4",
+			"slot_animation_emote_5",
+		},
+	},
 	["content/items/pose"] = { slots = { "slot_animation_end_of_round" } },
 	["content/items/frame"] = { slots = { "slot_portrait_frame" } },
+	["content/items/title"] = { slots = { "slot_character_title" }, archetypes = { "veteran" } },
+	["content/items/insignia_zealot"] = { slots = { "slot_insignia" }, archetypes = { "zealot" } },
+	[GOLD] = { slots = { "slot_weapon_skin" }, weapon_template_restriction = { "lasgun_p1_m1" } },
+	[CAMO] = {
+		slots = { "slot_weapon_skin" },
+		weapon_template_restriction = { "lasgun_p1_m1" },
+		preview_item = "content/items/skins/camo_preview",
+	},
+	["content/items/skins/camo_preview"] = { attachments = trinket_mounts({ name = UNUSED }, EMPTY) },
+	[RED] = { slots = { "slot_weapon_skin" }, weapon_template_restriction = { "autogun_p1_m1" } },
+	[SKULL] = { slots = { "slot_trinket_1", "slot_trinket_2" } },
+	[BONE] = { slots = { "slot_trinket_1", "slot_trinket_2" } },
 }
 
 local function profile(id, archetype, fields)
@@ -222,11 +270,14 @@ local function reset_live(profiles)
 	live = {
 		profiles = profiles or { profile(OPERATIVE, HUMAN) },
 		gear = {
-			["gear-old-primary"] = gear("content/items/weapons/lasgun", OPERATIVE),
-			["gear-primary"] = gear("content/items/weapons/lasgun", OPERATIVE),
-			["gear-pistol"] = gear("content/items/weapons/laspistol", OPERATIVE),
+			["gear-old-primary"] = gear(LASGUN, OPERATIVE),
+			["gear-primary"] = gear(LASGUN, OPERATIVE),
+			["gear-pistol"] = gear(PISTOL, OPERATIVE, nil, {
+				slot_weapon_skin = BLUE,
+				attachments = { receiver = { slot_trinket_1 = { item = SKULL } } },
+			}),
 			["gear-hat"] = gear("content/items/gear/head_hat", nil),
-			["gear-other"] = gear("content/items/weapons/lasgun", OTHER),
+			["gear-other"] = gear(LASGUN, OTHER),
 			["gear-club"] = gear("content/items/weapons/ogryn_club", nil),
 			["gear-curio"] = gear("content/items/curio", OPERATIVE),
 			["gear-curio-a"] = gear("content/items/curio_any", OPERATIVE),
@@ -234,6 +285,11 @@ local function reset_live(profiles)
 			["gear-emote"] = gear("content/items/emote", nil),
 			["gear-pose"] = gear("content/items/pose", nil),
 			["gear-frame"] = gear("content/items/frame", nil),
+			["gear-skin-gold"] = gear(GOLD, nil, { "slot_weapon_skin" }),
+			["gear-skin-camo"] = gear(CAMO, nil, { "slot_weapon_skin" }),
+			["gear-skin-red"] = gear(RED, nil, { "slot_weapon_skin" }),
+			["gear-skull"] = gear(SKULL, nil, { "slot_trinket_1", "slot_trinket_2" }),
+			["gear-bone-other"] = gear(BONE, OTHER, { "slot_trinket_1", "slot_trinket_2" }),
 		},
 		catalogue = CATALOGUE,
 		-- player_progression_unlocks.lua:10-12
@@ -249,6 +305,19 @@ local function skips(entry)
 		out[skip.what] = skip.reason
 	end
 	return out
+end
+
+-- Skipped weapon cosmetics as "what weapon: reason", in plan order.
+local function weapon_skips(entry)
+	local out = {}
+	for _, skip in ipairs(entry.skipped) do
+		out[#out + 1] = skip.what .. " " .. skip.weapon .. ": " .. skip.reason
+	end
+	return out
+end
+
+local function short_name(master)
+	return (master:match("[^/]+$"))
 end
 
 describe("FullSoloSync plan", function()
@@ -344,28 +413,137 @@ describe("FullSoloSync plan", function()
 		assert.are.same({}, plan.operatives)
 	end)
 
-	it("leaves emotes, poses and other UI slots as they are online", function()
+	it("equips emotes, the pose, frame, insignia and title the account owns, and lets emote slots share", function()
 		live.profiles[1].loadout_item_ids.slot_animation_emote_2 = "gear-emote"
+		live.gear["gear-title"] = gear("content/items/title", nil)
+		live.gear["gear-insignia"] = gear("content/items/insignia_zealot", nil)
 		local plan = Plan.build({
 			characters = {
 				[OPERATIVE] = {
 					inventory = {
-						slot_primary = "gear-primary",
 						slot_animation_emote_1 = "gear-emote",
 						slot_animation_emote_2 = "gear-emote",
+						slot_animation_emote_3 = "gear-emote-offline",
 						slot_animation_end_of_round = "gear-pose",
 						slot_portrait_frame = "gear-frame",
+						slot_character_title = "gear-title",
+						slot_insignia = "gear-insignia",
+						slot_body_hair = "gear-hat",
 					},
 				},
 			},
 		}, live)
 		local entry = plan.operatives[1]
-		assert.are.same({ slot_primary = "gear-primary" }, entry.gear)
 		assert.are.same({
-			slot_animation_emote_1 = "not part of a build",
-			slot_animation_end_of_round = "not part of a build",
-			slot_portrait_frame = "not part of a build",
+			slot_animation_emote_1 = "gear-emote",
+			slot_animation_end_of_round = "gear-pose",
+			slot_character_title = "gear-title",
+			slot_portrait_frame = "gear-frame",
+		}, entry.gear)
+		assert.are.same({
+			slot_animation_emote_3 = "not in your online inventory",
+			slot_body_hair = "not part of a build",
+			slot_insignia = "does not fit this operative",
 		}, skips(entry))
+		assert.are.equal(
+			"Operative 2\nChanges emote 1: emote, end-of-round pose: pose, title: title, portrait frame: frame\n"
+				.. "Keeps emote 3 (not in your online inventory), body hair (not part of a build), "
+				.. "insignia (does not fit this operative)",
+			Plan.describe(plan, short_name)
+		)
+	end)
+
+	it("attaches saved weapon skins and trinkets the account owns and removes cleared ones", function()
+		local plan = Plan.build({
+			weapon_skins = { ["gear-primary"] = GOLD, ["gear-pistol"] = "" },
+			weapon_trinkets = {
+				["gear-primary"] = { ["receiver.slot_trinket_1"] = SKULL },
+				["gear-pistol"] = { ["receiver.slot_trinket_1"] = "" },
+			},
+		}, live)
+		assert.are.equal(1, #plan.operatives)
+		local entry = plan.operatives[1]
+		assert.are.equal(OPERATIVE, entry.character_id, "the operative's weapons went elsewhere")
+		local trinket_point = "attachments.receiver.slot_trinket_1.item"
+		assert.are.same({
+			{ kind = "weapon skin", weapon = "gear-pistol", weapon_item = PISTOL, attach_point = "slot_weapon_skin" },
+			{ kind = "weapon trinket", weapon = "gear-pistol", weapon_item = PISTOL, attach_point = trinket_point },
+			{
+				kind = "weapon skin",
+				weapon = "gear-primary",
+				weapon_item = LASGUN,
+				attach_point = "slot_weapon_skin",
+				gear = "gear-skin-gold",
+				item = GOLD,
+			},
+			{
+				kind = "weapon trinket",
+				weapon = "gear-primary",
+				weapon_item = LASGUN,
+				attach_point = trinket_point,
+				gear = "gear-skull",
+				item = SKULL,
+			},
+		}, entry.cosmetics)
+		assert.are.same({}, entry.skipped)
+		assert.is_true(Plan.has_changes(plan))
+		assert.are.equal(
+			"Operative 2\nChanges weapon skin on laspistol: removed, weapon trinket on laspistol: removed, "
+				.. "weapon skin on lasgun: gold, weapon trinket on lasgun: skull",
+			Plan.describe(plan, short_name)
+		)
+	end)
+
+	it("skips weapon cosmetics the online account cannot take and leaves what a weapon already shows", function()
+		live.gear["gear-lasgun-3"] = gear(LASGUN, OPERATIVE)
+		local plan = Plan.build({
+			weapon_skins = {
+				["gear-hat"] = GOLD,
+				["gear-lasgun-3"] = "content/items/skins/unowned",
+				["gear-offline-weapon"] = GOLD,
+				["gear-old-primary"] = CAMO,
+				["gear-other"] = GOLD,
+				["gear-pistol"] = BLUE,
+				["gear-primary"] = RED,
+			},
+			weapon_trinkets = {
+				["gear-old-primary"] = { ["receiver.slot_trinket_1"] = SKULL },
+				["gear-pistol"] = { ["receiver.slot_trinket_1"] = SKULL },
+				["gear-primary"] = { ["receiver.slot_trinket_1"] = BONE },
+			},
+		}, live)
+		assert.are.equal(2, #plan.operatives)
+		local entry, account = plan.operatives[1], plan.operatives[2]
+		-- Camo moves the trinket to the second slot (items.lua:517-546), which the save did not use.
+		assert.are.same({
+			{
+				kind = "weapon skin",
+				weapon = "gear-old-primary",
+				weapon_item = LASGUN,
+				attach_point = "slot_weapon_skin",
+				gear = "gear-skin-camo",
+				item = CAMO,
+			},
+		}, entry.cosmetics)
+		assert.are.same({
+			"weapon skin gear-lasgun-3: not in your online inventory",
+			"weapon trinket gear-old-primary: not the weapon's trinket slot",
+			"weapon skin gear-primary: does not fit this weapon",
+			"weapon trinket gear-primary: not in your online inventory",
+		}, weapon_skips(entry))
+		assert.are.equal("account", account.character_id)
+		assert.are.same({}, account.cosmetics)
+		assert.are.same({
+			"weapon skin gear-hat: not a weapon",
+			"weapon skin gear-offline-weapon: the weapon is not in your online inventory",
+			"weapon skin gear-other: its operative is not synced",
+		}, weapon_skips(account))
+		assert.are.equal(
+			"Account weapons\nKeeps weapon skin on head_hat (not a weapon), "
+				.. "weapon skin on a weapon (the weapon is not in your online inventory), "
+				.. "weapon skin on lasgun (its operative is not synced)",
+			Plan.describe({ operatives = { account } }, short_name)
+		)
 	end)
 
 	it("skips curio slots the online operative has not unlocked at its level", function()
@@ -476,6 +654,8 @@ describe("FullSoloSync prepare", function()
 			{ deleted = { [OTHER] = 1 }, characters = { [OPERATIVE] = { inventory = inventory } } },
 			{ created = { [CREATED] = "x" }, characters = { [OPERATIVE] = { inventory = inventory } } },
 			{ characters = { [OPERATIVE] = { inventory = inventory, wallet = 5 } } },
+			{ weapon_skins = { ["gear-primary"] = 5 }, characters = { [OPERATIVE] = { inventory = inventory } } },
+			{ weapon_trinkets = { ["gear-primary"] = { ["receiver.barrel"] = SKULL } } },
 			{ characters = { [OPERATIVE] = { inventory = { slot_gear_head = 7 } } } },
 			{ characters = { [OPERATIVE] = { vocation = { talents = "3;", extra = "x" } } } },
 			{ characters = { [OPERATIVE] = { character_height = 0 } } },

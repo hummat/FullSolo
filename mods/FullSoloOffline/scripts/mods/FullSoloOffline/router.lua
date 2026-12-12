@@ -5627,8 +5627,10 @@ function Router.new(
 			return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, { status = 200, body = {} })
 		end
 		-- progression.lua:24-41 GET <progression>/character/<id>: backend_utilities.lua:187-199,237-242
-		-- joins the progression link and "character/<id>". Served from the overlaid list entry; an
-		-- operative without one gets the 404 the client reads as "no progression" (progression.lua:30-33).
+		-- joins the progression link and "character/<id>". Served from the overlaid list entry. Online an
+		-- operative missing from the list gets a level-1 entry with no XP and no talent points (online
+		-- record of 2026-12-12, a Skitarii created online), which needs the curve's level-2 threshold;
+		-- without a curve the 404 the client reads as "no progression" (progression.lua:30-33) stays.
 		if not url and type(path) == "string" and path:sub(1, #single_progression) == single_progression then
 			local id = path:sub(#single_progression + 1):match("^(" .. UUID .. ")$")
 			if not id or not operative(id) then
@@ -5642,6 +5644,25 @@ function Router.new(
 					log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. state)
 					return Promise.resolved({ status = 200, body = entry })
 				end
+			end
+			if curve then
+				log("REQUEST GET " .. Router.display_path(path) .. " served level 1 state=" .. state)
+				return Promise.resolved({
+					status = 200,
+					body = {
+						id = id,
+						type = "character",
+						currentLevel = 1,
+						currentXp = 0,
+						currentXpInLevel = 0,
+						neededXpForNextLevel = curve[2] or -1,
+						eligibleForLevel = false,
+						talentPoints = 0,
+						specializationTalentPoints = 0,
+						expertisePoints = 0,
+						unclaimedRewards = {},
+					},
+				})
 			end
 			if not unprogressed[id] then
 				unprogressed[id] = true

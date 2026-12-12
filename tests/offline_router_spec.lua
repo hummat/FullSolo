@@ -1607,25 +1607,26 @@ describe("offline router", function()
 		leveled(leveling, character_id, 5, 8950, 2950, 50, "reward did not cross several levels")
 		reward(leveling, 5)
 		leveled(leveling, character_id, 6, 14400, 5400, -1, "maximum level not capped with XP kept")
-		local function missing_logs()
-			local count = 0
-			for _, line in ipairs(logs) do
-				count = count + (line:find("not found (404)", 1, true) and 1 or 0)
-			end
-			return count
-		end
-		local logged = missing_logs()
-		local missing_entry = leveling:title_request("/fixture/progression/character/" .. other_id)
-		-- true_level asks again on every panel update while the entry is missing (issue #39).
-		local asked_again = leveling:title_request("/fixture/progression/character/" .. other_id)
+		-- Online an operative missing from the list gets a fresh level-1 entry (record of 2026-12-12), so
+		-- true_level stops asking again on every panel update (issue #39).
+		local fresh = leveling:title_request("/fixture/progression/character/" .. other_id)
+		local entry = fresh.state == "fulfilled" and fresh.value.body
 		assert.is_true(
-			missing_entry.state == "rejected"
-				and missing_entry.value.status == 404
-				and asked_again.state == "rejected"
-				and asked_again.value.status == 404,
-			"operative without entry not a 404"
+			entry
+				and entry.id == other_id
+				and entry.type == "character"
+				and entry.currentLevel == 1
+				and entry.currentXp == 0
+				and entry.currentXpInLevel == 0
+				and entry.neededXpForNextLevel == 1000
+				and entry.talentPoints == 0
+				and entry.eligibleForLevel == false,
+			"operative without entry not answered with a fresh level-1 entry"
 		)
-		assert.is_true(missing_logs() == logged + 1, "missing progression entry not logged exactly once")
+		assert.is_true(
+			#leveling:title_request("/fixture/progression").value.body.progressionInfo == 1,
+			"fresh entry joined the account's list"
+		)
 		assert.is_true(
 			leveling.select_character(nil, other_id).state == "fulfilled",
 			"second operative selection rejected"
@@ -1662,6 +1663,26 @@ describe("offline router", function()
 				and kept.neededXpForNextLevel == 400,
 			"inconsistent curve leveled"
 		)
+		-- Without a curve an operative missing from the list stays a 404, logged once however often a mod
+		-- such as true_level asks (issue #39).
+		local function missing_logs()
+			local count = 0
+			for _, line in ipairs(logs) do
+				count = count + (line:find("not found (404)", 1, true) and 1 or 0)
+			end
+			return count
+		end
+		local logged = missing_logs()
+		local missing_entry = unleveled:title_request("/fixture/progression/character/" .. other_id)
+		local asked_again = unleveled:title_request("/fixture/progression/character/" .. other_id)
+		assert.is_true(
+			missing_entry.state == "rejected"
+				and missing_entry.value.status == 404
+				and asked_again.state == "rejected"
+				and asked_again.value.status == 404,
+			"operative without entry not a 404 without a curve"
+		)
+		assert.is_true(missing_logs() == logged + 1, "missing progression entry not logged exactly once")
 		assert.is_true(original_calls == 0, "original transport called")
 		for _, line in ipairs(logs) do
 			assert.is_true(

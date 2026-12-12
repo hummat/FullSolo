@@ -58,6 +58,21 @@ If the game closed before the operative selection had loaded, the recording is i
 
 Your other mods stay in the load order. The played session ran with 29 other mods, BetterBots among them, and none of them logged an error. Any other mod is untested offline.
 
+## Switch in the game
+
+Instead of running a launcher before each start, you can choose online or offline in the game. This needs a Steam launch option that runs FullSolo before Darktide starts. Set it up once, after the first `online` or `offline` has installed FullSolo's mods:
+
+1. Run `python3 tools/fullsolo.py` (Windows: `.\python\python.exe tools\fullsolo.py` in a terminal in the FullSolo folder) and copy the text after "Launch option for Darktide in Steam:".
+2. In Steam, open Darktide's Properties and paste that text into Launch Options on the General page.
+
+In the game, open Options, then Mod Options, then FullSolo, and set Next start to Online, Online and record your account, or Offline. In the hub or a mission, the chat command `/fullsolo offline` does the same, and `/fullsolo` alone shows what the next start plays. Quit through the game menu and start Darktide from Steam. Before the game starts, FullSolo switches as `online` or `offline` would; Online and record your account is `online --capture`.
+
+At the title screen, a FullSolo notice says what it did. A red notice means it could not switch and gives the reason; that start then plays as the one before. You also get a red notice if you chose a next start but Steam started the game without the launch option. The game log keeps the details in its `[FullSoloControl]` lines. If mods are switched off, the game cannot show the notice, so Windows shows a FullSolo message box instead, and Linux a desktop notification if `notify-send` is installed.
+
+After a game update, the launch option starts the game online and records your account, since an offline start would end at a sign-in error. Wait a few seconds at the operative selection, choose Offline as the next start and quit; the start after that builds the new offline data and plays offline.
+
+The launch option points at the FullSolo folder you ran it from. After unpacking a new release elsewhere, replace it with the one the new folder prints. To stop using it, clear Darktide's launch options in Steam.
+
 ## Back to online play
 
 `Play online.bat` (Linux: `online`) switches the offline adapter off and loads the probe. Each normal online start replaces `mods/FullSoloProbe/online.jsonl` with a recording of that session. Your local save stays where it is. The first run, a game update or `online --capture` writes a numbered capture instead, which later starts leave alone.
@@ -84,7 +99,7 @@ With the game closed, run `python3 tools/fullsolo.py sync-operative "Operative N
 
 ## After a game update
 
-An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. `online` compares the game's Steam build with the one your offline data came from and asks the probe for a numbered capture when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
+An offline start after a game update ends at a sign-in error, and a FullSolo notice beside it says what to do: run `online`, start the game online once as in step 2, quit through the menu, then run `offline`. With FullSolo's launch option, the start after an update plays online and records by itself ([Switch in the game](#switch-in-the-game)). `online` compares the game's Steam build with the one your offline data came from and asks the probe for a numbered capture when they differ. If you have a local save, `offline` takes the new game data (the item catalogue, store offers, crafting costs, settings and level curves) from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
 
 A game update also switches mods off. `online` and `offline` switch them on again with the Mod Loader's `dtkit-patch`. On Linux, put the Linux `dtkit-patch` from its [releases](https://github.com/manshanko/dtkit-patch/releases) into the game's `tools` folder once, next to `dtkit-patch.exe`.
 
@@ -96,7 +111,7 @@ For a new FullSolo release, unpack it and run `offline` from the new folder. It 
 
 The recording, FullSolo's `local/` folder and the `data` and `import` folders in `mods/FullSoloOffline` hold your account data, operatives and items. The probe removes login tokens before writing anything, but keep these files to yourself and don't share a FullSoloOffline folder built from them.
 
-To back up the save, copy `mods/FullSoloSave` while the game is closed. To uninstall, remove the FullSoloOffline and FullSoloProbe lines from `mods/mod_load_order.txt`, then delete `mods/FullSoloOffline`, `mods/FullSoloProbe` and, if you no longer want the save, `mods/FullSoloSave`.
+To back up the save, copy `mods/FullSoloSave` while the game is closed. To uninstall, clear FullSolo's launch option in Steam if you set it, remove the lines starting with `FullSolo` from `mods/mod_load_order.txt`, then delete `mods/FullSoloOffline`, `mods/FullSoloProbe`, `mods/FullSoloSync`, `mods/FullSoloControl` and, if you no longer want the save, `mods/FullSoloSave`.
 
 ## Blocking the game's network
 
@@ -104,7 +119,7 @@ FullSolo never sends offline progress to Fatshark. To make sure the game reaches
 
 ## Troubleshooting
 
-While FullSolo runs offline, it shows short notices in the game: after sign-in, when it saves a purchase, crafting, a new operative or a mission reward, and when something fails. If the title screen shows a sign-in error, the FullSolo notice beside it says what to do. The game writes its log to `%APPDATA%\Fatshark\Darktide\console_logs` on Windows. On Linux it sits inside the Proton prefix, under `steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs`. Lines starting with `[FullSoloOffline]` show what FullSolo answered, denied or refused. When you open an issue, include those lines, with ids and names removed.
+While FullSolo runs offline, it shows short notices in the game: after sign-in, when it saves a purchase, crafting, a new operative or a mission reward, and when something fails. If the title screen shows a sign-in error, the FullSolo notice beside it says what to do. The game writes its log to `%APPDATA%\Fatshark\Darktide\console_logs` on Windows. On Linux it sits inside the Proton prefix, under `steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs`. Lines starting with `[FullSoloOffline]` show what FullSolo answered, denied or refused, and lines starting with `[FullSoloControl]` show what the launch option did before the start. When you open an issue, include those lines, with ids and names removed.
 
 ## Is this allowed?
 

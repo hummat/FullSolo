@@ -42,7 +42,7 @@ While it runs, FullSolo shows short notices in the game: after sign-in, when it 
 
 [size=3][b]Install[/b][/size]
 
-Download the zip by hand; no mod manager has been tried with it. Unpack it somewhere permanent outside Darktide's [font=Courier New]mods[/font] folder, such as your Documents folder. FullSolo installs its two mods into the game itself and keeps your offline data in its own [font=Courier New]local[/font] folder, so keep that folder after installing.
+Download the zip by hand; no mod manager has been tried with it. Unpack it somewhere permanent outside Darktide's [font=Courier New]mods[/font] folder, such as your Documents folder. FullSolo installs its mods into the game itself and keeps your offline data in its own [font=Courier New]local[/font] folder, so keep that folder after installing.
 
 On Windows, double-click [font=Courier New]Play online.bat[/font] or [font=Courier New]Play offline.bat[/font]. The window stays open until you press a key, so you can read what it did. On Linux, run [font=Courier New]python3 tools/fullsolo.py online[/font] or [font=Courier New]offline[/font] in a terminal in the unpacked folder; without a command, it shows what the next start does and what to run next. Both find Darktide in your Steam libraries, and if they can't, the window says what to add.
 
@@ -60,6 +60,10 @@ The Windows Python is the official embeddable package from python.org, under its
 If the game closed before the operative selection had loaded, [font=Courier New]Play offline[/font] says the recording is incomplete; repeat steps 1 and 2.
 
 Your other mods stay in the load order. The played session ran with 29 other mods, BetterBots among them, and none of them logged an error; any other mod is untested offline.
+
+[size=3][b]Switch in the game[/b][/size]
+
+With a Steam launch option, you choose online or offline in the game instead of running a launcher. After the first [font=Courier New]Play online[/font] or [font=Courier New]Play offline[/font], run [font=Courier New]tools/fullsolo.py[/font] without a command (see the README) and paste the launch option it prints into Darktide's Properties in Steam. Then set Next start under Options, Mod Options, FullSolo, quit and start the game again from Steam. A notice at the title screen says what FullSolo did, in red with the reason if it failed. After a game update, that start plays online and records your account by itself.
 
 [size=3][b]Back online and after game updates[/b][/size]
 
@@ -91,7 +95,7 @@ The recording, FullSolo's [font=Courier New]local[/font] folder and [font=Courie
 
 [size=3][b]Bug reports[/b][/size]
 
-If something breaks, open an [url=https://github.com/hummat/FullSolo/issues]issue on GitHub[/url] with your game and FullSolo versions and the lines starting with [font=Courier New][FullSoloOffline][/font] from the game's log, with ids and names removed. On Windows the log is in [font=Courier New]%APPDATA%\Fatshark\Darktide\console_logs[/font].
+If something breaks, open an [url=https://github.com/hummat/FullSolo/issues]issue on GitHub[/url] with your game and FullSolo versions and the lines starting with [font=Courier New][FullSoloOffline][/font] and [font=Courier New][FullSoloControl][/font] from the game's log, with ids and names removed. On Windows the log is in [font=Courier New]%APPDATA%\Fatshark\Darktide\console_logs[/font].
 
 The [url=https://github.com/hummat/FullSolo#readme]README[/url] covers the rest: uninstalling, blocking the game in the firewall and starting over with your current online operatives.
 

@@ -1,7 +1,8 @@
 PROBE_FILES := $(shell find mods/FullSoloProbe -name '*.lua' -o -name '*.mod')
 SYNC_FILES := $(shell find mods/FullSoloSync -name '*.lua' -o -name '*.mod')
+CONTROL_FILES := $(shell find mods/FullSoloControl -name '*.lua' -o -name '*.mod')
 OFFLINE_FILES := $(shell find mods/FullSoloOffline -path mods/FullSoloOffline/data -prune -o \( -name '*.lua' -o -name '*.mod' \) -print)
-LUA_FILES := $(filter %.lua,$(PROBE_FILES) $(SYNC_FILES) $(OFFLINE_FILES)) $(wildcard tests/*.lua)
+LUA_FILES := $(filter %.lua,$(PROBE_FILES) $(SYNC_FILES) $(CONTROL_FILES) $(OFFLINE_FILES)) $(wildcard tests/*.lua)
 SH_FILES := tools/darktide-netblock.sh tools/darktide-launch.sh tools/install-netblock-root.sh tools/fullsolo-run.sh \
 	tests/test_netblock.sh tests/test_run_tools.sh
 OFFLINE_DATA ?= local/data/f16a67477a19
@@ -24,7 +25,7 @@ format-check:
 
 # The mods parse as LuaJIT, the game's Lua, before luacheck, ruff and shellcheck.
 lint:
-	@for f in $(PROBE_FILES) $(SYNC_FILES) $(OFFLINE_FILES); do luajit -e "assert(loadfile('$$f'))" || exit 1; done
+	@for f in $(PROBE_FILES) $(SYNC_FILES) $(CONTROL_FILES) $(OFFLINE_FILES); do luajit -e "assert(loadfile('$$f'))" || exit 1; done
 	$(LUACHECK) $(LUA_FILES)
 	uv run ruff check .
 	shellcheck $(SH_FILES)
@@ -57,11 +58,13 @@ check-netblock:
 
 package:
 	@mkdir -p build
-	@rm -f build/FullSoloProbe.zip build/FullSoloSync.zip
+	@rm -f build/FullSoloProbe.zip build/FullSoloSync.zip build/FullSoloControl.zip
 	@cd mods && zip -9 -q -r ../build/FullSoloProbe.zip FullSoloProbe -i '*.lua' '*.mod'
 	@cd mods && zip -9 -q -r ../build/FullSoloSync.zip FullSoloSync -i '*.lua' '*.mod'
+	@cd mods && zip -9 -q -r ../build/FullSoloControl.zip FullSoloControl -i '*.lua' '*.mod'
 	@unzip -l build/FullSoloProbe.zip
 	@unzip -l build/FullSoloSync.zip
+	@unzip -l build/FullSoloControl.zip
 
 # JSON stays in ignored storage; stage it only in the temporary packaging tree.
 package-offline:

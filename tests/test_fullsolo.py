@@ -580,7 +580,7 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertEqual(self.marker.read_text(encoding="utf-8"), "100", "no offline data: no recording")
         self.assertEqual(
             mod_lines(self.order),
-            ["FullSoloProbe", "BetterBots", "SoloPlay", "NumericUI"],
+            ["FullSoloProbe", "FullSoloControl", "BetterBots", "SoloPlay", "NumericUI"],
             "the probe must load first and FullSoloOffline not at all",
         )
         self.write_capture("old")
@@ -591,7 +591,9 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.online()
         self.assertFalse(self.marker.exists(), "the same game build requested a numbered capture")
         self.assertTrue(self.online_marker.is_file(), "plain online did not request its snapshot")
-        self.assertEqual(mod_lines(self.order), ["FullSoloProbe", "SoloPlay", "BetterBots", "NumericUI"])
+        self.assertEqual(
+            mod_lines(self.order), ["FullSoloProbe", "FullSoloControl", "SoloPlay", "BetterBots", "NumericUI"]
+        )
         self.app_manifest.unlink()
         self.online()
         self.assertFalse(self.marker.exists(), "an unreadable build id counts as a game update")
@@ -662,7 +664,9 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertTrue((self.mods / "FullSoloOffline" / "FullSoloOffline.mod").is_file())
         self.assertEqual(read(self.data / "manifest.json")["capture_sha256"], base)
         self.assertEqual((self.save / fullsolo.MARKER).read_text(encoding="utf-8"), fullsolo.MARKER_CONTENT)
-        self.assertEqual(mod_lines(self.order), ["FullSoloOffline", "SoloPlay", "BetterBots", "NumericUI"])
+        self.assertEqual(
+            mod_lines(self.order), ["FullSoloOffline", "SoloPlay", "FullSoloControl", "BetterBots", "NumericUI"]
+        )
         (self.save / "slot-a.json").write_text(json.dumps({"capture_sha256": base, "generation": 1}), encoding="utf-8")
 
         self.set_build("101")
@@ -825,6 +829,96 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertTrue(fullsolo.mods_switched_on(game), "the patcher ran without --patch and the bundle folder")
         patcher.unlink()
         fullsolo.switch_mods_on(game)  # Mods are on, so the missing patcher must not matter.
+
+    def run_control(self, then: str = "") -> tuple[str, list[tuple[str, str]]]:
+        """Load FullSoloControl as one game start does, run the Lua in `then`, and return the next start its
+        mod options show and the notices it showed, as (type, text)."""
+        script = f"""
+local settings, shown = {{}}, {{}}
+local mod = {{
+    set = function(_, id, value) settings[id] = value end,
+    get = function(_, id) return settings[id] end,
+    command = function() end,
+}}
+get_mod = function() return mod end
+Mods = {{ lua = {{ io = io }} }}
+Managers = {{ event = {{ _events = {{ event_add_notification_message = true }},
+    trigger = function(_, _, kind, data) shown[#shown + 1] = kind .. "\\t" .. (data.text or data) end }} }}
+dofile("../mods/FullSoloControl/scripts/mods/FullSoloControl/FullSoloControl.lua")
+{then}
+mod.update()
+print("next_start\\t" .. settings.next_start)
+for _, line in ipairs(shown) do print(line) end
+"""
+        result = subprocess.run(
+            ["luajit", "-"], cwd=self.mods.parent / "binaries", input=script, text=True, capture_output=True, timeout=5
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line.split("\t", 1) for line in result.stdout.splitlines() if "\t" in line]
+        return next(text for kind, text in lines if kind == "next_start"), [
+            (kind, text) for kind, text in lines if kind in ("default", "alert")
+        ]
+
+    def test_launch_applies_the_next_start_chosen_in_game_and_reports_it(self):
+        alert = self.enterContext(mock.patch.object(fullsolo, "alert"))
+        database = self.mods.parent / "bundle" / "bundle_database.data"
+        database.parent.mkdir()
+        database.write_bytes(fullsolo.MOD_LOADER_BUNDLE)
+        (self.mods.parent / "binaries").mkdir()
+        self.online()
+        self.write_capture("old")
+        fullsolo.offline(self.mods)
+        choice = self.mods / fullsolo.CONTROL / fullsolo.NEXT_START
+        choose_online = 'settings.next_start = "online"; mod.on_setting_changed("next_start")'
+
+        # Without the launch option nothing applies the choice, and the game says so when chosen and next start.
+        next_start, shown = self.run_control(choose_online)
+        self.assertEqual((next_start, choice.read_text(encoding="utf-8")), ("online", "online"))
+        self.assertEqual(shown[0][0], "alert", "choosing without the launch option looked fine")
+        self.assertIn("launch option", shown[0][1])
+        next_start, shown = self.run_control()
+        self.assertEqual(next_start, "online", "the mod options lost the pending choice")
+        self.assertEqual([kind for kind, _ in shown], ["alert"])
+        self.assertIn("did not switch this start to online", shown[0][1])
+
+        # The launch option applies it before the start, and that start reports it once.
+        fullsolo.launch(self.mods.parent)
+        self.assertEqual(mod_lines(self.order)[:2], ["FullSoloProbe", "FullSoloControl"])
+        self.assertEqual(choice.read_text(encoding="utf-8"), "", "an applied choice would apply again")
+        self.assertEqual(self.run_control(), ("online", [("default", "FullSolo: this start plays online.")]))
+        self.assertEqual(self.run_control(), ("online", []), "a start without the launch option repeated the report")
+
+        # A choice that fails is reported in red with the reason, applied once, and leaves the start as it was.
+        shutil.rmtree(self.mods / "SoloPlay")
+        self.run_control('settings.next_start = "offline"; mod.on_setting_changed("next_start")')
+        fullsolo.launch(self.mods.parent)
+        self.assertEqual(choice.read_text(encoding="utf-8"), "")
+        self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+        next_start, shown = self.run_control()
+        self.assertEqual([kind for kind, _ in shown], ["alert"])
+        self.assertIn("could not switch this start to offline", shown[0][1])
+        self.assertIn("SoloPlay is missing", shown[0][1])
+        self.assertEqual(next_start, "online")
+
+        # Offline data from an older game build would end the offline start at a sign-in error: record instead.
+        (self.mods / "SoloPlay").mkdir()
+        fullsolo.offline(self.mods)
+        self.set_build("101")
+        fullsolo.launch(self.mods.parent)
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), "101")
+        self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+        next_start, shown = self.run_control()
+        self.assertEqual(next_start, "record")
+        self.assertIn("Darktide was updated", shown[0][1])
+        alert.assert_not_called()
+
+        # With mods switched off FullSoloControl cannot load, so the desktop shows the failure.
+        database.write_bytes(b"database")
+        choice.write_text("offline", encoding="utf-8")
+        fullsolo.launch(self.mods.parent)
+        alert.assert_called_once()
+        self.assertIn("dtkit-patch", alert.call_args.args[0])
+        self.assertEqual(choice.read_text(encoding="utf-8"), "", "a failed choice would fail again at every start")
 
 
 if __name__ == "__main__":

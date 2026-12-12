@@ -8,6 +8,8 @@
             FullSoloOffline, loads it and SoloPlay, and creates the local save once
   build     build the offline data from a chosen capture (--capture) or start a new save (--new-save)
   sync-operative  take one operative's online progress from a capture; keep the rest of the save
+  launch    Steam runs this before each start of Darktide with FullSolo's launch option, which status
+            prints: it applies the next start chosen in FullSolo's mod options, then starts the game
 
 online and offline first switch mods on again with Darktide Mod Loader's dtkit-patch when a game update
 has switched them off. The game folder comes from --game, the DARKTIDE_DIR environment variable or the
@@ -20,15 +22,18 @@ if sys.version_info < (3, 11):
     sys.exit("FullSolo needs Python 3.11 or newer")
 
 import argparse
+import ctypes
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import traceback
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
@@ -37,7 +42,7 @@ from resync import game_data_destination, merge_game_data, merge_operative, repo
 
 GAME_FOLDER = "Warhammer 40,000 DARKTIDE"
 LOAD_ORDER = "mod_load_order.txt"
-OURS = ("FullSoloOffline", "FullSoloProbe", "FullSoloSync")
+OURS = ("FullSoloOffline", "FullSoloProbe", "FullSoloSync", "FullSoloControl")
 # The save directory and marker the adapter requires (save.lua:8-10, tools/fullsolo-run.sh:41-42).
 SAVE = "FullSoloSave"
 MARKER = "FULLSOLO_SAVE"
@@ -52,6 +57,18 @@ ONLINE_MARKER = "FULLSOLO_ONLINE"
 ONLINE_CAPTURE = "online.jsonl"
 # The Steam build id the installed offline data was recorded on, next to data/ so install_mod keeps it.
 INSTALLED_BUILD = "STEAM_BUILDID"
+# FullSoloControl saves the next start the player chooses in game to NEXT_START. launch, which Steam runs before
+# each start (launch_option), applies it and leaves a report in LAST_START that the mod shows in game
+# (FullSoloControl.lua): REPORT_HEADER and "ok" or "error", then the notice, then the tool's output for the log.
+CONTROL = "FullSoloControl"
+NEXT_START = "next_start"
+LAST_START = "last_start"
+REPORT_HEADER = "fullsolo-launch"
+CHOICES = {"online": "online", "record": "online and record your account", "offline": "offline"}
+RECORDING_STEP = (
+    "Wait a few seconds once the operative selection has loaded, choose Offline as the next start in FullSolo's "
+    "mod options, then quit through the game menu."
+)
 # Router.required (FullSoloOffline router.lua:10-16): the adapter refuses to start without these entries.
 REQUIRED = (
     "authentication",
@@ -146,6 +163,25 @@ def mods_dir(game: Path | None) -> Path:
 def is_mod_line(line: str) -> bool:
     stripped = line.strip()
     return bool(stripped) and not stripped.startswith("--")
+
+
+def load_order(mods: Path) -> list[str]:
+    """The mods the next start loads, in order."""
+    text = (mods / LOAD_ORDER).read_bytes().decode("utf-8-sig")
+    return [line.strip() for line in text.splitlines() if is_mod_line(line)]
+
+
+def read_choice(mods: Path) -> str:
+    """The next start chosen in game and not yet applied, or ""."""
+    path = mods / CONTROL / NEXT_START
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def clear_choice(mods: Path) -> None:
+    """Drop the next start chosen in game: a switch made with this tool replaces it."""
+    path = mods / CONTROL / NEXT_START
+    if path.is_file():
+        path.write_bytes(b"")
 
 
 def set_load_order(mods: Path, first: list[str]) -> list[str]:
@@ -459,14 +495,17 @@ def needs_capture(mods: Path, build_id: str | None) -> bool:
 
 
 def online(mods: Path, capture: bool = False) -> None:
+    clear_choice(mods)
     build_id = steam_build(mods)
     probe = install_mod(mods, "FullSoloProbe")
+    install_mod(mods, CONTROL)
+    order = ["FullSoloProbe", *sync_mods(mods), CONTROL]
     marker = probe / CAPTURE_MARKER
     online_marker = probe / ONLINE_MARKER
     if capture or needs_capture(mods, build_id):
         online_marker.unlink(missing_ok=True)
         marker.write_text(build_id or "", encoding="utf-8")
-        set_load_order(mods, ["FullSoloProbe", *sync_mods(mods)])
+        set_load_order(mods, order)
         print(
             "The next start records your account data for offline play. Start Darktide from Steam while online, "
             "wait a few seconds once the operative selection has loaded, then quit through the game menu."
@@ -474,7 +513,7 @@ def online(mods: Path, capture: bool = False) -> None:
         print("Next: run offline (Play offline)")
         return
     online_marker.touch()
-    set_load_order(mods, ["FullSoloProbe", *sync_mods(mods)])
+    set_load_order(mods, order)
     print(f"Darktide starts online again and replaces {ONLINE_CAPTURE}; the local save stays in {mods / SAVE}")
 
 
@@ -554,6 +593,7 @@ def offer_import(mods: Path, manifest: dict, capture: Path) -> None:
 
 
 def offline(mods: Path) -> None:
+    clear_choice(mods)
     if not (mods / "SoloPlay").is_dir():
         raise SetupError(f"{mods / 'SoloPlay'} is missing: install SoloPlay first")
     finalize_import(mods)
@@ -598,7 +638,8 @@ def offline(mods: Path) -> None:
             offer_import(mods, manifest, source)
         except (SetupError, ValueError, KeyError) as error:
             print(f"Warning: could not offer an operative import ({error})")
-    set_load_order(mods, ["FullSoloOffline", "SoloPlay"])
+    install_mod(mods, CONTROL)
+    set_load_order(mods, ["FullSoloOffline", "SoloPlay", CONTROL])
     print(
         "Next: start Darktide from Steam; Steam itself must be online. Run online (Play online) before playing "
         "online again."
@@ -609,7 +650,7 @@ def status(mods: Path) -> None:
     """Prints what the next start of Darktide does and the step to take before it."""
     game = mods.parent
     switched_on = mods_switched_on(game)
-    order = [line.strip() for line in (mods / LOAD_ORDER).read_text(encoding="utf-8").splitlines() if is_mod_line(line)]
+    order = load_order(mods)
     marker = mods / "FullSoloProbe" / CAPTURE_MARKER
     manifest = installed_manifest(mods)
     recorded = mods / "FullSoloOffline" / INSTALLED_BUILD
@@ -658,10 +699,139 @@ def status(mods: Path) -> None:
         print(f"Local save: {mods / SAVE}, last saved {saved:%Y-%m-%d %H:%M}")
     else:
         print("Local save: none yet")
+    choice = read_choice(mods)
+    if choice in CHOICES:
+        print(f"Chosen in game for the next start: {CHOICES[choice]}, which the launch option applies")
+    print(f"Launch option for Darktide in Steam: {launch_option(game)}")
     print(f"Next: {step}")
 
 
+def offline_after_update(mods: Path) -> bool:
+    """Whether the next start is offline, on data recorded before the installed game build."""
+    recorded = mods / "FullSoloOffline" / INSTALLED_BUILD
+    build_id = steam_build(mods)
+    return (
+        load_order(mods)[:1] == ["FullSoloOffline"]
+        and recorded.is_file()
+        and build_id is not None
+        and recorded.read_text(encoding="utf-8").strip() != build_id
+    )
+
+
+def apply_choice(mods: Path, choice: str) -> str:
+    """Set up this start for `choice` ("" for none) and return the notice for the game, "" for none.
+
+    Without a choice, an offline start on data from an older game build would end at a sign-in error, so this
+    start plays online and records the account instead (needs_capture).
+    """
+    switch_mods_on(mods.parent)
+    if choice == "offline":
+        offline(mods)
+        return "FullSolo: this start plays offline."
+    if not choice:
+        if not offline_after_update(mods):
+            return ""
+        online(mods)
+        return (
+            "FullSolo: Darktide was updated after your offline data was recorded, so this start plays online and "
+            "records your account. " + RECORDING_STEP
+        )
+    online(mods, capture=choice == "record")
+    if (mods / "FullSoloProbe" / CAPTURE_MARKER).is_file():
+        return "FullSolo: this start plays online and records your account for offline play. " + RECORDING_STEP
+    return "FullSolo: this start plays online."
+
+
+def alert(text: str) -> None:
+    """Show text on the desktop when the game cannot: FullSoloControl shows launch's report only once loaded."""
+    print(text, file=sys.stderr)
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, text, "FullSolo", 0x30)  # MB_ICONWARNING
+        return
+    notifier = shutil.which("notify-send")
+    if notifier:
+        try:
+            subprocess.run([notifier, "FullSolo", text], check=False, capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass  # stderr above is the only other place left; the game starts either way.
+
+
+def launch(game: Path | None) -> None:
+    """Set up the start Steam runs next (launch_option) and leave the report FullSoloControl shows in game.
+
+    The game starts whatever happens here, so a failure becomes the report's notice, or a desktop alert where the
+    game cannot show it.
+    """
+    try:
+        mods = mods_dir(game)
+    except (SetupError, OSError) as error:
+        alert(f"FullSolo could not find Darktide's mods folder: {error}. Darktide starts without FullSolo's changes.")
+        return
+    choice, kind, notice = "", "ok", ""
+    output = io.StringIO()
+    try:
+        choice = read_choice(mods)
+        if choice:
+            # A choice applies once: one that fails is reported, not retried at every start.
+            clear_choice(mods)
+        if choice and choice not in CHOICES:
+            raise SetupError(f"{mods / CONTROL / NEXT_START} holds the unknown choice {choice!r}")
+        with redirect_stdout(output):
+            notice = apply_choice(mods, choice)
+        warnings = [line for line in output.getvalue().splitlines() if line.startswith("Warning:")]
+        notice = " ".join([notice, *warnings]).strip()
+    except Exception as error:  # The game starts anyway, so every failure has to reach the report.
+        kind = "error"
+        reason = str(error) if isinstance(error, (SetupError, CaptureError)) else f"{type(error).__name__}: {error}"
+        goal = f"switch this start to {CHOICES[choice]}" if choice in CHOICES else "set up this start"
+        notice = (
+            f"FullSolo could not {goal}: {reason}. This start plays as the previous one did. "
+            "The game log has the details in its [FullSoloControl] lines."
+        )
+        output.write(traceback.format_exc())
+    notice = " ".join(notice.split())
+    report = "\n".join([f"{REPORT_HEADER} {kind}", notice, *output.getvalue().splitlines()]) + "\n"
+    control = mods / CONTROL
+    try:
+        # The game shows the report only if FullSoloControl loads at this start.
+        shown = control.is_dir() and mods_switched_on(mods.parent) and CONTROL in load_order(mods)
+        if control.is_dir():
+            (control / LAST_START).write_bytes(report.encode("utf-8"))
+    except OSError:
+        shown = False
+    if notice and not shown:
+        alert(notice)
+
+
+def launch_option(game: Path) -> str:
+    """The launch option for Darktide in Steam that runs launch before each start."""
+    python = Path(sys.executable)
+    windowless = python.with_name("pythonw.exe")
+    if windowless.is_file():  # Windows: no console window in front of the game.
+        python = windowless
+    return f'"{python}" "{Path(__file__).resolve()}" launch --game "{game}" %command%'
+
+
+def start_game(command: list[str]) -> int:
+    """Run Steam's command for the game: in place of this process, or on Windows as a child it waits for."""
+    if sys.platform == "win32":
+        # os.execv on Windows starts the game as a new process and ends this one, the process Steam started.
+        return subprocess.run(command, check=False).returncode
+    os.execvp(command[0], command)
+
+
 def main() -> int:
+    # launch passes Steam's command for the game through unparsed: launch [--game DIR] COMMAND...
+    if sys.argv[1:2] == ["launch"]:
+        rest = sys.argv[2:]
+        game = None
+        if rest[:1] == ["--game"] and len(rest) > 1:
+            game, rest = Path(rest[1]), rest[2:]
+        if not rest:
+            print("fullsolo: launch needs the game's command: end the launch option with %command%", file=sys.stderr)
+            return 2
+        launch(game)
+        return start_game(rest)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--game", type=Path, help="Darktide folder, if not found in the Steam libraries")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

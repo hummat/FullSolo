@@ -572,6 +572,26 @@ function Creation.new(require, new_id, owns_dlc)
 				return nil, "id unavailable"
 			end
 		end
+		-- The creator shows a Skitarii's servo skull in its always-owned scanning gear but strips that item
+		-- from the upload (character_create.lua:78-87, character_creator_only), and the client's fallback
+		-- for the slot is the dog's empty gear (fallback_items.lua:30), which leaves the skull invisible.
+		-- FullSolo's rule: an empty companion gear slot takes the always-owned catalogue item that fits the
+		-- new operative (the lowest master id if several do; the catalogue holds one per companion).
+		if character.inventory.slot_companion_gear_full == nil then
+			local default
+			for master_id, master in pairs(catalogue) do
+				if
+					master.always_owned == true
+					and fits(master, "slot_companion_gear_full", character)
+					and (default == nil or master_id < default)
+				then
+					default = master_id
+				end
+			end
+			if default and not add("slot_companion_gear_full", default) then
+				return nil, "id unavailable"
+			end
+		end
 		-- FullSolo's rule: the first level-1 unlock that fits each weapon slot (the record's broker got
 		-- both of its two level-1 unlocks), with the record's starter overrides.
 		for _, slot in ipairs(WEAPON_SLOTS) do

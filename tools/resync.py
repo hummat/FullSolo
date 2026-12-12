@@ -28,9 +28,11 @@ from extract_local_data import LOCAL, REPOSITORY, UUID, extract, local_path, red
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
 # settings, experience tables and the hub circumstance the hub server synced. Mastery and penance tracks
 # with the account's track state also come from the newer capture; the adapter serves saved weapon
-# mastery over it without lowering it. Every other entry describes the account or its operatives, the
-# captured Havoc state (havoc_latest, havoc_summary, havoc_status, havoc_orders) included: it seeds the
-# save's first Havoc order, so it stays with the save's base.
+# mastery over it without lowering it. The blessing sticker book (account_traits) records the mastery
+# points spent on those tracks, so it comes from the same capture; online ranks only ever get added, and
+# the save keeps blessings bought offline as bits over it. Every other entry describes the account or its
+# operatives, the captured Havoc state (havoc_latest, havoc_summary, havoc_status, havoc_orders) included:
+# it seeds the save's first Havoc order, so it stays with the save's base.
 GAME_DATA = {
     "master_items_metadata",
     "master_items_download",
@@ -47,13 +49,15 @@ GAME_DATA = {
     "experience_table_character",
     "experience_table_account",
     "mastery_tracks",
+    "account_traits",
     "track_states",
     "hub_circumstance",
 }
 # Game data a newer capture replaces only when it holds it; otherwise the base's entry stays. The hub
 # circumstance comes from the hub server's sync (mechanism_hub.lua:399-409), and the player tool's online
-# capture quits at the operative selection, before the hub.
-OPTIONAL_GAME_DATA = {"hub_circumstance"}
+# capture quits at the operative selection, before the hub. FullSoloProbe's record files hold no sticker
+# book.
+OPTIONAL_GAME_DATA = {"hub_circumstance", "account_traits"}
 HUB_CIRCUMSTANCE = "hub_circumstance.json"
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 ACCOUNT_PATH = re.compile(rf"/data/({UUID.pattern})/account")

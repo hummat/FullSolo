@@ -1899,9 +1899,29 @@ describe("offline router", function()
 		)
 	end)
 
-	-- A Skitarii keeps the voice effects the creator sent; the saved entry passes the save's check.
-	it("keeps a cryptic operative's voice effects", function()
+	-- A Skitarii keeps the voice effects the creator sent and gets the always-owned servo skull gear the
+	-- creator stripped; the saved entry passes the save's check.
+	it("keeps a cryptic operative's voice effects and fills its servo skull", function()
 		local effects = { vox_effect_01 = 0, vox_effect_02 = 37.5, vox_effect_03 = 100 }
+		local skull =
+			"content/items/characters/companion/companion_servo_skull/gear_full/cryptic_servo_skull_scanning_var_01"
+		local items = {}
+		for master_id, master in pairs(creating_data.master_items_download) do
+			items[master_id] = master
+		end
+		-- master_items_download at capture 119: one always-owned gear per companion archetype.
+		local function companion_gear(archetype, breed, always_owned)
+			return {
+				slots = { "slot_companion_gear_full" },
+				archetypes = { archetype },
+				breeds = { breed },
+				always_owned = always_owned,
+			}
+		end
+		items[skull] = companion_gear("cryptic", "cryptic", true)
+		items[skull:gsub("scanning", "deluxe")] = companion_gear("cryptic", "cryptic", false)
+		items["content/items/characters/companion/companion_dog/gear_full/companion_dog_set_03_var_01"] =
+			companion_gear("adamant", "human", true)
 		local entry = assert(creation.build({
 			archetype = "cryptic",
 			name = "Skit",
@@ -1913,7 +1933,7 @@ describe("offline router", function()
 			inventory = {},
 			voice_effects = effects,
 		}, {
-			catalogue = creating_data.master_items_download,
+			catalogue = items,
 			template = {},
 			owned = function()
 				return false
@@ -1927,12 +1947,11 @@ describe("offline router", function()
 			kept ~= effects and kept.vox_effect_01 == 0 and kept.vox_effect_02 == 37.5 and kept.vox_effect_03 == 100,
 			"voice effects not kept"
 		)
-		assert.is_true(Creation.check(entry.character.id, entry, creating_data.master_items_download), "entry refused")
+		local gear = entry.gear[entry.character.inventory.slot_companion_gear_full]
+		assert.is_true(gear ~= nil and gear.masterDataInstance.id == skull, "servo skull gear not filled")
+		assert.is_true(Creation.check(entry.character.id, entry, items), "entry refused")
 		entry.character.archetype = "veteran"
-		assert.is_false(
-			Creation.check(entry.character.id, entry, creating_data.master_items_download),
-			"voice effects accepted on a veteran"
-		)
+		assert.is_false(Creation.check(entry.character.id, entry, items), "voice effects accepted on a veteran")
 	end)
 
 	local listed

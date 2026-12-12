@@ -63,6 +63,7 @@ def capture_lines(
         lines += [
             http(5, "/game-settings", {"tag": tag}),
             http(6, "/items/versions/v/catalogue.json", {"tag": tag}, label="BackendManager.url_request"),
+            http(30, f"/data/{account}/account/traits/", {"tag": tag}),
         ]
         for seq, operative in enumerate(operatives, 7):
             lines.append(
@@ -111,7 +112,15 @@ class ResyncGameData(unittest.TestCase):
         self.assertEqual(manifest["game_data_capture_sha256"], new_hash)
         storefront = f"storefront_marks_store_veteran.{FIRST}.json"
         tracks = ("mastery_tracks.json", "track_states.json", f"track_{TRACK}.json", f"track_state_{TRACK}.json")
-        for name in ("game_settings.json", "master_items_download.json", storefront, "currencies.json", *tracks):
+        # The sticker book holds the mastery points spent on those tracks, so it comes with them.
+        names = (
+            "game_settings.json",
+            "master_items_download.json",
+            storefront,
+            "currencies.json",
+            "account_traits.json",
+        )
+        for name in (*names, *tracks):
             self.assertEqual(self.read(merged, name), {"tag": "new"}, name)
         self.assertEqual(self.read(merged, "hub_circumstance.json"), {"circumstance_name": "hub_skulls"})
         self.assertEqual(manifest["files"]["hub_circumstance.json"]["kind"], "sync")

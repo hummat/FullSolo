@@ -188,14 +188,18 @@ grep -qx -- --pre-launch "$tmp/args" || fail "play did not pass the launch reque
 grep -qx -- --on-start "$tmp/args" || fail "play did not pass the slice check hook"
 [[ $(cat "$tmp/seen/slot-b.json" 2>/dev/null) == game && -f $tmp/seen/FULLSOLO_SAVE ]] || fail "play did not seed its save"
 [[ -f $repo/evidence/$day-play/save/slot-b.json && ! -e $save ]] || fail "play did not keep and remove its save"
-# play --user-mods: the player's load order follows FullSolo's mods and SoloPlay, without the
-# mods play loads itself, the autopilot, comments or padding; names may hold spaces.
+# --user-mods: the player's load order follows FullSolo's mods, the autopilot and SoloPlay, without
+# the mods the run loads itself, comments or padding; names may hold spaces.
 printf -- '-- comment\n\nFullSoloProbe\n  SoloPlay\nTertium4Or5\nautopilot\nBetterBots \nLantern of the Omnissiah\n' \
 	>"$game_dir/mods/mod_load_order.txt"
 run_mode play 0 play-mods --user-mods || fail "play --user-mods failed: $(tail -n 3 "$tmp/run.out")"
 want='FullSoloOffline,FullSoloProbe,SoloPlay,Tertium4Or5,BetterBots,Lantern of the Omnissiah'
 [[ $(sed -n 3p "$tmp/args" 2>/dev/null) == "$want" ]] ||
 	fail "play --user-mods loaded '$(sed -n 3p "$tmp/args" 2>/dev/null)', not '$want'"
+run_offline 0 offline-mods --user-mods || fail "offline --user-mods failed: $(tail -n 3 "$tmp/run.out")"
+want='FullSoloOffline,FullSoloProbe,autopilot,SoloPlay,Tertium4Or5,BetterBots,Lantern of the Omnissiah'
+[[ $(sed -n 2p "$tmp/args" 2>/dev/null) == "$want" ]] ||
+	fail "offline --user-mods loaded '$(sed -n 2p "$tmp/args" 2>/dev/null)', not '$want'"
 
 # A player's save and offline data leave the run's way and come back unchanged, also after a
 # failing runner; the run's FullSoloOffline and probe capture do not stay behind.

@@ -62,6 +62,14 @@ HUB_CIRCUMSTANCE = "hub_circumstance.json"
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 ACCOUNT_PATH = re.compile(rf"/data/({UUID.pattern})/account")
 GEAR_PAGE = re.compile(r"gear_page_[0-9a-f]+\.json")
+# Currencies earned in play (wallet_settings.lua:5-28,40-71 at 7c172513). Aquilas (:29-39) are bought with
+# money; their recorded balance stays.
+EARNED_CURRENCIES = ("credits", "marks", "plasteel", "diamantine")
+# The account's penance stats and completions. The save's own penance stats replace the captured ones
+# (router.lua penances overlay), so a stat that also advanced offline keeps its offline count.
+PENANCE_FILES = ("stats.json", "commendations.json")
+# The account's online Havoc state, which seeds the save's first Havoc order (havoc.lua Havoc.seed).
+HAVOC_FILES = ("havoc_latest.json", "havoc_summary.json", "havoc_status.json", "havoc_orders.json")
 
 
 def game_data_destination(base_manifest: dict, new_hash: str, out: Path) -> Path:
@@ -499,6 +507,80 @@ def character_progress(dataset: Path) -> dict[str, dict]:
     return result
 
 
+def account_changes(
+    dataset: Path, new: Path, newer: dict, account: str, state: dict
+) -> tuple[dict[str, Any], dict[str, Any], set[str]]:
+    """What the online account gained since `dataset`'s recording, for the import popup: earned currency,
+    gear new to the account, penance progress, and Havoc while the save has no Havoc of its own.
+
+    Returns the popup summary, the changed files' bodies and the names copied whole from the new capture.
+    A saved offline balance moves by the online gain or loss, never below zero; offline earnings stay.
+    Gear changed online on an operative the import does not replace keeps its offline state.
+    """
+    manifest = read_json(dataset / "manifest.json")
+    files = manifest["files"]
+    summary: dict[str, Any] = {}
+    changed: dict[str, Any] = {}
+    copied: set[str] = set()
+
+    wallets = read_json(dataset / "account_wallets.json")
+    online = {
+        wallet.get("balance", {}).get("type"): wallet
+        for wallet in list_field(read_json(new / "account_wallets.json"), "wallets")
+    }
+    gains = {}
+    for wallet in list_field(wallets, "wallets"):
+        kind = wallet.get("balance", {}).get("type")
+        if kind not in EARNED_CURRENCIES or kind not in online:
+            continue
+        before, after = wallet["balance"].get("amount"), online[kind]["balance"].get("amount")
+        if type(before) is not int or type(after) is not int:
+            raise ValueError("the capture has an invalid wallet balance")
+        if after != before:
+            gains[kind] = after - before
+            wallet["balance"]["amount"] = after
+            if "lastTransactionId" in online[kind]:
+                wallet["lastTransactionId"] = online[kind]["lastTransactionId"]
+    if gains:
+        changed["account_wallets.json"] = wallets
+        summary["currencies"] = gains
+        for owner, saved in state.get("wallets", {}).items():
+            if owner.lower() != account:
+                continue
+            for kind, gain in gains.items():
+                amount = saved.get(kind, {}).get("amount")
+                if type(amount) is int:
+                    saved[kind]["amount"] = max(0, amount + gain)
+
+    pages = gear_pages(dataset, files)
+    last = gear_chain(pages, files, account)[-1]
+    present = {item.get("uuid") for body in pages.values() for item in gear_items(body)}
+    roster = {character["id"] for character in list_field(own_roster(dataset, manifest, account), "characters")}
+    owners = {None, account} | (roster - state.get("deleted", {}).keys())
+    new_pages = gear_pages(new, newer["files"])
+    added = []
+    for page in gear_chain(new_pages, newer["files"], account):
+        for item in gear_items(new_pages[page]):
+            uuid = item.get("uuid")
+            if uuid in present or item.get("characterId") not in owners:
+                continue
+            if not isinstance(uuid, str) or master_id(item) is None:
+                raise ValueError("the capture has invalid account gear")
+            present.add(uuid)
+            added.append(item)
+    if added:
+        pages[last]["_embedded"]["items"].extend(added)
+        changed[last] = pages[last]
+        summary["items"] = len(added)
+
+    for group, names in (("penances", PENANCE_FILES), ("havoc", () if "havoc" in state else HAVOC_FILES)):
+        for name in names:
+            if name in newer["files"] and (name not in files or read_json(dataset / name) != read_json(new / name)):
+                copied.add(name)
+                summary[group] = True
+    return summary, changed, copied
+
+
 def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, required: tuple[str, ...]) -> bool:
     """Prepare a pending import without changing the installed dataset or save."""
     manifest = read_json(base / "manifest.json")
@@ -562,8 +644,21 @@ def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, re
             if dataset != base:
                 shutil.rmtree(dataset)
             dataset = merged
-        if not summary:
+        gains, changed, copied = account_changes(dataset, new, newer, account, state)
+        if not summary and not gains:
             return False
+        if gains:
+            if dataset == base:
+                dataset = work / "account"
+                shutil.copytree(base, dataset)
+            updated = read_json(dataset / "manifest.json")
+            for name in copied:
+                shutil.copyfile(new / name, dataset / name)
+                updated["files"][name] = dict(newer["files"][name], source_capture=capture.name)
+            for name, body in changed.items():
+                (dataset / name).write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                updated["files"][name] = dict(updated["files"][name], redacted_fields=redacted_paths(body, name))
+            (dataset / "manifest.json").write_text(json.dumps(updated, ensure_ascii=False) + "\n", encoding="utf-8")
 
         updated = read_json(dataset / "manifest.json")
         updated.pop("manifest_sha256")
@@ -583,6 +678,7 @@ def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, re
                 "account_sub": slot["account_sub"],
                 "base_generation": slot["generation"],
                 "operatives": summary,
+                "account": gains,
             }
             (staging / "state.json").write_text(json.dumps(state, allow_nan=False) + "\n", encoding="utf-8")
             (staging / "pending.json").write_text(json.dumps(metadata, allow_nan=False) + "\n", encoding="utf-8")

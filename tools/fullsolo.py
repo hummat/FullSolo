@@ -563,7 +563,7 @@ def finalize_import(mods: Path) -> None:
             raise
     with tempfile.TemporaryDirectory(dir=data.parent) as temp:
         pending.rename(Path(temp) / pending.name)
-    print("Kept the imported operative progress in the installed offline data")
+    print("Kept the imported online progress in the installed offline data")
 
 
 def offer_import(mods: Path, manifest: dict, capture: Path) -> None:
@@ -588,7 +588,7 @@ def offer_import(mods: Path, manifest: dict, capture: Path) -> None:
     if slot.get("offline_import_id") not in (None, manifest.get("offline_import_id")):
         raise SetupError("the local save still refers to an unfinalized operative import")
     if stage_import(data, capture, slot, pending, required=REQUIRED):
-        print("FullSolo will offer to import online operative progress at the main menu")
+        print("FullSolo will offer to import your online progress at the main menu")
     elif pending.is_dir():
         shutil.rmtree(pending)
 

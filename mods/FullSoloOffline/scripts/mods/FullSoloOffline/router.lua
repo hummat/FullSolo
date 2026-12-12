@@ -5422,6 +5422,9 @@ function Router.new(
 	end
 
 	local single_progression = manifest.files["progression.json"].request_path .. "/character/"
+	-- Operatives whose missing progression entry has been logged. The true_level mod asks again on every
+	-- hub panel update while the entry is missing (issue #39), so the 404 is logged once per operative.
+	local unprogressed = {}
 	local function request(path, options, url)
 		local method = options and options.method
 		if method == nil then
@@ -5640,7 +5643,16 @@ function Router.new(
 					return Promise.resolved({ status = 200, body = entry })
 				end
 			end
-			log("REQUEST GET " .. Router.display_path(path) .. " not found (404) state=" .. state)
+			if not unprogressed[id] then
+				unprogressed[id] = true
+				log(
+					"REQUEST GET "
+						.. Router.display_path(path)
+						.. " not found (404) state="
+						.. state
+						.. " (logged once per operative)"
+				)
+			end
 			return Promise.rejected({ code = 404, status = 404, description = "FullSoloOffline no progression entry" })
 		end
 		if not url and type(path) == "string" and path:match("^/data/crafting/items/") then

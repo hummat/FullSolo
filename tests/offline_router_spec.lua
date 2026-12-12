@@ -1607,11 +1607,25 @@ describe("offline router", function()
 		leveled(leveling, character_id, 5, 8950, 2950, 50, "reward did not cross several levels")
 		reward(leveling, 5)
 		leveled(leveling, character_id, 6, 14400, 5400, -1, "maximum level not capped with XP kept")
+		local function missing_logs()
+			local count = 0
+			for _, line in ipairs(logs) do
+				count = count + (line:find("not found (404)", 1, true) and 1 or 0)
+			end
+			return count
+		end
+		local logged = missing_logs()
 		local missing_entry = leveling:title_request("/fixture/progression/character/" .. other_id)
+		-- true_level asks again on every panel update while the entry is missing (issue #39).
+		local asked_again = leveling:title_request("/fixture/progression/character/" .. other_id)
 		assert.is_true(
-			missing_entry.state == "rejected" and missing_entry.value.status == 404,
+			missing_entry.state == "rejected"
+				and missing_entry.value.status == 404
+				and asked_again.state == "rejected"
+				and asked_again.value.status == 404,
 			"operative without entry not a 404"
 		)
+		assert.is_true(missing_logs() == logged + 1, "missing progression entry not logged exactly once")
 		assert.is_true(
 			leveling.select_character(nil, other_id).state == "fulfilled",
 			"second operative selection rejected"
@@ -2600,6 +2614,7 @@ describe("offline router", function()
 	local early_store
 	local save_opens, save_refused
 	local saved_print
+	local presence_myself, presence_streams
 	-- Exercise every installed producer denial using only verified class methods. References
 	-- below are scripts/managers/<path> at ba6c148f, also cited next to each early.lua hook.
 	it("denies every installed producer and keeps the title's return values", function()
@@ -2632,6 +2647,16 @@ describe("offline router", function()
 			for _, method in ipairs(methods) do
 				CLASSES[name][method] = original_producer
 			end
+		end
+		-- presence/presence_manager.lua:132-134,225-242. Without a native sign-in gRPC.get_account_id
+		-- matches no account, so the stock lookup starts an immaterium stream for every account.
+		presence_myself, presence_streams = {}, 0
+		CLASSES.PresenceManager.presence_entry_myself = function()
+			return presence_myself
+		end
+		CLASSES.PresenceManager.get_presence = function()
+			presence_streams = presence_streams + 1
+			return {}, Promise.rejected({ code = 400, description = "stream disabled" })
 		end
 		-- state_title.lua:441-527,632-641: original return values and sync flag are preserved.
 		CLASSES.StateTitle = {
@@ -2894,6 +2919,18 @@ describe("offline router", function()
 		assert.is_true(
 			opened.validate_state({}) and not opened.validate_state({ selected_character = foreign_id }),
 			"store got no router state validation"
+		)
+		-- The signed-in account's presence resolves locally, as the stock code answers its own account;
+		-- HavocService.havoc_rank_cadence_high logged every rejection (issue #39).
+		local own_entry, own_presence = CLASSES.PresenceManager:get_presence(account_id)
+		local _, foreign_presence = CLASSES.PresenceManager:get_presence(foreign_id)
+		assert.is_true(
+			own_entry == presence_myself
+				and own_presence.state == "fulfilled"
+				and own_presence.value == presence_myself
+				and foreign_presence.state == "rejected"
+				and presence_streams == 1,
+			"signed-in account's presence not answered locally"
 		)
 	end)
 

@@ -3,17 +3,34 @@
 -- with this import uses the staged dataset. Merely writing an accept marker cannot switch data.
 local Import = {}
 
-local function valid_summary(entries)
-	if type(entries) ~= "table" or #entries == 0 then
+-- pending.operatives lists the operatives the import replaces; pending.account what the online account
+-- gained (resync.py account_changes): currencies = { [type] = gain }, items = count, penances/havoc = true.
+-- Imports staged by FullSolo 0.5.0 and earlier have no account field.
+local function valid_summary(operatives, account)
+	account = account == nil and {} or account
+	if type(operatives) ~= "table" or type(account) ~= "table" or (#operatives == 0 and next(account) == nil) then
 		return false
 	end
-	for _, entry in ipairs(entries) do
+	for _, entry in ipairs(operatives) do
 		if
 			type(entry) ~= "table"
 			or type(entry.name) ~= "string"
 			or type(entry.archetype) ~= "string"
 			or type(entry.offline_level) ~= "number"
 			or type(entry.online_level) ~= "number"
+		then
+			return false
+		end
+	end
+	for key, value in pairs(account) do
+		if key == "currencies" and type(value) == "table" then
+			for currency, gain in pairs(value) do
+				if type(currency) ~= "string" or type(gain) ~= "number" then
+					return false
+				end
+			end
+		elseif
+			not (key == "items" and type(value) == "number" or (key == "penances" or key == "havoc") and value == true)
 		then
 			return false
 		end
@@ -54,7 +71,7 @@ function Import.resolve(base, options)
 		or pending.base_generation < 1
 		or pending.base_generation ~= math.floor(pending.base_generation)
 		or pending.base_generation >= 2 ^ 53 - 1
-		or not valid_summary(pending.operatives)
+		or not valid_summary(pending.operatives, pending.account)
 	then
 		return refuse("the offline data changed", options.open(base))
 	end
@@ -90,7 +107,7 @@ function Import.resolve(base, options)
 			if not ok then
 				return refuse(reason, store)
 			end
-			options.notify("FullSolo imported online operative progress into your local save.")
+			options.notify("FullSolo imported your online progress into your local save.")
 		end
 		return staged, store
 	end

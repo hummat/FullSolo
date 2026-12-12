@@ -8,6 +8,7 @@ read_globals = {
 	"Crashify",
 	"GameParameters",
 	"IS_WINDOWS",
+	"Localize",
 	"Managers",
 	"Metadata",
 	"Mods",

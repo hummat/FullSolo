@@ -142,6 +142,21 @@ guard("PresenceManager", "_delete_platform_presence")
 -- presence/presence_entry_immaterium.lua:78-100. Return a real rejection, not a pending stream.
 guard("PresenceEntryImmaterium", "start_stream")
 guard("PresenceEntryImmaterium", "first_update_promise", true)
+-- presence/presence_manager.lua:225-242 answers the own account with the local entry, which it finds by
+-- comparing gRPC.get_account_id; without a native sign-in that never matches, so the signed-in account got
+-- the disabled stream above. HavocService.havoc_rank_cadence_high logs that rejection (havoc_service.lua:
+-- 424-445), and the true_level mod asks on every hub panel update (issue #39). Answer the Lua identity
+-- (BackendManager.account_id above) as the stock code answers its own account; others stay disabled.
+local PresenceManager = CLASSES.PresenceManager
+local get_presence = PresenceManager.get_presence
+PresenceManager.get_presence = function(self, account_id)
+	if account_id ~= nil and account_id == state.account_id then
+		local myself = self:presence_entry_myself()
+		return myself, Promise.resolved(myself)
+	end
+	return get_presence(self, account_id)
+end
+log("HOOK PresenceManager.get_presence installed (signed-in account answered locally; original preserved)")
 -- data_service/services/region_latency_service.lua:33-38; ping/ping_manager.lua:10-25.
 guard("RegionLatencyService", "reload_cache", true)
 guard("PingManager", "ping", true)
@@ -441,7 +456,10 @@ if pending then
 			notify("FullSolo skipped the online import: the save generation changed.")
 			return
 		end
-		local lines = { "Importing replaces offline progress for these operatives:" }
+		local lines = {}
+		if #pending.operatives > 0 then
+			lines[1] = "Importing replaces offline progress for these operatives:"
+		end
 		for _, operative in ipairs(pending.operatives) do
 			lines[#lines + 1] = string.format(
 				"%s (%s): level %d offline, level %d online",
@@ -450,6 +468,31 @@ if pending then
 				operative.offline_level,
 				operative.online_level
 			)
+		end
+		-- What the online account gained since the offline data's recording (import.lua valid_summary).
+		local account = pending.account or {}
+		if next(account) ~= nil then
+			lines[#lines + 1] = "Importing adds what your account gained or spent online:"
+			local WalletSettings = require("scripts/settings/wallet_settings")
+			local currencies = {}
+			for currency in pairs(account.currencies or {}) do
+				currencies[#currencies + 1] = currency
+			end
+			table.sort(currencies)
+			for _, currency in ipairs(currencies) do
+				local settings = WalletSettings[currency]
+				local name = settings and Localize(settings.display_name) or currency
+				lines[#lines + 1] = string.format("%s %+d", name, account.currencies[currency])
+			end
+			if account.items then
+				lines[#lines + 1] = string.format("%d new item(s)", account.items)
+			end
+			if account.penances then
+				lines[#lines + 1] = "Penance progress"
+			end
+			if account.havoc then
+				lines[#lines + 1] = "Havoc rank and orders"
+			end
 		end
 		Managers.event:trigger("event_show_ui_popup", {
 			title_text_unlocalized = "Import online progress?",

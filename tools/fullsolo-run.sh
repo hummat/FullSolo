@@ -10,7 +10,7 @@
 #                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--board-circumstance]
 #                                 [--board-page PAGE] [--board-category common|maelstrom] [--havoc-mission]
 #                                 [--soloplay-mode normal|expedition] [--kill-enemies] [--side-pickups]
-#                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR]
+#                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #
 # capture runs online to the main menu with the probe and keeps its capture. It also loads
@@ -20,8 +20,8 @@
 # tools/darktide-netblock.sh, asks tools/darktide-launch.sh (the Steam launch
 # prefix) for one blocked launch, and checks that the game landed in the block's
 # slice. play does the same for a session a person plays: the runner's --manual
-# mode loads no autopilot, sets no timeout and waits until the player quits; --user-mods adds
-# the player's own load order after FullSolo's mods and SoloPlay. All
+# mode loads no autopilot, sets no timeout and waits until the player quits. In both, --user-mods
+# adds the player's own load order after FullSolo's mods, the autopilot and SoloPlay. All
 # keep the console log and move the new probe capture into evidence/<date>-<label>/.
 # Setup and restoration: docs/validation.md.
 #
@@ -281,7 +281,6 @@ blocked_run() {
 				shift
 				;;
 			--user-mods)
-				[[ $mode == play ]] || usage
 				user_mods=1
 				shift
 				;;
@@ -291,13 +290,17 @@ blocked_run() {
 	# shellcheck disable=SC2054 # the commas belong to the --mods value
 	if [[ $mode == play ]]; then
 		mods=FullSoloOffline,FullSoloProbe,SoloPlay
-		if ((user_mods)); then
-			extra=$(user_load_order)
-			[[ -z $extra ]] || mods+=,$extra
-		fi
+	else
+		mods=FullSoloOffline,FullSoloProbe,autopilot,SoloPlay
+	fi
+	if ((user_mods)); then
+		extra=$(user_load_order)
+		[[ -z $extra ]] || mods+=,$extra
+	fi
+	if [[ $mode == play ]]; then
 		args=(--manual --mods "$mods")
 	else
-		args=(--mods FullSoloOffline,FullSoloProbe,autopilot,SoloPlay "${args[@]}")
+		args=(--mods "$mods" "${args[@]}")
 	fi
 	cmp -s "$NETBLOCK" "$REPO/tools/darktide-netblock.sh" ||
 		die "$NETBLOCK is missing or differs from tools/darktide-netblock.sh: run 'sudo $REPO/tools/install-netblock-root.sh install'"

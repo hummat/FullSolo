@@ -422,6 +422,19 @@ describe("offline operative import", function()
 		assert(staged.validate(store.state))
 	end)
 
+	it("commits an import of account gains alone and refuses an empty or unknown summary", function()
+		pending.operatives = {}
+		for _, account in ipairs({ {}, { currencies = { credits = 50 }, rank = 3 } }) do
+			pending.account = account
+			assert_base()
+			assert.is_true(logged("offline data changed"))
+		end
+		pending.account = { currencies = { credits = 50, plasteel = -10 }, items = 2, penances = true, havoc = true }
+		local selected, store = start()
+		assert.equals(staged, selected)
+		assert.equals(8, store.generation)
+	end)
+
 	it("keeps the previous data and save when the generation changed", function()
 		pending.base_generation = 6
 		assert_base()

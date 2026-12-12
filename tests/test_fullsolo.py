@@ -113,9 +113,18 @@ class GameFolder(unittest.TestCase):
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
     def operative_capture(
-        self, tag: str, *, id: str = FIRST, slots: int = 3, cut_gear: bool = False, batch: bool = False
+        self,
+        tag: str,
+        *,
+        id: str = FIRST,
+        slots: int = 3,
+        cut_gear: bool = False,
+        batch: bool = False,
+        progressed: bool = True,
+        credits: int = 100,
+        bought: bool = False,
     ) -> Path:
-        def gear(uuid: str, owner: str, rarity: int) -> dict:
+        def gear(uuid: str, owner: str | None, rarity: int) -> dict:
             return {
                 "uuid": uuid,
                 "characterId": owner,
@@ -161,9 +170,11 @@ class GameFolder(unittest.TestCase):
             "/data/account/crafting/costs": {"costs": {"weapon": {}, "gadget": {}}},
             "/data/crafting/settings/mastery": {"extractMastery": {}},
             f"{prefix}/account/commendations?includeStats=true": {"stats": {}, "commendations": {}},
-            f"{prefix}/account/commendations?includeAll=true": {"commendations": {}},
+            f"{prefix}/account/commendations?includeAll=true": {
+                "commendations": [{"id": "online_penance", "complete": True}] if bought else {}
+            },
         }
-        account_wallet = {"wallets": [{"balance": {"type": "credits", "amount": 100}, "owner": ACCOUNT}]}
+        account_wallet = {"wallets": [{"balance": {"type": "credits", "amount": credits}, "owner": ACCOUNT}]}
         progression = {
             "id": id,
             "type": "character",
@@ -172,7 +183,7 @@ class GameFolder(unittest.TestCase):
             "talentPoints": 16,
             "expertisePoints": 0,
         }
-        levels = [] if base else [progression]
+        levels = [] if base or not progressed else [progression]
         if batch:
             levels = [
                 dict(
@@ -221,7 +232,9 @@ class GameFolder(unittest.TestCase):
             }
         if not cut_gear:
             records[GEAR + "&cursor=next"] = {
-                "_embedded": {"items": [] if base else [gear("online", id, 4)]},
+                "_embedded": {
+                    "items": [] if base else [gear("online", id, 4), *([gear("bought", None, 1)] if bought else [])]
+                },
                 "_links": {},
             }
         for owner in (id, CREATED_ONLINE):
@@ -425,6 +438,34 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertEqual(read(committed_path), committed)
         self.assertFalse(self.pending.exists())
         self.assert_lua_loads_slot(generation=7)
+
+    def test_import_offers_online_account_gains_without_operative_progress(self):
+        self.operative_save()
+        self.operative_capture("online", progressed=False, credits=150, bought=True).rename(self.online_capture)
+        fullsolo.offline(self.mods)
+
+        pending = read(self.pending / "pending.json")
+        self.assertEqual(pending["operatives"], [])
+        self.assertEqual(pending["account"], {"currencies": {"credits": 50}, "items": 2, "penances": True})
+        state = read(self.pending / "state.json")
+        self.assertEqual(
+            state["wallets"], {ACCOUNT: {"credits": {"amount": 250}}}, "offline earnings or the gain got lost"
+        )
+        staged = self.pending / "data"
+        self.assertEqual(read(staged / "account_wallets.json")["wallets"][0]["balance"]["amount"], 150)
+        items = {
+            item["uuid"]: item for page in staged.glob("gear_page_*.json") for item in read(page)["_embedded"]["items"]
+        }
+        self.assertIn("bought", items, "gear bought online is missing")
+        self.assertEqual(items["old"]["masterDataInstance"]["overrides"]["rarity"], 1, "online changed offline gear")
+        self.assertEqual(read(staged / "commendations.json")["commendations"][0]["id"], "online_penance")
+
+        (self.pending / "accept").write_text(pending["id"], encoding="utf-8")
+        committed = dict(read(self.save / "slot-a.json"), generation=4, state=state, offline_import_id=pending["id"])
+        (self.save / "slot-b.json").write_text(json.dumps(committed), encoding="utf-8")
+        fullsolo.offline(self.mods)
+        self.assertFalse(self.pending.exists(), "the imported capture was offered again")
+        self.assert_lua_loads_slot(generation=4)
 
     def test_offline_picks_newest_capture_and_ignores_a_cut_off_snapshot(self):
         self.operative_save()

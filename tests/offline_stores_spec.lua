@@ -368,6 +368,39 @@ describe("offline stores", function()
 	end
 	local hour = 3600000
 	local now = 1796400000000 + 1234 -- inside an hour
+	-- The captured veteran's credits store, its rotation ending at the next full hour as captured stores do.
+	local captured_end = (math.floor(now / hour) + 1) * hour
+	entry(
+		"storefront_credits_store_veteran." .. veteran_id,
+		"/store/storefront/credits_store_veteran?characterId="
+			.. veteran_id
+			.. "&accountId="
+			.. account_id
+			.. "&personal=true",
+		{
+			name = "credits_store_veteran",
+			catalog = { id = "catalog-captured" },
+			currentRotationEnd = string.format("%d", captured_end),
+			personal = {
+				{
+					offerId = "captured-1",
+					state = "active",
+					sku = { id = "sku" },
+					entitlement = { id = "entitlement" },
+					price = { id = "price-captured-1", priority = 1, amount = { type = "credits", amount = 100 } },
+					description = {
+						gearId = "captured-gear-1",
+						id = weapons.shivs,
+						type = "weapon",
+						rotation = "day_1/24",
+						properties = {},
+						overrides = { rarity = 1, traits = {}, perks = {} },
+					},
+				},
+			},
+			public = {},
+		}
+	)
 	local creation = Creation.new(game_require, new_id)
 	local stores = Stores.new(game_require, new_id, function()
 		return now
@@ -603,6 +636,52 @@ describe("offline stores", function()
 			Router.validate_state(data, store.state, creation) and served_gear(gear_id),
 			"past-rotation gear refused"
 		)
+	end)
+
+	-- A captured operative keeps its captured credits store until the captured rotation ends, then gets a
+	-- generated one. Served as captured, the ended store kept the vendor refetching every frame
+	-- (vendor_view_base.lua:633-643), so its offers never showed.
+	it("generates a captured operative's credits store once the captured rotation has ended", function()
+		local saved_now = now
+		local captured_path = store_path("credits_store_veteran", veteran_id, true)
+		now = captured_end - 1
+		local kept = request(captured_path)
+		assert.is_true(
+			kept and kept.personal[1].offerId == "captured-1" and tonumber(kept.currentRotationEnd) == captured_end,
+			"captured store not served within its rotation"
+		)
+		now = captured_end
+		local rotated = request(captured_path)
+		assert.is_true(
+			rotated
+				and #rotated.personal == 25
+				and rotated.catalog.id ~= "catalog-captured"
+				and tonumber(rotated.currentRotationEnd) == captured_end + hour,
+			"ended captured store not replaced by a generated one"
+		)
+		local cheapest = rotated.personal[1]
+		for _, offer in ipairs(rotated.personal) do
+			if offer.price.amount.amount < cheapest.price.amount.amount then
+				cheapest = offer
+			end
+		end
+		local amount = balance()
+		local result =
+			buy("credits_store_veteran", veteran_id, { offerId = cheapest.offerId, catalogId = rotated.catalog.id })
+		local gear_id = cheapest.description.gearId
+		assert.is_true(
+			result
+				and served_gear(gear_id)
+				and served_gear(gear_id).characterId == veteran_id
+				and balance() == amount - cheapest.price.amount.amount,
+			"generated offer of a captured operative not sold"
+		)
+		assert.is_true(
+			not buy("credits_store_veteran", veteran_id, { offerId = "captured-1", catalogId = "catalog-captured" })
+				and denied_with("catalog mismatch"),
+			"offer of an ended captured store sold"
+		)
+		now = saved_now
 	end)
 
 	-- Level 30: gadgets join, rarity 2 and 3 weapons carry catalogue perks and blessings that fit.

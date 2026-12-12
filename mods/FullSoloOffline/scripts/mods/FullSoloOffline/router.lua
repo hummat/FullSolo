@@ -3352,14 +3352,15 @@ function Router.new(
 		end
 		return 1
 	end
-	-- A created operative's stores (stores.lua): its generated credits or marks store, and the armoury of
-	-- the first captured operative of its archetype re-priced for its level. Nil and a reason without ids.
+	-- An operative's generated stores (stores.lua): its credits or marks store (generated_currency says
+	-- when), and a created operative's armoury, the first captured operative's of its archetype re-priced
+	-- for its level. Nil and a reason without ids.
 	local function generated_store(id, currency)
 		if not stores then
 			return nil, "stores unavailable"
 		end
 		local generate = currency == "marks" and stores.marks_store or stores.credits_store
-		return generate(data.master_items_download, created(id), operative_level(id))
+		return generate(data.master_items_download, operative(id), operative_level(id))
 	end
 	local function created_armoury(id)
 		if not stores then
@@ -3375,9 +3376,9 @@ function Router.new(
 		end
 		return nil, "uncaptured store"
 	end
-	-- The generated store a created operative's personal storefront name stands for: "credits" or "marks".
+	-- The generated store an operative's personal storefront name stands for: "credits" or "marks".
 	local function personal_store(id, name)
-		local archetype = created(id).archetype
+		local archetype = operative(id).archetype
 		if name == "credits_store_" .. archetype then
 			return "credits"
 		end
@@ -3385,12 +3386,29 @@ function Router.new(
 			return "marks"
 		end
 	end
+	-- The currency of an operative's generated personal store, or nil when that store is not generated.
+	-- A created operative's stores are always generated. A captured operative keeps its captured store
+	-- until currentRotationEnd passes on the client's clock, then gets generated ones, since online the
+	-- offers rotate and vendor_view_base.lua:633-643 refetches every frame once the end has passed.
+	local function generated_currency(id, name)
+		local currency = personal_store(id, name)
+		if created(id) or not currency then
+			return currency
+		end
+		local captured_store = data["storefront_" .. name .. "." .. id]
+		local ending = type(captured_store) == "table" and tonumber(captured_store.currentRotationEnd)
+		local now = stores and stores.now()
+		if ending and now and ending <= now then
+			return currency
+		end
+	end
 	-- store.lua:185-206 GET /store/storefront/<name>?accountId&characterId[&personal=true]: the credits
 	-- store (store.lua:60-62) and Melk's marks store (store.lua:120-146) with personal=true, the armoury
-	-- without (store.lua:32-34). Cosmetics stores are cosmetics_storefront's.
-	local function created_storefront(id, name, path)
+	-- without (store.lua:32-34). Cosmetics stores are cosmetics_storefront's. Captured operatives reach
+	-- this for generated personal stores only.
+	local function generated_storefront(id, name, path)
 		local currency = personal_store(id, name)
-		if not currency and name ~= "credits_store_bespoke_weapons_" .. created(id).archetype then
+		if not currency and name ~= "credits_store_bespoke_weapons_" .. operative(id).archetype then
 			return nil, "created operative"
 		end
 		local self_href = "/store/storefront/"
@@ -3676,8 +3694,8 @@ function Router.new(
 			return nil, "store not sold locally"
 		end
 		local offer
-		if created(id) then
-			local currency = personal_store(id, name)
+		local currency = generated_currency(id, name)
+		if created(id) or currency then
 			if not currency then
 				return nil, "store not sold locally"
 			end
@@ -3724,7 +3742,7 @@ function Router.new(
 			return nil, "already purchased"
 		end
 		local gear_id = description.gearId
-		if gear[gear_id] or (state.gear_added and state.gear_added[gear_id]) or created(id) and taken(gear_id) then
+		if gear[gear_id] or (state.gear_added and state.gear_added[gear_id]) or currency and taken(gear_id) then
 			return nil, "gear exists"
 		end
 		local charge, problem = debit(body, price)
@@ -5782,12 +5800,12 @@ function Router.new(
 			log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 			return Promise.resolved({ status = 200, body = body })
 		end
-		if owner and created(owner) then
-			local store_name = path:match("^/store/storefront/([%w_]+)%?")
+		local store_name = owner and path:match("^/store/storefront/([%w_]+)%?")
+		if owner and (created(owner) or store_name and operative(owner) and generated_currency(owner, store_name)) then
 			local response, problem
 			if store_name then
 				local body
-				body, problem = created_storefront(owner, store_name, path)
+				body, problem = generated_storefront(owner, store_name, path)
 				response = body and { status = 200, body = body }
 			else
 				response = not path:find("?", 1, true) and created_route(owner, path)

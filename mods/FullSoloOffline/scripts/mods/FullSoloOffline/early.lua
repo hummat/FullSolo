@@ -1069,18 +1069,24 @@ log("HOOK MultiplayerSessionManager.party_immaterium_hot_join_hub_server install
 -- report all players ready (mechanism_manager.lua:307) and hand the main menu the mechanism's
 -- transitions (:277-297) until one yields a state. SoloPlay's mission launches return from its own
 -- StateMainMenu.update hook before this stock code runs (SoloPlay.lua:281-326).
--- MechanismLeftSession also searches after leaving a mission (mechanism_left_session.lua:96-111). A
--- mechanism change from inside its wanted_transition would delete it mid-call (mechanism_manager.lua:
--- 142-156,282), so it keeps the original path, which leaves to the main menu (hook above). Once it has
--- returned its last transition it stays current but is done (e46b8926c mechanism_left_session.lua:
--- 58-66; mechanism_manager.lua:412-414), and the main menu's Play may start the hub.
-local find_available_session = SessionManager.find_available_session
+-- MechanismLeftSession searches for a session once the old one is gone (mechanism_left_session.lua:79-111):
+-- after the training grounds (leave_to_hub, mechanism_onboarding.lua:141-142) and after Leave mission. Online
+-- that joins the hub. Offline there is no session left for the hot-join hook above to leave, so StateLoading
+-- would wait as stranded forever (state_loading.lua:177-188). Return the main menu as the mechanism's own
+-- timeout does (:69-76) and press Play there. A mechanism change from inside its wanted_transition would
+-- delete it mid-call (mechanism_manager.lua:142-156,282), so the hub starts from the main menu. Once it has
+-- returned its last transition it stays current but is done (e46b8926c mechanism_left_session.lua:58-66;
+-- mechanism_manager.lua:412-414), and the main menu's Play may start the hub.
+local StateExitToMainMenu = require("scripts/game_states/game/state_exit_to_main_menu")
 local poll_available_session = SessionManager.poll_available_session
 local local_hub_pending = false
 SessionManager.find_available_session = function(self)
 	local mechanism = Managers.mechanism
 	if mechanism:mechanism_name() == "left_session" and not mechanism:current_mechanism()._left_session_done then
-		return find_available_session(self)
+		log("EXIT no hub offline after leaving a session; leaving to the main menu state=" .. select(1, caller_state()))
+		press_play_after_exit()
+		return_to_hub = true
+		return StateExitToMainMenu, {}
 	end
 	log("HUB starting the Mourningstar locally state=" .. select(1, caller_state()))
 	return_to_hub = false

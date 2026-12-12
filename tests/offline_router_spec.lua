@@ -2569,6 +2569,7 @@ describe("offline router", function()
 	local session_class
 	local play_presses
 	local main_menu_view_class
+	local exit_to_main_menu_state
 	local completed
 	local game_mode_class
 	local wallet_invalidations
@@ -2657,6 +2658,9 @@ describe("offline router", function()
 		play_presses = 0
 		main_menu_view_class = { _update_play_button_state = function() end }
 		package.loaded["scripts/ui/views/main_menu_view/main_menu_view"] = main_menu_view_class
+		-- game_states/game/state_exit_to_main_menu.lua: the state a left session's timeout returns.
+		exit_to_main_menu_state = {}
+		package.loaded["scripts/game_states/game/state_exit_to_main_menu"] = exit_to_main_menu_state
 		package.loaded["scripts/foundation/utilities/promise"] = Promise
 		package.loaded["scripts/foundation/managers/backend/backend_manager"] = backend_class
 		package.loaded["scripts/managers/data_service/services/account_service"] = account_class
@@ -2937,9 +2941,10 @@ describe("offline router", function()
 		assert.is_true(play_presses == 1, "Play not pressed exactly once after the mission exit")
 	end)
 
-	-- Play after the exit starts the local hub; the left-session mechanism's own search keeps the original
-	-- (mechanism_left_session.lua:58-66,96-111; mechanism_manager.lua:158,239,277,307,412).
-	it("starts the local hub on Play after a mission exit", function()
+	-- Play after the exit starts the local hub. A left session's search (after the training grounds or Leave
+	-- mission) has no session left to leave, so it goes to the main menu as its timeout does and presses Play
+	-- there (mechanism_left_session.lua:58-111; state_loading.lua:177-188; mechanism_manager.lua:158,239,277,307,412).
+	it("starts the local hub on Play after a mission exit and leaves a left session to the main menu", function()
 		local left_session = { _left_session_done = true }
 		local changed_to
 		Managers.mechanism = { -- luacheck: ignore 122
@@ -2967,11 +2972,31 @@ describe("offline router", function()
 			"Play after a mission searched online instead of the local hub"
 		)
 		changed_to, left_session._left_session_done = nil, false
-		session_class.find_available_session(hub_session)
+		local next_state, context = session_class.find_available_session(hub_session)
 		assert.is_true(
-			changed_to == nil and online_searches == 1,
-			"a searching left session changed mechanism mid-transition"
+			next_state == exit_to_main_menu_state
+				and type(context) == "table"
+				and changed_to == nil
+				and online_searches == 0,
+			"a left session's search stayed on the loading screen, searched online or changed mechanism mid-transition"
 		)
+		local play_button = {
+			content = {
+				visible = true,
+				hotspot = {
+					disabled = false,
+					pressed_callback = function()
+						play_presses = play_presses + 1
+					end,
+				},
+			},
+		}
+		local presses = play_presses
+		main_menu_view_class._update_play_button_state({
+			_widgets_by_name = { play_button = play_button },
+			_is_main_menu_on_top = true,
+		})
+		assert.is_true(play_presses == presses + 1, "the main menu did not press Play for the Mourningstar")
 		Managers.mechanism = nil -- luacheck: ignore 122
 		assert.is_true(original_calls == 0, "early hooks called original transport")
 	end)

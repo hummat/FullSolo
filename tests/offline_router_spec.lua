@@ -1772,11 +1772,14 @@ describe("offline router", function()
 					companion_name_limits = { max_length = 15 },
 					requires_dlc = "adamant",
 				},
+				-- cryptic_archetype.lua:27 breed, :45 requires_dlc, :96-101 name_limits (7c172513).
+				cryptic = { breed = "cryptic", name_limits = { max_length = 18 }, requires_dlc = "cryptic" },
 			},
 			["scripts/settings/weapon_unlock/weapon_unlock_settings"] = {
 				veteran = { { "melee", "ranged" } },
 				broker = { { "melee", "ranged" } },
 				adamant = { { "melee", "ranged" } },
+				cryptic = { { "melee", "ranged" } },
 			},
 			["scripts/settings/equipment/weapon_templates/weapon_templates"] = {
 				melee_template = { base_stats = { a = {}, b = {}, c = {}, d = {} } },
@@ -1784,11 +1787,14 @@ describe("offline router", function()
 			},
 		}
 		issued = {}
+		-- The game's ownership check (early.lua owns_dlc) owns adamant and cryptic, not broker.
 		creation = Creation.new(function(path)
 			return assert(game_tables[path], path)
 		end, function()
 			issued[#issued + 1] = string.format("00000000-0000-0000-0000-%012x", 0x100 + #issued)
 			return issued[#issued]
+		end, function(dlc_id)
+			return dlc_id == "adamant" or dlc_id == "cryptic"
 		end)
 		add_tracks(creating_data, creating_manifest)
 		creating_store = mock_store(true, creating_data, creation)
@@ -1848,7 +1854,7 @@ describe("offline router", function()
 	end)
 
 	local created_id
-	-- Refusals commit nothing: unowned or unknown items, wrong slots or breeds, uncaptured DLC archetypes.
+	-- Refusals commit nothing: unowned or unknown items, wrong slots or breeds, unowned DLC archetypes.
 	it("commits nothing on refused creations", function()
 		for message, changes in pairs({
 			["unowned item"] = { inventory = { slot_body_tattoo = { id = "tattoo" } } },
@@ -1856,9 +1862,21 @@ describe("offline router", function()
 			["item in a foreign slot"] = { inventory = { slot_insignia = { id = "face" } } },
 			["item of another breed"] = { inventory = { slot_body_face = { id = "ogryn_face" } } },
 			["requested weapon"] = { inventory = { slot_primary = { id = "melee" } } },
-			["uncaptured DLC archetype"] = { archetype = "broker" },
+			["unowned DLC archetype"] = { archetype = "broker" },
 			["overlong name"] = { name = "Abcdefg" },
-			["cryptic voice effects"] = { voice_effects = {} },
+			["voice effects on a veteran"] = {
+				voice_effects = { vox_effect_01 = 1, vox_effect_02 = 2, vox_effect_03 = 3 },
+			},
+			["voice effect out of range"] = {
+				archetype = "cryptic",
+				breed = "cryptic",
+				voice_effects = { vox_effect_01 = 1, vox_effect_02 = 2, vox_effect_03 = 101 },
+			},
+			["unknown voice effect"] = {
+				archetype = "cryptic",
+				breed = "cryptic",
+				voice_effects = { vox_effect_01 = 1, vox_effect_02 = 2, vox_effect_03 = 3, vox_effect_04 = 4 },
+			},
 			["companion on a non-companion archetype"] = { companion = { name = "Rex" } },
 			["empty companion name"] = { archetype = "adamant", companion = { name = "" } },
 			["overlong companion name"] = { archetype = "adamant", companion = { name = string.rep("a", 16) } },
@@ -1878,6 +1896,42 @@ describe("offline router", function()
 				and made_character.vocation == nil
 				and made_character.companion == nil,
 			"creation response malformed"
+		)
+	end)
+
+	-- A Skitarii keeps the voice effects the creator sent; the saved entry passes the save's check.
+	it("keeps a cryptic operative's voice effects", function()
+		local effects = { vox_effect_01 = 0, vox_effect_02 = 37.5, vox_effect_03 = 100 }
+		local entry = assert(creation.build({
+			archetype = "cryptic",
+			name = "Skit",
+			gender = "male",
+			selected_voice = "voice",
+			character_height = 1,
+			breed = "cryptic",
+			lore = { backstory = { origin = "o" } },
+			inventory = {},
+			voice_effects = effects,
+		}, {
+			catalogue = creating_data.master_items_download,
+			template = {},
+			owned = function()
+				return false
+			end,
+			taken = function()
+				return false
+			end,
+		}))
+		local kept = entry.character.voice_effects
+		assert.is_true(
+			kept ~= effects and kept.vox_effect_01 == 0 and kept.vox_effect_02 == 37.5 and kept.vox_effect_03 == 100,
+			"voice effects not kept"
+		)
+		assert.is_true(Creation.check(entry.character.id, entry, creating_data.master_items_download), "entry refused")
+		entry.character.archetype = "veteran"
+		assert.is_false(
+			Creation.check(entry.character.id, entry, creating_data.master_items_download),
+			"voice effects accepted on a veteran"
 		)
 	end)
 
@@ -2267,6 +2321,179 @@ describe("offline router", function()
 	it("caps creation at characterSlots", function()
 		creating_data.account.characterSlots = 3
 		rejected(create(creating), "creation beyond characterSlots accepted")
+	end)
+
+	local delete_operative
+	local listed_ids
+	-- The main menu's deletion (characters.lua:163-169): a created operative leaves the save with its gear.
+	it("deletes a created operative with its gear", function()
+		delete_operative = function(target, id)
+			return target:title_request(character_path .. id, { method = "DELETE" })
+		end
+		listed_ids = function(target)
+			local ids = {}
+			for _, entry in ipairs(target:title_request("/fixture/characters").value.body.characters) do
+				ids[entry.id] = entry
+			end
+			return ids
+		end
+		local arbites_gear = listed_ids(creating)[arbites_id].inventory
+		local deleted = delete_operative(creating, arbites_id)
+		assert.is_true(
+			deleted.state == "fulfilled" and deleted.value.status == 200,
+			"created operative's deletion refused"
+		)
+		assert.is_true(has_log("DELETE operative index=4 saved state=StateTitle"), "deletion not logged")
+		local ids = listed_ids(creating)
+		assert.is_true(
+			not ids[arbites_id] and ids[created_id] ~= nil and ids[other_id] ~= nil,
+			"deleted operative still listed"
+		)
+		local page = {}
+		for _, entry in ipairs(creating:title_request(next_page).value.body._embedded.items) do
+			page[entry.uuid] = true
+		end
+		for slot, uuid in pairs(arbites_gear) do
+			assert.is_true(not page[uuid], "deleted operative's gear still served: " .. slot)
+		end
+		assert.is_true(
+			creating_store.state.created[arbites_id] == nil
+				and Router.validate_state(creating_data, creating_store.state, creation),
+			"save after deleting a created operative refused on reload"
+		)
+	end)
+
+	-- A captured operative joins `deleted`: every answer leaves it out, requests naming it are denied, its
+	-- slot is free and the selection falls back to the first listed operative.
+	it("hides a deleted captured operative everywhere and frees its slot", function()
+		local other_path = character_path .. other_id
+		assert.is_true(creating.select_character(nil, other_id).state == "fulfilled", "selection refused")
+		assert.is_true(creating_store.state.campaigns[other_id] ~= nil, "fixture lacks saved progress")
+		-- A saved delta on the operative's own gear (a removed skin) goes with it.
+		creating_store.state.weapon_skins = { ["gear-4"] = "" }
+		rejected(create(creating), "creation accepted without a free slot")
+		local deleted = delete_operative(creating, other_id)
+		assert.is_true(
+			deleted.state == "fulfilled" and deleted.value.status == 200,
+			"captured operative's deletion refused"
+		)
+		local state = creating_store.state
+		assert.is_true(
+			state.deleted[other_id] == true
+				and state.campaigns[other_id] == nil
+				and state.selected_character == nil
+				and state.weapon_skins == nil,
+			"deletion did not drop the operative's saved entries"
+		)
+		assert.is_true(not listed_ids(creating)[other_id], "deleted captured operative still listed")
+		for _, entry in ipairs(creating:title_request("/fixture/progression").value.body.progressionInfo) do
+			assert.is_true(entry.id ~= other_id, "deleted operative's progression served")
+		end
+		assert.is_true(
+			creating:title_request("/fixture/account_core").value.body.data[1].value.selected_character == character_id,
+			"selection did not fall back to the first listed operative"
+		)
+		local page = {}
+		for _, entry in ipairs(creating:title_request(next_page).value.body._embedded.items) do
+			page[entry.uuid] = true
+		end
+		assert.is_true(
+			not page["gear-4"] and page["gear-5"],
+			"deleted operative's own gear served or account gear lost"
+		)
+		for _, path in ipairs({
+			other_path .. "/access",
+			storefront_path("credits_store_zealot", other_id),
+			other_path .. "/narrative",
+			other_path .. "/difficulty",
+			other_path .. "?includeInventoryDetails=true&includeProgressionDetails=true",
+			other_path .. "/contracts/current?createIfMissing=false",
+		}) do
+			rejected(creating:title_request(path), "request naming a deleted operative served: " .. path)
+		end
+		rejected(put(creating, other_path .. "/data/vocation", { data = { talents = "x" } }), "deleted talents saved")
+		rejected(creating.select_character(nil, other_id), "deleted operative selected")
+		rejected(
+			creating:title_request(
+				other_path .. "/campaigns/player-journey/skip",
+				{ method = "POST", body = { player_journey_option_popup = true } }
+			),
+			"deleted operative's journey skipped"
+		)
+		rejected(delete_operative(creating, other_id), "deleted operative deleted again")
+		local made = create(creating)
+		assert.is_true(made.state == "fulfilled", "freed slot not available for creation")
+		assert.is_true(
+			Router.validate_state(creating_data, creating_store.state, creation),
+			"save after deleting a captured operative refused on reload"
+		)
+		local restarted_store = mock_store(true, creating_data, creation)
+		restarted_store.state = Router.copy(creating_store.state)
+		local restarted =
+			Router.new(creating_data, creating_manifest, Promise, log, caller_state, restarted_store, creation)
+		assert(restarted)
+		assert.is_true(not listed_ids(restarted)[other_id], "deleted operative listed after a restart")
+		-- A created operative's template insignia has no characterId; while another operative wears it the
+		-- created operative's deletion is refused.
+		local insignia = listed[3].inventory.slot_insignia
+		assert.is_true(
+			put(
+				restarted,
+				character_path .. character_id .. "/inventory/",
+				{ { instanceId = insignia, slotId = "slot_insignia" } }
+			).state == "fulfilled",
+			"template insignia not equipped"
+		)
+		rejected(delete_operative(restarted, created_id), "deletion taking another operative's worn gear accepted")
+		assert.is_true(
+			has_log(
+				"REQUEST DELETE /data/<id>/characters/<id> denied (gear equipped by another operative) state=StateTitle"
+			),
+			"worn gear refusal not logged"
+		)
+		-- With the dataset's selected operative deleted too, the selection falls back to the first listed one.
+		assert.is_true(delete_operative(restarted, character_id).state == "fulfilled", "second deletion refused")
+		assert.is_true(
+			restarted:title_request("/fixture/account_core").value.body.data[1].value.selected_character == created_id,
+			"selection did not fall back past deleted captured operatives"
+		)
+		for _, entry in ipairs(restarted:title_request("/fixture/progression").value.body.progressionInfo) do
+			assert.is_true(entry.id ~= character_id, "deleted operative's captured progression served")
+		end
+	end)
+
+	-- Unknown, foreign or non-operative ids are denied and change nothing; tampered deletions are refused.
+	it("denies deleting unknown operatives and refuses tampered deletions", function()
+		local before = creating_store.generation
+		rejected(delete_operative(creating, foreign_id), "foreign operative deleted")
+		rejected(delete_operative(creating, account_id), "account deleted as an operative")
+		rejected(
+			creating:title_request(character_path .. character_id .. "/x", { method = "DELETE" }),
+			"operative subpath deleted"
+		)
+		assert.is_true(creating_store.generation == before, "denied deletion committed")
+		assert.is_true(listed_ids(creating)[character_id] ~= nil, "denied deletion hid an operative")
+		for message, change in pairs({
+			["foreign id"] = function(state)
+				state.deleted[foreign_id] = true
+			end,
+			["created id"] = function(state)
+				state.deleted[created_id] = true
+			end,
+			["non-true value"] = function(state)
+				state.deleted[other_id] = 1
+			end,
+			["deleted selection"] = function(state)
+				state.selected_character = other_id
+			end,
+		}) do
+			local tampered_state = Router.copy(creating_store.state)
+			change(tampered_state)
+			assert.is_true(
+				not Router.validate_state(creating_data, tampered_state, creation),
+				"tampered deletion accepted: " .. message
+			)
+		end
 	end)
 
 	-- Without a new operative, creation goes on without template cosmetics.

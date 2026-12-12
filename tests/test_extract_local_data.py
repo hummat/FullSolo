@@ -9,8 +9,9 @@ from pathlib import Path
 
 import extract_local_data as extractor
 
-ACCOUNT_PATH = "/data/00000000-0000-0000-0000-000000000000/account"
-CHARACTERS_PATH = "/data/00000000-0000-0000-0000-000000000000/characters/"
+ACCOUNT = "00000000-0000-0000-0000-000000000000"
+ACCOUNT_PATH = f"/data/{ACCOUNT}/account"
+CHARACTERS_PATH = f"/data/{ACCOUNT}/characters/"
 FIRST = "11111111-1111-1111-1111-111111111111"
 SECOND = "2222aaaa-2222-2222-2222-222222222222"
 
@@ -105,9 +106,41 @@ class ExtractorBoundary(unittest.TestCase):
     def extract_records(self, *lines: str) -> tuple[Path, dict]:
         capture = self.outside / "capture.jsonl"
         capture.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with capture.open("a", encoding="utf-8") as output:
+            output.write(
+                json.dumps(
+                    {
+                        "seq": 0,
+                        "kind": "promise",
+                        "label": "BackendManager.authenticate",
+                        "data": {"ok": True, "value": {"sub": ACCOUNT}},
+                    }
+                )
+                + "\n"
+            )
         extractor.extract(capture, self.local / "out")
         manifest = next((self.local / "out").glob("*/manifest.json"))
-        return manifest.parent, json.loads(manifest.read_text())["files"]
+        files = json.loads(manifest.read_text())["files"]
+        del files["authentication.json"]
+        return manifest.parent, files
+
+    def test_extracts_only_the_signed_in_accounts_roster(self):
+        roster = {"characters": [{"id": FIRST}]}
+        folder, files = self.extract_records(
+            http_record(1, CHARACTERS_PATH.rstrip("/"), roster),
+            http_record(2, f"/data/{FIRST}/characters", {"characters": [{"id": SECOND}]}),
+            http_record(3, f"/data/{FIRST}/characters/{SECOND}/wallets", {"wallets": []}),
+        )
+        self.assertEqual(set(files), {"characters.json"})
+        self.assertEqual(json.loads((folder / "characters.json").read_text()), roster)
+
+    def test_refuses_a_roster_without_account_identity(self):
+        capture = self.outside / "capture.jsonl"
+        capture.write_text(http_record(1, CHARACTERS_PATH.rstrip("/"), {"characters": []}) + "\n")
+        destination = self.local / "out"
+        with self.assertRaisesRegex(ValueError, "signed-in account"):
+            extractor.extract(capture, destination)
+        self.assertFalse(destination.exists())
 
     def test_keys_each_operative_narrative_by_character_path(self):
         first_path = CHARACTERS_PATH + FIRST + "/data/narrative"
@@ -125,7 +158,7 @@ class ExtractorBoundary(unittest.TestCase):
             self.assertEqual(json.loads((folder / name).read_text()), {"data": body})
 
     def test_keys_storefront_by_character_id_query(self):
-        path = f"/store/storefront/marks_store_veteran?accountId={FIRST}&characterId={SECOND.upper()}&personal=true"
+        path = f"/store/storefront/marks_store_veteran?accountId={ACCOUNT}&characterId={SECOND.upper()}&personal=true"
         folder, files = self.extract_records(http_record(1, path, {"public_filtered": []}))
         name = f"storefront_marks_store_veteran.{SECOND}.json"
         self.assertEqual(list(files), [name])

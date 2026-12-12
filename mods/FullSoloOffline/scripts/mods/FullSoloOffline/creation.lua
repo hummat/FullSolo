@@ -22,8 +22,9 @@ local UUID = string.rep("%x", 8)
 -- (profile_utils.lua:650-707). companion is the adamant default profile's { name }
 -- (character_create.lua:100-105); the server stored it as { name, serial_number }, but serial_number is
 -- server-only and no client code reads it (profile_utils.lua:102,676,723 read companion.name), so
--- FullSolo stores the name alone. cryptic voice_effects (character_create.lua:106-112) are refused: the
--- record lacks them, so what the server stores for them is unknown.
+-- FullSolo stores the name alone. cryptic voice_effects { vox_effect_01..03 = 0..100 } (character_create.lua:
+-- 103-109,825-833 at 7c172513) are kept as sent: no online record holds them, but the client reads them back
+-- unchanged from the character (profile_utils.lua:102,681; dialogue_extension.lua:187,313-316).
 -- Darktide 53cc427f (1.14.1) adds two fields, because _generate_backend_profile copies the creator's whole
 -- profile (character_create.lua:1449-1492 at 53cc427f): body_build, which set_archetype draws from the
 -- archetype's body_builds (:512-523,894-899,915-927) and character_to_profile reads back
@@ -45,6 +46,7 @@ local REQUEST_FIELDS = {
 	companion = "table",
 	body_build = "string",
 	runtime_talents = "table",
+	voice_effects = "table",
 }
 local REQUIRED = { "archetype", "name", "gender", "selected_voice", "character_height", "breed", "lore", "inventory" }
 -- The character entry as GET /characters serves a new operative, minus server-only fields the client
@@ -61,10 +63,16 @@ local CHARACTER_FIELDS = {
 	inventory = "table",
 	companion = "table",
 	body_build = "string",
+	voice_effects = "table",
 }
--- Only an operative of a companion archetype has a companion; operatives created before 1.14.1 have no
--- body_build, which the client reads as standard (player_character_body.lua:96).
-local OPTIONAL_FIELDS = { companion = true, body_build = true }
+-- Only an operative of a companion archetype has a companion, and only a cryptic one voice effects;
+-- operatives created before 1.14.1 have no body_build, which the client reads as standard
+-- (player_character_body.lua:96).
+local OPTIONAL_FIELDS = { companion = true, body_build = true, voice_effects = true }
+-- The creator gives voice effects to cryptic alone (DEFAULT_PROFILE_DATA_BY_ARCHETYPE, character_create.lua:97-110);
+-- the three sliders range over 0..100 (voice_effects_cryptic.lua:3-27).
+local VOICE_EFFECT_ARCHETYPES = { cryptic = true }
+local VOICE_EFFECTS = { "vox_effect_01", "vox_effect_02", "vox_effect_03" }
 -- Starter weapons hold these slots; the server fills them, the client never sends them.
 local WEAPON_SLOTS = { "slot_primary", "slot_secondary" }
 -- Starter overrides as the record shows them for both broker starters.
@@ -132,6 +140,27 @@ local function valid_companion(companion)
 		end
 	end
 	return type(companion.name) == "string"
+end
+
+-- voice_effects = { vox_effect_01, vox_effect_02, vox_effect_03 }, each a number in 0..100, nothing else.
+local function valid_voice_effects(effects)
+	if type(effects) ~= "table" then
+		return false
+	end
+	local count = 0
+	for _ in pairs(effects) do
+		count = count + 1
+	end
+	if count ~= #VOICE_EFFECTS then
+		return false
+	end
+	for _, name in ipairs(VOICE_EFFECTS) do
+		local value = effects[name]
+		if type(value) ~= "number" or not (value >= 0 and value <= 100) then
+			return false
+		end
+	end
+	return true
 end
 
 local function copy(value)
@@ -267,6 +296,12 @@ function Creation.check(id, entry, catalogue)
 	if character.companion and not valid_companion(character.companion) then
 		return false, "character wrong-companion"
 	end
+	if
+		character.voice_effects ~= nil
+		and not (VOICE_EFFECT_ARCHETYPES[character.archetype] and valid_voice_effects(character.voice_effects))
+	then
+		return false, "character wrong-voice-effects"
+	end
 	for uuid, item in pairs(gear) do
 		if type(uuid) ~= "string" or not uuid:match("^" .. UUID .. "$") then
 			return false, "gear wrong-id"
@@ -295,8 +330,9 @@ function Creation.check(id, entry, catalogue)
 end
 
 -- require: the game's require. new_id: returns a fresh UUID string (early.lua passes Application.guid,
--- which the client itself uses for newCharacter.id).
-function Creation.new(require, new_id)
+-- which the client itself uses for newCharacter.id). owns_dlc(dlc_id): whether the account owns a DLC,
+-- as the game's class selection decides it (early.lua); without it every DLC archetype is refused.
+function Creation.new(require, new_id, owns_dlc)
 	local creation = { check = Creation.check, decode_name = Creation.decode_name }
 
 	-- Settings of one archetype, or nil and a reason. archetypes.lua:6-21 keys archetypes by name;
@@ -407,7 +443,7 @@ function Creation.new(require, new_id)
 
 	-- Builds { character, gear } from newCharacter, or returns nil and a reason without ids.
 	-- context: catalogue (master_items_download), template (slot -> master id of the creation
-	-- template's inventory), owned(master_id), owned_archetype(name), taken(uuid).
+	-- template's inventory), owned(master_id), taken(uuid).
 	function creation.build(request, context)
 		for field, value in pairs(request) do
 			if not REQUEST_FIELDS[field] then
@@ -426,10 +462,9 @@ function Creation.new(require, new_id)
 		if not rules then
 			return nil, problem
 		end
-		-- FullSolo's rule: a DLC archetype (dlc_utils.lua:51-61) only when the capture holds an
-		-- operative of it, which shows the account owns it.
-		if rules.requires_dlc ~= nil and not context.owned_archetype(request.archetype) then
-			return nil, "archetype ownership not captured"
+		-- A DLC archetype (dlc_utils.lua:50-75) only when the game's own ownership check owns its DLC.
+		if rules.requires_dlc ~= nil and not (owns_dlc and owns_dlc(rules.requires_dlc)) then
+			return nil, "archetype not owned"
 		end
 		if request.breed ~= rules.breed then
 			return nil, "breed mismatch"
@@ -452,6 +487,13 @@ function Creation.new(require, new_id)
 			if length == 0 or length > rules.max_companion_name_length then
 				return nil, "companion name not permitted"
 			end
+		end
+		local voice_effects = request.voice_effects
+		if
+			voice_effects ~= nil
+			and not (VOICE_EFFECT_ARCHETYPES[request.archetype] and valid_voice_effects(voice_effects))
+		then
+			return nil, "voice effects not permitted"
 		end
 		local height = request.character_height
 		if height ~= height or height <= 0 or height == math.huge then
@@ -477,6 +519,7 @@ function Creation.new(require, new_id)
 			inventory = {},
 			companion = companion and { name = companion.name },
 			body_build = request.body_build,
+			voice_effects = copy(voice_effects),
 		}
 		local gear, used = {}, { [id] = true }
 		local function add(slot, master_id, overrides)

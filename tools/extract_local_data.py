@@ -13,6 +13,7 @@ from urllib.parse import SplitResult, parse_qs, urlsplit
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCAL = REPOSITORY / "local"
 UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+ACCOUNT_SEGMENT = re.compile(rf"/(?:v2/)?data/({UUID.pattern})(?:/|$)")
 CHARACTER_SEGMENT = re.compile(r"/characters/(" + UUID.pattern + r")(?:/|$)")
 STOREFRONT = re.compile(r"/store/storefront/([A-Za-z0-9_]+)")
 HTTP_ENTRIES = {
@@ -91,6 +92,18 @@ def character_id(url: SplitResult) -> str | None:
     query = parse_qs(url.query).get("characterId", [])
     if len(query) == 1 and UUID.fullmatch(query[0]):
         return query[0].lower()
+    return None
+
+
+def request_account(path: str) -> str | None:
+    """The owner named in an account-scoped backend request."""
+    url = urlsplit(path)
+    if match := ACCOUNT_SEGMENT.match(url.path):
+        return match.group(1).lower()
+    if STOREFRONT.fullmatch(url.path):
+        values = parse_qs(url.query).get("accountId", [])
+        if len(values) == 1 and UUID.fullmatch(values[0]):
+            return values[0].lower()
     return None
 
 
@@ -190,8 +203,8 @@ def local_path(path: Path) -> Path:
 def extract(capture: Path, out: Path) -> None:
     out = local_path(out)
     digest = hashlib.sha256()
-    selected = {}
-    game_version = None
+    by_owner = {}
+    signed_in = set()
     records = 0
     with capture.open("rb") as source:
         for line in source:
@@ -202,9 +215,15 @@ def extract(capture: Path, out: Path) -> None:
             if chosen is None:
                 continue
             entry, key, value = chosen
-            previous = selected.get(entry)
+            owner = request_account(record["path"]) if record["kind"] == "http" else None
+            if entry == "authentication":
+                subject = value.get("sub") if isinstance(value, dict) else None
+                if not isinstance(subject, str) or not UUID.fullmatch(subject):
+                    raise ValueError("the capture has no valid sign-in account")
+                signed_in.add(subject.lower())
+            previous = by_owner.get((entry, owner))
             if previous is None or record["seq"] > previous["seq"]:
-                selected[entry] = {
+                by_owner[entry, owner] = {
                     "seq": record["seq"],
                     "kind": record["kind"],
                     "label": record["label"],
@@ -215,14 +234,22 @@ def extract(capture: Path, out: Path) -> None:
                     # BackendManager.update resolves value directly (backend_manager.lua:110-113).
                     # Consumers read status/body; latency is exposed too. Never export headers.
                     response = record["data"]["value"]
-                    selected[entry]["envelope"] = {
+                    by_owner[entry, owner]["envelope"] = {
                         field: response[field] for field in ("status", "response_time") if field in response
                     }
-                    selected[entry]["request_path"] = record["path"]
-                if entry == "version_status":
-                    game_version = parse_qs(urlsplit(record["path"]).query).get("gameVersion", [None])[0]
-    if not selected:
+                    by_owner[entry, owner]["request_path"] = record["path"]
+    if not by_owner:
         raise ValueError("capture contains no selected successful records")
+    # Record mode omits promise results, so use its account GET. Backend calls can request another
+    # account's operative as well (characters.lua:147-150).
+    accounts = signed_in or {owner for entry, owner in by_owner if entry == "account" and owner}
+    if len(accounts) != 1:
+        raise ValueError("the capture does not identify a single signed-in account")
+    (account,) = accounts
+    selected = {entry: value for (entry, owner), value in by_owner.items() if owner is None}
+    selected.update((entry, value) for (entry, owner), value in by_owner.items() if owner == account)
+    status = selected.get("version_status")
+    game_version = parse_qs(urlsplit(status["request_path"]).query).get("gameVersion", [None])[0] if status else None
     profile = selected.get("local_player_profile")
     if profile is not None and "loadout" in profile["value"]:
         selected["loadout_items"] = dict(profile, value=profile["value"]["loadout"])

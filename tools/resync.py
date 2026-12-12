@@ -19,9 +19,9 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
-from extract_local_data import LOCAL, REPOSITORY, UUID, extract, local_path
+from extract_local_data import LOCAL, REPOSITORY, UUID, extract, local_path, redacted_paths
 
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
@@ -56,6 +56,15 @@ OPTIONAL_GAME_DATA = {"hub_circumstance"}
 HUB_CIRCUMSTANCE = "hub_circumstance.json"
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 ACCOUNT_PATH = re.compile(rf"/data/({UUID.pattern})/account")
+GEAR_PAGE = re.compile(r"gear_page_[0-9a-f]+\.json")
+
+
+def game_data_destination(base_manifest: dict, new_hash: str, out: Path) -> Path:
+    hashes = [base_manifest["capture_sha256"][:12], new_hash[:12]]
+    if "operative_sync" in base_manifest:
+        # A cached pre-sync game-data merge would restore the old operative snapshots.
+        hashes.append(base_manifest["manifest_sha256"][:12])
+    return out / "+".join(hashes)
 
 
 def entry_name(filename: str) -> str:
@@ -151,7 +160,7 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
                 "game_data_source_capture": new_manifest["source_capture"],
                 "game_data_capture_sha256": new_hash,
             }
-        destination = local_path(out / f"{base_hash[:12]}+{new_hash[:12]}")
+        destination = local_path(game_data_destination(base_manifest, new_hash, out))
         if destination.exists():
             raise ValueError(f"{destination} exists; remove it to merge again")
         sources = {name: (new if name in new_files else base) / name for name in sorted(files)}
@@ -166,6 +175,7 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
             "merged_at": datetime.now(UTC).isoformat(),
             "records_read": base_manifest["records_read"],
             **game_data,
+            **({"operative_sync": base_manifest["operative_sync"]} if "operative_sync" in base_manifest else {}),
             "files": files,
         }
         # The extractor's fingerprint: canonical manifest content before adding its own digest.
@@ -189,6 +199,248 @@ def merge_game_data(base: Path, capture: Path, out: Path, hub_only: bool = False
         f"kept {len(files) - len(new_files)} account and operative files, "
         f"dropped {len(dropped)} storefronts of operatives the base lacks: {destination}"
     )
+    return destination
+
+
+def list_field(body: object, field: str) -> list[dict]:
+    value = body.get(field) if isinstance(body, dict) else None
+    if value == {}:  # capture.lua writes empty Lua tables as objects.
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ValueError(f"capture has no complete {field} list")
+    return value
+
+
+def own_roster(dataset: Path, manifest: dict, account: str) -> dict:
+    source = manifest["files"].get("characters.json", {})
+    if source.get("kind") != "http" or urlsplit(source.get("request_path", "")).path.lower() != (
+        f"/data/{account}/characters"
+    ):
+        raise ValueError("the capture lacks the account's own operative list")
+    return read_json(dataset / "characters.json")
+
+
+def gear_pages(dataset: Path, files: dict) -> dict[str, dict]:
+    return {name: read_json(dataset / name) for name in sorted(files) if GEAR_PAGE.fullmatch(name)}
+
+
+def gear_items(page: dict) -> list[dict]:
+    return list_field(page.get("_embedded", {}), "items")
+
+
+def gear_chain(pages: dict[str, dict], files: dict, account: str) -> list[str]:
+    # Gear.fetch starts at limit=500 and follows HAL links (gear.lua:10-28,42-52).
+    def key(request: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        url = urlsplit(request)
+        return url.path.lower(), tuple(sorted(parse_qsl(url.query, keep_blank_values=True)))
+
+    requests = {key(files[name]["request_path"]): name for name in pages}
+    route = f"/v2/data/{account}/account/gear"
+    target = route, (("limit", "500"),)
+    seen = set()
+    chain = []
+    while True:
+        name = requests.get(target)
+        if target[0] != route or name is None or name in seen:
+            raise ValueError("the capture lacks a complete account gear listing")
+        chain.append(name)
+        seen.add(name)
+        links = pages[name].get("_links")
+        if not isinstance(links, dict):
+            raise ValueError("the capture lacks gear pagination links")
+        if "next" not in links:
+            return chain
+        following = links["next"]
+        if not isinstance(following, dict) or not isinstance(following.get("href"), str):
+            raise ValueError("the capture has an invalid next gear page")
+        target = key(following["href"])
+
+
+def equipped(character: dict) -> set[str]:
+    inventory = character.get("inventory", {})
+    if not isinstance(inventory, dict) or not all(isinstance(uuid, str) for uuid in inventory.values()):
+        raise ValueError("the capture has an invalid operative inventory")
+    return set(inventory.values())
+
+
+def reset_operative(state: dict, operative: str, refreshed: dict[str, dict], dropped: set[str]) -> None:
+    """Clear the operative's own deltas and unhide it; keep selection, purchases and account progress.
+
+    Gear overlays stay on offline-only gear. Online gear takes the capture's crafting, appearance and
+    ownership; remove overlays for that gear and gear no longer present. Keep the other operatives'
+    overlays, local creations, mission counter, legal, mastery, penances, blessings and Havoc.
+    """
+    for field in (
+        "characters",
+        "progression",
+        "wallets",
+        "narrative",
+        "contracts",
+        "campaigns",
+        "difficulty",
+        "deleted",
+    ):
+        if field in state:
+            state[field].pop(operative, None)
+    added = state.get("gear_added", {})
+    cosmetics = state.get("cosmetics", {})
+    for uuid, item in refreshed.items():
+        if uuid in added and added[uuid]["characterId"] != operative:
+            raise ValueError("captured gear conflicts with another operative's offline gear")
+        if uuid in cosmetics and cosmetics[uuid] != master_id(item):
+            raise ValueError("captured gear conflicts with an offline cosmetic")
+        added.pop(uuid, None)
+        cosmetics.pop(uuid, None)
+    for field in ("gear_crafted", "gear_removed", "weapon_skins", "weapon_trinkets"):
+        overlay = state.get(field, {})
+        for uuid in refreshed.keys() | dropped:
+            overlay.pop(uuid, None)
+
+
+def merge_operative(base: Path, capture: Path, out: Path, name: str, state: dict) -> Path:
+    """Replace one captured operative and update its save deltas; preserve the base binding and game data."""
+    out = local_path(out)
+    manifest = read_json(base / "manifest.json")
+    account = dataset_account(base, manifest)
+    roster = own_roster(base, manifest, account)
+    characters = list_field(roster, "characters")
+    base_ids = {character["id"] for character in characters}
+    LOCAL.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=LOCAL) as scratch:
+        extract(capture, Path(scratch))
+        (new,) = Path(scratch).iterdir()
+        newer = read_json(new / "manifest.json")
+        if dataset_account(new, newer) != account:
+            raise ValueError("the new capture belongs to another account")
+        online = own_roster(new, newer, account)
+        matching = [character for character in list_field(online, "characters") if character.get("name") == name]
+        if len(matching) != 1:
+            problem = "no operative has" if not matching else "more than one operative has"
+            raise ValueError(f"{problem} the name {name!r} in the account's capture")
+        (character,) = matching
+        operative = character.get("id")
+        if not isinstance(operative, str) or not UUID.fullmatch(operative) or operative == account:
+            raise ValueError("the captured operative has no valid id")
+        created = state.get("created", {})
+        if operative in created:
+            raise ValueError("the captured operative's id conflicts with an operative created offline")
+        if operative not in base_ids or operative in state.get("deleted", {}):
+            slots = read_json(base / "account.json").get("characterSlots")
+            used = len(base_ids - state.get("deleted", {}).keys()) + len(created)
+            if not isinstance(slots, int) or used >= slots:
+                raise ValueError("the offline account has no free operative slot")
+        roster["characters"] = [character if entry["id"] == operative else entry for entry in characters]
+        if operative not in base_ids:
+            roster["characters"].append(character)
+        if "progression.json" not in newer["files"]:
+            raise ValueError("the capture lacks the account's operative progression")
+        progression = read_json(base / "progression.json")
+        incoming = list_field(read_json(new / "progression.json"), "progressionInfo")
+        levels = [level for level in incoming if level.get("id") == operative]
+        if len(levels) > 1:
+            raise ValueError("the capture lists more than one progression record for the operative")
+        progression["progressionInfo"] = [
+            level for level in list_field(progression, "progressionInfo") if level.get("id") != operative
+        ] + levels
+
+        files = manifest["files"]
+        suffix = f".{operative.lower()}.json"
+        # Store rotations are game data. Each other account-scoped operative response is copied as recorded.
+        per_operative = {
+            entry: info
+            for entry, info in newer["files"].items()
+            if entry.endswith(suffix)
+            and not is_game_data(entry)
+            and urlsplit(info.get("request_path", "")).path.lower().startswith(f"/data/{account}/characters/")
+        }
+        expected = {entry for entry in files if entry.startswith("character_") and entry.endswith(suffix)}
+        missing = expected.union({f"character_narrative{suffix}"}) - per_operative.keys()
+        if missing:
+            raise ValueError(
+                "the capture lacks operative data: " + ", ".join(sorted(described(entry_name(e)) for e in missing))
+            )
+
+        pages = gear_pages(base, files)
+        base_chain = gear_chain(pages, files, account)
+        new_pages = gear_pages(new, newer["files"])
+        slots = equipped(character)
+        refreshed = {}
+        for page in gear_chain(new_pages, newer["files"], account):
+            for item in gear_items(new_pages[page]):
+                uuid, owner = item.get("uuid"), item.get("characterId")
+                if owner != operative and uuid not in slots:
+                    continue
+                if not isinstance(uuid, str) or owner not in (operative, account, None) or master_id(item) is None:
+                    raise ValueError("the capture has invalid or foreign operative gear")
+                if uuid in refreshed:
+                    raise ValueError("the capture lists the operative's gear more than once")
+                refreshed[uuid] = item
+        if slots - refreshed.keys():
+            raise ValueError("the capture lacks the operative's equipped gear")
+
+        # An old captured item can still be equipped by someone else or carry offline crafting.
+        kept = set()
+        for other in [*characters, *(entry["character"] for entry in created.values())]:
+            if other.get("id") != operative:
+                kept.update(equipped(other))
+        for id, other in state.get("characters", {}).items():
+            if id != operative:
+                kept.update(equipped(other))
+        kept.update(state.get("gear_crafted", {}).keys() - state.get("gear_removed", {}).keys())
+        dropped = set()
+        present = set()
+        changed = {"characters.json": roster, "progression.json": progression}
+        for page, body in pages.items():
+            old_items = gear_items(body)
+            items = []
+            for item in old_items:
+                uuid = item.get("uuid")
+                if uuid in refreshed:
+                    if item.get("characterId") not in (None, account, operative):
+                        raise ValueError("the capture would replace another operative's gear")
+                    present.add(uuid)
+                    items.append(refreshed[uuid])
+                elif item.get("characterId") != operative or uuid in kept:
+                    items.append(item)
+                else:
+                    dropped.add(uuid)
+            if page == base_chain[-1]:
+                # Another base page can already hold the same gear. Add new gear after visiting all pages.
+                body["_embedded"]["items"] = items
+                changed[page] = body
+            elif items != old_items:
+                body["_embedded"]["items"] = items
+                changed[page] = body
+        pages[base_chain[-1]]["_embedded"]["items"].extend(
+            item for uuid, item in refreshed.items() if uuid not in present
+        )
+        reset_operative(state, operative, refreshed, dropped)
+
+        manifest["files"] = dict(
+            files, **{entry: dict(info, source_capture=capture.name) for entry, info in per_operative.items()}
+        )
+        for entry, body in changed.items():
+            manifest["files"][entry] = dict(files[entry], redacted_fields=redacted_paths(body, entry))
+        base_fingerprint = manifest.pop("manifest_sha256")
+        manifest["base_manifest_sha256"] = base_fingerprint
+        manifest["merged_at"] = datetime.now(UTC).isoformat()
+        manifest["operative_sync"] = {"source_capture": capture.name, "capture_sha256": newer["capture_sha256"]}
+        canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        manifest["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        branch = hashlib.sha256(f"{base_fingerprint}:{operative}".encode()).hexdigest()[:12]
+        destination = local_path(out / f"{manifest['capture_sha256'][:12]}+{newer['capture_sha256'][:12]}+op-{branch}")
+        if destination.exists():
+            raise ValueError(f"{destination} exists; remove it to sync again")
+        staged = Path(scratch) / "merged"
+        staged.mkdir()
+        for entry in manifest["files"]:
+            target = local_path(staged / entry)
+            if entry not in changed:
+                shutil.copyfile((new if entry in per_operative else base) / entry, target)
+        for entry, body in {**changed, "manifest.json": manifest}.items():
+            (staged / entry).write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        staged.rename(destination)
     return destination
 
 

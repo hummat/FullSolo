@@ -1193,6 +1193,7 @@ local state_fields = {
 	havoc = true,
 	campaigns = true,
 	difficulty = true,
+	deleted = true,
 }
 
 -- Story missions (issue #28). GET /data/campaigns (mission_board.lua:225-234) lists each campaign's missions
@@ -2078,7 +2079,26 @@ function Router.validate_state(data, state, creation, havoc)
 			return false, "weapon_trinkets " .. problem
 		end
 	end
-	if state.selected_character ~= nil and not operative(state.selected_character) then
+	-- Captured operatives deleted offline: { [captured id] = true }. A deleted created operative leaves
+	-- `created` instead. Every answer leaves a deleted operative out, so it cannot be the selected one.
+	if state.deleted ~= nil then
+		local ok, problem = check_map(state.deleted, function(id, value)
+			if value ~= true then
+				return false, "wrong-type"
+			end
+			if not operatives[id] then
+				return false, "unknown-operative"
+			end
+			return true
+		end)
+		if not ok then
+			return false, "deleted " .. problem
+		end
+	end
+	if
+		state.selected_character ~= nil
+		and (not operative(state.selected_character) or state.deleted and state.deleted[state.selected_character])
+	then
 		return false, "selected_character unknown-operative"
 	end
 	if state.mission_seq ~= nil and not natural(state.mission_seq) then
@@ -2641,8 +2661,27 @@ function Router.new(
 		local entry = created_entries()[id]
 		return entry and entry.character
 	end
+	-- Captured operatives deleted offline (save field `deleted`) stay out of every answer, and requests
+	-- naming one are denied as for an unknown id. Their ids stay taken.
+	local function deleted(id)
+		return store.state.deleted ~= nil and store.state.deleted[id] == true
+	end
 	local function operative(id)
-		return operatives[id] or created(id)
+		return operatives[id] and not deleted(id) and operatives[id] or created(id)
+	end
+	-- The list's entries whose id names no deleted operative, in order; captured_listed() is the captured
+	-- operatives still served.
+	local function without_deleted(list)
+		local kept = {}
+		for _, entry in ipairs(list) do
+			if not (type(entry) == "table" and deleted(entry.id)) then
+				kept[#kept + 1] = entry
+			end
+		end
+		return kept
+	end
+	local function captured_listed()
+		return without_deleted(data.characters.characters)
 	end
 	local function created_ids()
 		local ids = {}
@@ -2746,7 +2785,7 @@ function Router.new(
 			return nil
 		end
 		local ids, others = created_ids(), 0
-		for _, character in ipairs(data.characters.characters) do
+		for _, character in ipairs(captured_listed()) do
 			ids[#ids + 1] = character.id
 		end
 		for _, other in ipairs(ids) do
@@ -2781,13 +2820,20 @@ function Router.new(
 		return true
 	end
 	local routes, route_names = {}, {}
-	-- With a disabled store the selection lives in router memory only.
+	-- With a disabled store the selection lives in router memory only. A deleted selection falls back to
+	-- the first served operative, which the client also picks when the selected id is not listed
+	-- (profiles_service.lua:57-67); with none left it is nil, as for an account without operatives.
 	local selected_id = data.selected_character
 	local function selection()
+		local id = selected_id
 		if store.enabled then
-			return store.state.selected_character or data.selected_character
+			id = store.state.selected_character or data.selected_character
 		end
-		return selected_id
+		if operative(id) then
+			return id
+		end
+		local first = captured_listed()[1]
+		return first and first.id or created_ids()[1]
 	end
 	local catalogue_url = data.master_items_metadata.playerItems.href
 	for name, body in pairs(data) do
@@ -2942,9 +2988,16 @@ function Router.new(
 			state.weapon_trinkets and state.weapon_trinkets[uuid]
 		)
 	end
+	-- Gear left out of every answer: sacrificed, its item missing from the catalogue, or owned by a deleted
+	-- operative (gear_service.lua:109-119 drops such gear from the client's cache).
+	local function hidden(uuid, item)
+		return removed(uuid)
+			or type(item.characterId) == "string" and deleted(item.characterId)
+			or not catalogued(data.master_items_download, item)
+	end
 	local function served_gear(uuid)
 		local item = gear_item(uuid)
-		if not item or removed(uuid) or not catalogued(data.master_items_download, item) then
+		if not item or hidden(uuid, item) then
 			return nil
 		end
 		return apply_cosmetics(uuid, apply_crafted(uuid, copy(item)))
@@ -3035,7 +3088,7 @@ function Router.new(
 			-- account.lua:44-46,131-145: get_selected_character reads this entry on every call.
 			local id = selection()
 			body.data[1].value.selected_character = id
-			log("SERVE core selected_index=" .. index_of(id))
+			log("SERVE core selected_index=" .. (id and index_of(id) or "none"))
 		elseif name == "account_legal" then
 			-- account.lua:131-145: the legal check reads each acceptance from this entry (state_title.lua:178-195).
 			for field, value in pairs(state.legal or {}) do
@@ -3044,6 +3097,7 @@ function Router.new(
 		elseif name == "characters" then
 			-- profiles_service.lua:27-75 builds each profile from inventory and vocation. Created
 			-- operatives follow the captured ones, without vocation until a talent write.
+			body.characters = without_deleted(body.characters)
 			for _, id in ipairs(created_ids()) do
 				body.characters[#body.characters + 1] = copy(created(id))
 			end
@@ -3070,6 +3124,7 @@ function Router.new(
 		elseif name == "progression" then
 			-- progression.lua:43-58. With a curve a saved total re-derives the level; without one
 			-- currentXpInLevel moves with currentXp and the captured level stays.
+			body.progressionInfo = without_deleted(body.progressionInfo)
 			local listed = {}
 			for _, entry in ipairs(body.progressionInfo) do
 				local saved = state.progression and state.progression[entry.id]
@@ -3085,7 +3140,7 @@ function Router.new(
 			-- An operative captured or created without an entry gets one with the captured entries' keys
 			-- once it has saved XP; the other fields hold what a fresh level-1 operative has.
 			local ids = {}
-			for _, character in ipairs(data.characters.characters) do
+			for _, character in ipairs(captured_listed()) do
 				ids[#ids + 1] = character.id
 			end
 			for _, id in ipairs(created_ids()) do
@@ -3187,13 +3242,12 @@ function Router.new(
 					body._embedded.items[#body._embedded.items + 1] = item
 				end
 			end
-			-- Sacrificed gear and gear whose item the catalogue lacks (catalogued, issue #4) leave their page;
-			-- crafted gear carries its crafted overrides (gear.lua:10-34).
+			-- Hidden gear leaves its page; crafted gear carries its crafted overrides (gear.lua:10-34).
 			local kept = {}
 			for _, item in ipairs(body._embedded.items) do
 				if type(item) ~= "table" then
 					kept[#kept + 1] = item
-				elseif not removed(item.uuid) and catalogued(data.master_items_download, item) then
+				elseif not hidden(item.uuid, item) then
 					kept[#kept + 1] = apply_cosmetics(item.uuid, apply_crafted(item.uuid, item))
 				end
 			end
@@ -4967,7 +5021,7 @@ function Router.new(
 		end
 		-- state_title.lua:664 and main_menu_view.lua:452-456: account characterSlots caps the operatives.
 		local slots = type(data.account) == "table" and data.account.characterSlots
-		if not natural(slots) or #data.characters.characters + #created_ids() >= slots then
+		if not natural(slots) or #captured_listed() + #created_ids() >= slots then
 			return nil, "no free slot"
 		end
 		local owned = {}
@@ -4981,14 +5035,6 @@ function Router.new(
 			owned = function(master_id)
 				return owned[master_id] == true
 			end,
-			owned_archetype = function(name)
-				for _, character in ipairs(data.characters.characters) do
-					if character.archetype == name then
-						return true
-					end
-				end
-				return false
-			end,
 		})
 		if not entry then
 			return nil, problem
@@ -4998,6 +5044,75 @@ function Router.new(
 			draft.created = draft.created or {}
 			draft.created[id] = copy(entry)
 		end, { status = 200, body = { character = copy(entry.character), characterId = id } }
+	end
+	-- The main menu's deletion: state_main_menu.lua:115-129 -> profiles_service.lua:154-165 ->
+	-- characters.lua:163-169 DELETE <characters>/<id>, body ignored. The client then drops the cached gear
+	-- naming the operative (gear_service.lua:109-119) and refetches the profiles (state_main_menu.lua:203-214).
+	-- No record holds an online deletion, so the empty 200 answer is FullSolo's. A created operative leaves
+	-- `created`; a captured one joins `deleted`. Either way the save drops every entry naming the operative or
+	-- gear it owned, and a saved selection of it, which then falls back as selection() describes.
+	-- Returns the delta and the response, or nil and a reason without ids.
+	local deletion_fields =
+		{ "characters", "progression", "wallets", "narrative", "contracts", "campaigns", "difficulty" }
+	local gear_fields = { "gear_added", "gear_crafted", "gear_removed", "weapon_skins", "weapon_trinkets" }
+	local function delete_operative(id)
+		if not store.enabled then
+			return nil, "save disabled"
+		end
+		if not operative(id) then
+			return nil, "unknown operative"
+		end
+		local entry = created_entries()[id]
+		local owned = {}
+		for uuid, item in pairs(entry and entry.gear or gear) do
+			if entry or item.characterId == id then
+				owned[uuid] = true
+			end
+		end
+		for uuid, item in pairs(store.state.gear_added or {}) do
+			if item.characterId == id then
+				owned[uuid] = true
+			end
+		end
+		-- Created gear without a characterId (template cosmetics) may be equipped by another operative; the
+		-- deletion would leave that slot naming missing gear, so it is refused.
+		for other, inventory in pairs(inventories(data, store.state, (index_created(store.state)))) do
+			if other ~= id and operative(other) then
+				for _, uuid in pairs(inventory) do
+					if owned[uuid] then
+						return nil, "gear equipped by another operative"
+					end
+				end
+			end
+		end
+		return function(draft)
+			local function drop(field, key)
+				local map = draft[field]
+				if map ~= nil then
+					map[key] = nil
+					if next(map) == nil then
+						draft[field] = nil
+					end
+				end
+			end
+			for _, field in ipairs(deletion_fields) do
+				drop(field, id)
+			end
+			for uuid in pairs(owned) do
+				for _, field in ipairs(gear_fields) do
+					drop(field, uuid)
+				end
+			end
+			if draft.selected_character == id then
+				draft.selected_character = nil
+			end
+			if entry then
+				drop("created", id)
+			else
+				draft.deleted = draft.deleted or {}
+				draft.deleted[id] = true
+			end
+		end, { status = 200, body = {} }
 	end
 	-- characters.lua:402-419 GET /data/characters/name/<url-encoded>/check?archetype=<name>, read as
 	-- body.permitted (character_appearance_view.lua:1838-1851). The companion name check sends
@@ -5296,11 +5411,29 @@ function Router.new(
 					return denied(method, path, response)
 				end
 				return save(
-					"CREATE operative index=" .. (#data.characters.characters + #created_ids() + 1),
+					"CREATE operative index=" .. (#captured_listed() + #created_ids() + 1),
 					mutate,
 					response,
 					nil,
 					"FullSolo saved your new operative"
+				)
+			end
+			local delete_id = not url
+				and method == "DELETE"
+				and type(path) == "string"
+				and path:sub(1, #character_prefix) == character_prefix
+				and path:sub(#character_prefix + 1):match("^(" .. UUID .. ")$")
+			if delete_id then
+				local mutate, response = delete_operative(delete_id)
+				if not mutate then
+					return denied(method, path, response)
+				end
+				return save(
+					"DELETE operative index=" .. index_of(delete_id),
+					mutate,
+					response,
+					nil,
+					"FullSolo saved your operative's deletion"
 				)
 			end
 			-- mission_board.lua:279-316 POST <characters>/<char>/campaigns/player-journey/skip with
@@ -5325,7 +5458,7 @@ function Router.new(
 				)
 				return Promise.resolved({ status = 202, body = {} })
 			end
-			if skip_id and operatives[skip_id] then
+			if skip_id and operatives[skip_id] and not deleted(skip_id) then
 				local eligible, body = data["character_journey_skip." .. skip_id], options.body
 				if
 					type(eligible) ~= "table"
@@ -5566,6 +5699,9 @@ function Router.new(
 		local owner
 		if not url then
 			owner = Router.character_id(path)
+		end
+		if owner and deleted(owner) then
+			return denied(method, path, "deleted operative")
 		end
 		local cosmetics_name = owner and operative(owner) and path:match("^/store/storefront/([%w_]+)%?")
 		if cosmetics_store(cosmetics_name) then

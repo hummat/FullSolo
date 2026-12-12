@@ -202,9 +202,23 @@ if type(Creation) ~= "table" then
 end
 -- character_create.lua:1435 ids new operatives with Application.guid; the game's require reads the
 -- archetype, weapon unlock and weapon template settings only while an operative is created.
+-- DLC ownership as the class selection decides it (DLCUtils.is_archetype_available, dlc_utils.lua:50-75):
+-- DLCManager.is_owner_of (dlc_manager.lua:82-118) owns a DLC when the account manager owns any of its
+-- product ids for the auth method. On Steam that answer is Steam.is_subscribed, resolved at once
+-- (account_manager_steam.lua:71-75); an answer still pending here counts as not owned.
+local function owns_dlc(dlc_id)
+	local DLCUtils = require("scripts/utilities/dlc_utils")
+	for _, product_id in pairs(DLCUtils.get_ids_for_auth_method(dlc_id, Backend.get_auth_method())) do
+		local answer = Managers.account:is_owner_of(product_id)
+		if answer:is_fulfilled() and type(answer.value) == "table" and answer.value.is_owner == true then
+			return true
+		end
+	end
+	return false
+end
 local creation = Creation.new(require, function()
 	return Application.guid()
-end)
+end, owns_dlc)
 local Stores = Mods.file.dofile("FullSoloOffline/scripts/mods/FullSoloOffline/stores")
 if type(Stores) ~= "table" then
 	error("FullSoloOffline stores unavailable; startup refused")

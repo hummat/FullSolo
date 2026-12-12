@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,9 +16,12 @@ from unittest import mock
 
 import extract_local_data as extractor
 import fullsolo
-from test_resync import ACCOUNT, capture_lines, http
+from test_resync import ACCOUNT, CREATED_ONLINE, FIRST, capture_lines, http
 
 HEADER = ["-- ####", "-- Enter user mod names below, separated by line.", "-- ####"]
+FOREIGN = "99999999-9999-9999-9999-999999999999"
+GEAR = f"/v2/data/{ACCOUNT}/account/gear?limit=500"
+CATALOGUE = "/items/versions/v/catalogue.json"
 # Responses for the adapter's other required entries (fullsolo.REQUIRED), which capture_lines leaves out.
 REQUIRED_PATHS = [
     f"/data/{ACCOUNT}/account",
@@ -104,6 +108,317 @@ class GameFolder(unittest.TestCase):
         stamp = self.start + self.captures
         os.utime(path, (stamp, stamp))
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def operative_capture(self, tag: str, *, id: str = FIRST, slots: int = 3, cut_gear: bool = False) -> Path:
+        def gear(uuid: str, owner: str, rarity: int) -> dict:
+            return {
+                "uuid": uuid,
+                "characterId": owner,
+                "slots": ["slot_primary"],
+                "masterDataInstance": {"id": "weapon", "overrides": {"rarity": rarity}},
+            }
+
+        def character(id: str, name: str, weapon: str, archetype: str) -> dict:
+            return {
+                "id": id,
+                "name": name,
+                "archetype": archetype,
+                "inventory": {"slot_primary": weapon},
+                "gender": "male",
+                "selected_voice": "voice",
+                "character_height": 1,
+                "lore": {},
+                "vocation": {"talents": f"{tag}:{name}", "expertise": "expertise"},
+            }
+
+        base = tag == "base"
+        target = character(id, "Scum", "old" if base else "online", "broker")
+        other = character(CREATED_ONLINE, "Other", "other", "zealot")
+        prefix = f"/data/{ACCOUNT}"
+        required = {
+            f"{prefix}/account": {"sub": ACCOUNT, "characterSlots": slots, "rename": {}},
+            f"{prefix}/account/data/core": {
+                "data": [
+                    {
+                        "typePath": ["core"],
+                        "value": {
+                            "selected_character": CREATED_ONLINE,
+                            "has_created_first_character": True,
+                            "has_completed_onboarding": True,
+                        },
+                    }
+                ]
+            },
+            f"{prefix}/account/data/legal": {"data": [{"typePath": ["legal"], "value": {"privacy_policy": 1}}]},
+            f"{prefix}/account/migrations/status": {"status": {}},
+            "/master-data/meta/items": {"playerItems": {"href": CATALOGUE, "version": "v"}},
+            "/game-version/status?gameVersion=1": {"allowed": True},
+            "/data/account/crafting/costs": {"costs": {"weapon": {}, "gadget": {}}},
+            "/data/crafting/settings/mastery": {"extractMastery": {}},
+            f"{prefix}/account/commendations?includeStats=true": {"stats": {}, "commendations": {}},
+            f"{prefix}/account/commendations?includeAll=true": {"commendations": {}},
+        }
+        account_wallet = {"wallets": [{"balance": {"type": "credits", "amount": 100}, "owner": ACCOUNT}]}
+        progression = {
+            "id": id,
+            "type": "character",
+            "currentLevel": 16,
+            "currentXp": 12000,
+            "talentPoints": 16,
+            "expertisePoints": 0,
+        }
+        records = {
+            **{path: required.get(path, {}) for path in REQUIRED_PATHS},
+            f"{prefix}/characters": {"characters": [target, other]},
+            f"{prefix}/progression": {"progressionInfo": [] if base else [progression]},
+            f"{prefix}/account/wallets": account_wallet,
+            "/game-settings": {"properties": {"tag": tag}},
+            GEAR: {
+                "_embedded": {
+                    "items": [
+                        gear("other", CREATED_ONLINE, 2 if base else 5),
+                        gear("old" if id == FIRST else "new-spare", id, 1 if base else 3),
+                        *([gear("crafted", id, 1)] if base else []),
+                    ]
+                },
+                "_links": {"next": {"href": GEAR + "&cursor=next"}},
+            },
+        }
+        if not cut_gear:
+            records[GEAR + "&cursor=next"] = {
+                "_embedded": {"items": [] if base else [gear("online", id, 4)]},
+                "_links": {},
+            }
+        for owner in (id, CREATED_ONLINE):
+            route = f"{prefix}/characters/{owner}"
+            records.update(
+                {
+                    f"{route}/data/narrative": {"data": [], "tag": tag},
+                    f"{route}/data/narrative|events": {"data": [], "tag": tag},
+                    f"{route}/access": {"access": [], "tag": tag},
+                    f"{route}/campaigns/player-journey/skip": {"skippable": base},
+                    f"{route}/difficulty": {"tag": tag},
+                    f"{route}/wallets": {"wallets": [], "tag": tag},
+                }
+            )
+        if not base:
+            records[f"/data/{FOREIGN}/characters"] = {"characters": [character(FOREIGN, "Visitor", "x", "zealot")]}
+        lines = [
+            json.dumps({"seq": seq, "kind": "promise", "label": label, "data": {"ok": True, "value": value}})
+            for seq, label, value in (
+                (1, "BackendManager.authenticate", {"sub": ACCOUNT, "account_name": "synthetic"}),
+                (2, "Account.get_selected_character", CREATED_ONLINE),
+            )
+        ]
+        lines += [http(seq, path, body) for seq, (path, body) in enumerate(records.items(), 3)]
+        lines.append(
+            http(
+                100,
+                CATALOGUE,
+                {"weapon": {"item_type": "WEAPON_MELEE", "slots": ["slot_primary"]}},
+                label="BackendManager.url_request",
+            )
+        )
+        self.captures += 1
+        path = self.mods / "FullSoloProbe" / f"capture-{self.captures:03d}.jsonl"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        stamp = self.start + self.captures
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def operative_save(self, *, slots: int = 3, deleted: bool = False) -> dict:
+        self.online()
+        self.operative_capture("base", slots=slots)
+        fullsolo.offline(self.mods)
+        state = {
+            "characters": {FIRST: {"vocation": {"talents": "offline"}, "inventory": {"slot_primary": "offline"}}},
+            "progression": {FIRST: {"currentXp": 9}, CREATED_ONLINE: {"currentXp": 42}},
+            "wallets": {ACCOUNT: {"credits": {"amount": 200}}},
+            "gear_added": {
+                "offline": {
+                    "characterId": FIRST,
+                    "slots": ["slot_primary"],
+                    "masterDataInstance": {"id": "weapon", "overrides": {}},
+                }
+            },
+            "gear_crafted": {"old": {"rarity": 2}, "offline": {"rarity": 3}, "crafted": {"rarity": 4}},
+            "gear_removed": {"old": True},
+            "selected_character": CREATED_ONLINE,
+            "mission_seq": 25,
+        }
+        if deleted:
+            state["deleted"] = {FIRST: True}
+        slot = {
+            "capture_sha256": read(self.data / "manifest.json")["capture_sha256"],
+            "account_sub": ACCOUNT,
+            "version": 1,
+            "generation": 3,
+            "state": state,
+        }
+        (self.save / "slot-a.json").write_text(json.dumps(slot), encoding="utf-8")
+        (self.save / "slot-b.json").write_text(json.dumps(dict(slot, generation=2, state={})), encoding="utf-8")
+        return slot
+
+    def assert_lua_loads_slot(self) -> None:
+        def literal(value: object) -> str:
+            # Fixture strings are ASCII, and JSON's escapes for them are also Lua string escapes.
+            if isinstance(value, dict):
+                return "{" + ",".join(f"[{literal(k)}]={literal(v)}" for k, v in value.items()) + "}"
+            if isinstance(value, list):
+                return "{" + ",".join(map(literal, value)) + "}"
+            return json.dumps(value)
+
+        # Decode the Python tool's actual JSON, then pass the same tables to the shipped Lua validators.
+        files = {path.name: read(path) for path in self.data.glob("*.json")}
+        files.update({name: read(self.save / name) for name in fullsolo.SLOTS})
+        router = "mods/FullSoloOffline/scripts/mods/FullSoloOffline/"
+        lua = f'''local files = {literal(files)}
+local Router = dofile("{router}router.lua")
+local Save = dofile("{router}save.lua")
+local data, manifest = Router.load(function(name) return files[name] end)
+local ok, errors = Router.validate(data, manifest)
+assert(ok, table.concat(errors, "\\n"))
+local function validate(state) return Router.validate_state(data, state) end
+local opened = assert(Save.open({{open = function(path)
+    if path == "FULLSOLO_SAVE" or files[path] then
+        local bytes = path == "FULLSOLO_SAVE" and "{fullsolo.MARKER_CONTENT}" or path
+        return {{read = function() return bytes end, close = function() end}}
+    end
+end}}, {{decode = function(bytes) return files[bytes] end}}, "",
+{{capture_sha256 = manifest.capture_sha256, account_sub = data.authentication.sub}}, validate, function() end))
+assert(opened.generation == 4)
+assert(validate(opened.state))
+'''
+        result = subprocess.run(["luajit", "-"], input=lua, text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def snapshot(self) -> dict[Path, bytes]:
+        return {
+            path: path.read_bytes()
+            for directory in (self.data, self.save, fullsolo.LOCAL / "data")
+            for path in directory.rglob("*")
+            if path.is_file()
+        }
+
+    def test_force_capture_without_a_game_update(self):
+        self.operative_save()
+        fullsolo.online(self.mods, capture=True)
+        self.assertEqual(self.marker.read_text(), "100")
+        self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+
+    def test_sync_operative_imports_online_progress_and_preserves_other_save_state(self):
+        before = self.operative_save(deleted=True)
+        source = self.operative_capture("online")
+        # A previous build can leave a cache from the old operative snapshots.
+        original = read(self.data / "manifest.json")
+        fullsolo.prepare(source, hashlib.sha256(source.read_bytes()).hexdigest(), original, True, self.data)
+        with mock.patch.object(sys, "argv", ["fullsolo", "sync-operative", "Scum", "--game", str(self.mods.parent)]):
+            self.assertEqual(fullsolo.main(), 0)
+        result = read(self.save / "slot-b.json")
+        self.assertEqual(read(self.save / "slot-a.json"), before)
+        self.assertEqual(result["generation"], 4)
+        self.assertEqual(result["capture_sha256"], before["capture_sha256"])
+        self.assertEqual(result["account_sub"], ACCOUNT)
+        self.assertEqual(
+            result["state"],
+            {
+                "characters": {},
+                "progression": {CREATED_ONLINE: {"currentXp": 42}},
+                "wallets": before["state"]["wallets"],
+                "gear_added": before["state"]["gear_added"],
+                "gear_crafted": {"offline": {"rarity": 3}, "crafted": {"rarity": 4}},
+                "gear_removed": {},
+                "deleted": {},
+                "selected_character": CREATED_ONLINE,
+                "mission_seq": 25,
+            },
+        )
+        target, other = read(self.data / "characters.json")["characters"]
+        self.assertEqual(target["inventory"], {"slot_primary": "online"})
+        self.assertEqual(target["vocation"], {"talents": "online:Scum", "expertise": "expertise"})
+        self.assertEqual(other["vocation"]["talents"], "base:Other")
+        (progress,) = read(self.data / "progression.json")["progressionInfo"]
+        self.assertEqual((progress["id"], progress["currentLevel"], progress["currentXp"]), (FIRST, 16, 12000))
+        items = {
+            item["uuid"]: item["masterDataInstance"]["overrides"]["rarity"]
+            for page in self.data.glob("gear_page_*.json")
+            for item in read(page)["_embedded"]["items"]
+        }
+        self.assertEqual(items, {"old": 3, "online": 4, "other": 2, "crafted": 1})
+        for entry in ("narrative", "narrative_events", "access", "difficulty", "wallets"):
+            self.assertEqual(read(self.data / f"character_{entry}.{FIRST}.json")["tag"], "online")
+            self.assertEqual(read(self.data / f"character_{entry}.{CREATED_ONLINE}.json")["tag"], "base")
+        self.assertFalse(read(self.data / f"character_journey_skip.{FIRST}.json")["skippable"])
+        self.assertEqual(read(self.data / "game_settings.json")["properties"]["tag"], "base")
+        (dataset,) = (fullsolo.LOCAL / "data").glob("*+op-*")
+        self.assertEqual(read(dataset / "manifest.json"), read(self.data / "manifest.json"))
+        self.assert_lua_loads_slot()
+        fullsolo.build(self.mods, source, False)
+        self.assertEqual(read(self.data / "game_settings.json")["properties"]["tag"], "online")
+        self.assertEqual(read(self.data / "characters.json")["characters"][0], target)
+        self.assertEqual(read(self.save / "slot-b.json"), result)
+
+    def test_sync_adds_a_new_online_operative_without_deleting_the_offline_one(self):
+        self.operative_save()
+        source = self.operative_capture("online", id=FOREIGN)
+        fullsolo.sync_operative(self.mods, "Scum", source)
+        self.assertEqual(
+            [entry["id"] for entry in read(self.data / "characters.json")["characters"]],
+            [FIRST, CREATED_ONLINE, FOREIGN],
+        )
+        self.assertEqual(read(self.save / "slot-b.json")["state"]["progression"][FIRST], {"currentXp": 9})
+        self.assert_lua_loads_slot()
+
+    def test_sync_refuses_unusable_inputs_without_touching_data_or_save(self):
+        self.operative_save(slots=2)
+        source = self.operative_capture("online")
+        for name in ("Visitor", "Missing"):
+            with self.subTest(name=name):
+                before = self.snapshot()
+                with self.assertRaisesRegex(ValueError, "no operative"):
+                    fullsolo.sync_operative(self.mods, name, source)
+                self.assertEqual(self.snapshot(), before)
+        before = self.snapshot()
+        for tag, text, failure, message in (
+            ("duplicate", source.read_text().replace('"name": "Other"', '"name": "Scum"'), ValueError, "more than one"),
+            ("foreign", source.read_text().replace(ACCOUNT, FOREIGN), ValueError, "another account"),
+            ("cut", source.read_text() + '{"seq":', fullsolo.CaptureError, "cut-off"),
+            ("gear", self.operative_capture("incomplete", cut_gear=True).read_text(), ValueError, "gear listing"),
+            ("slots", self.operative_capture("another-operative", id=FOREIGN).read_text(), ValueError, "no free"),
+        ):
+            with self.subTest(tag=tag):
+                capture = source.with_name(tag + ".jsonl")
+                capture.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(failure, message):
+                    fullsolo.sync_operative(self.mods, "Scum", capture)
+                self.assertEqual(self.snapshot(), before)
+        for field in ("account_sub", "capture_sha256"):
+            with self.subTest(binding=field):
+                older = self.save / "slot-b.json"
+                slot = read(older)
+                older.write_text(json.dumps(dict(slot, **{field: FOREIGN})), encoding="utf-8")
+                before = self.snapshot()
+                with self.assertRaisesRegex(fullsolo.SetupError, "another account|not installed"):
+                    fullsolo.sync_operative(self.mods, "Scum", source)
+                self.assertEqual(self.snapshot(), before)
+                older.write_text(json.dumps(slot), encoding="utf-8")
+        for capture in (self.mods / "FullSoloProbe").glob("capture-*.jsonl"):
+            capture.unlink()
+        before = self.snapshot()
+        with self.assertRaisesRegex(fullsolo.SetupError, "no capture"):
+            fullsolo.sync_operative(self.mods, "Scum", None)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_sync_restores_installed_data_when_alternate_slot_cannot_be_replaced(self):
+        self.operative_save()
+        source = self.operative_capture("online")
+        before = {path: data for path, data in self.snapshot().items() if path.is_relative_to(self.mods)}
+        with mock.patch.object(fullsolo.os, "replace", side_effect=PermissionError("slot is open")):
+            with self.assertRaisesRegex(PermissionError, "slot is open"):
+                fullsolo.sync_operative(self.mods, "Scum", source)
+        self.assertEqual(
+            {path: data for path, data in self.snapshot().items() if path.is_relative_to(self.mods)}, before
+        )
 
     def test_load_order_keeps_comments_line_endings_and_player_mods(self):
         fullsolo.set_load_order(self.mods, ["FullSoloOffline", "SoloPlay"])

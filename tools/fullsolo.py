@@ -7,6 +7,7 @@
   offline   play offline from the next start: builds the offline data from a new recording, installs
             FullSoloOffline, loads it and SoloPlay, and creates the local save once
   build     build the offline data from a chosen capture (--capture) or start a new save (--new-save)
+  sync-operative  take one operative's online progress from a capture; keep the rest of the save
 
 online and offline first switch mods on again with Darktide Mod Loader's dtkit-patch when a game update
 has switched them off. The game folder comes from --game, the DARKTIDE_DIR environment variable or the
@@ -25,11 +26,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from extract_local_data import LOCAL, REPOSITORY, extract
-from resync import merge_game_data, report_unavailable
+from resync import game_data_destination, merge_game_data, merge_operative, report_unavailable
 
 GAME_FOLDER = "Warhammer 40,000 DARKTIDE"
 LOAD_ORDER = "mod_load_order.txt"
@@ -211,6 +214,71 @@ def saved_state(mods: Path) -> dict | None:
     return newest.get("state") if newest else None
 
 
+def bound_slot(mods: Path, data: Path, manifest: dict) -> tuple[dict, Path]:
+    """Return the newest save slot and the path of its alternate (save.lua:45-87,126-157)."""
+    save = mods / SAVE
+    marker = save / MARKER
+    if not marker.is_file() or marker.read_text(encoding="utf-8").rstrip() != MARKER_CONTENT:
+        raise SetupError("sync-operative needs a marked local save bound to the installed offline data")
+    subject = read_json(data / "authentication.json")["sub"]
+    slots = []
+    for path in (save / name for name in SLOTS):
+        if not path.is_file():
+            continue
+        try:
+            slot = read_json(path)
+        except ValueError as error:
+            raise SetupError("the local save has an unreadable slot") from error
+        if not isinstance(slot, dict):
+            raise SetupError("the local save has a damaged slot")
+        if slot.get("capture_sha256") != manifest["capture_sha256"]:
+            raise SetupError("the local save belongs to offline data that is not installed")
+        if slot.get("account_sub") != subject:
+            raise SetupError("the local save belongs to another account")
+        generation = slot.get("generation")
+        if (
+            slot.get("version") != 1
+            or type(generation) is not int
+            or not 1 <= generation < 2**53
+            or not isinstance(slot.get("state"), dict)
+        ):
+            raise SetupError("the local save has an unsupported or damaged slot")
+        slots.append((generation, slot, path))
+    if not slots:
+        raise SetupError("sync-operative needs a local save bound to the installed offline data")
+    if len(slots) == 2 and slots[0][0] == slots[1][0]:
+        raise SetupError("both local save slots hold the same generation")
+    generation, slot, path = max(slots, key=lambda entry: entry[0])
+    if generation == 2**53 - 1:
+        raise SetupError("the local save cannot advance to another generation")
+    target = path.with_name(SLOTS[1] if path.name == SLOTS[0] else SLOTS[0])
+    return slot, target
+
+
+def install_dataset(data: Path, dataset: Path, commit_save: Callable[[], None] | None = None) -> None:
+    """Stage a replacement beside the installed data. Restore the old data if the install fails."""
+    backup = data.with_name("data.old")
+    if backup.exists():
+        raise SetupError(f"{backup} remains from an earlier install: move it aside")
+    with tempfile.TemporaryDirectory(dir=data.parent) as temp:
+        staged = Path(temp) / "data"
+        shutil.copytree(dataset, staged)
+        if data.exists():
+            data.rename(backup)
+        try:
+            staged.rename(data)
+            if commit_save is not None:
+                commit_save()
+        except OSError:
+            if data.exists():
+                data.rename(staged)
+            if backup.exists():
+                backup.rename(data)
+            raise
+        if backup.exists():
+            shutil.rmtree(backup)
+
+
 def steam_build(mods: Path) -> str | None:
     """The game's Steam build id from its app manifest in steamapps/, or None if unreadable."""
     try:
@@ -256,7 +324,7 @@ def prepare(source: Path, digest: str, manifest: dict | None, progress: bool, da
     try:
         if manifest and progress:
             # Game data from the new capture; account, operatives and the save binding stay.
-            merged = LOCAL / "data" / f"{manifest['capture_sha256'][:12]}+{digest[:12]}"
+            merged = game_data_destination(manifest, digest, LOCAL / "data")
             dataset = merged if (merged / "manifest.json").is_file() else merge_game_data(data, source, LOCAL / "data")
         else:
             extract(source, LOCAL / "data")
@@ -293,18 +361,37 @@ def build(mods: Path, source: Path | None, new_save: bool) -> None:
         dataset = prepare(source, digest, manifest, progress, data)
     install_mod(mods, "FullSoloOffline")
     if dataset is not None:
-        staged = data.with_name("data.new")
-        if staged.exists():
-            shutil.rmtree(staged)
-        staged.mkdir()
-        for file in dataset.glob("*.json"):
-            shutil.copyfile(file, staged / file.name)
-        if data.exists():
-            shutil.rmtree(data)
-        staged.rename(data)
+        install_dataset(data, dataset)
         print(f"Installed offline data from {source.name}")
         state = saved_state(mods) if progress else None
         report_unavailable(data, [state] if state is not None else [])
+
+
+def sync_operative(mods: Path, name: str, source: Path | None) -> None:
+    source = source or newest_capture(mods)
+    if source is None:
+        raise SetupError(f"no capture in {mods / 'FullSoloProbe'}: run online --capture and record your account")
+    manifest = installed_manifest(mods)
+    if manifest is None:
+        raise SetupError("sync-operative needs installed offline data")
+    data = mods / "FullSoloOffline" / "data"
+    slot, target = bound_slot(mods, data, manifest)
+    state = slot["state"]
+    try:
+        dataset = merge_operative(data, source, LOCAL / "data", name, state)
+    except json.JSONDecodeError:
+        raise CaptureError("the capture ends in a cut-off record") from None
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+        staged = Path(temp) / target.name
+        with staged.open("w", encoding="utf-8") as output:
+            json.dump(dict(slot, generation=slot["generation"] + 1), output, ensure_ascii=False, allow_nan=False)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        install_mod(mods, "FullSoloOffline")
+        install_dataset(data, dataset, lambda: os.replace(staged, target))
+    print(f"Synced {name!r} from {source.name}: {dataset}")
+    report_unavailable(data, [state])
 
 
 def needs_capture(mods: Path, build_id: str | None) -> bool:
@@ -320,10 +407,10 @@ def needs_capture(mods: Path, build_id: str | None) -> bool:
     return build_id is not None and build_id != recorded.read_text(encoding="utf-8").strip()
 
 
-def online(mods: Path) -> None:
+def online(mods: Path, capture: bool = False) -> None:
     build_id = steam_build(mods)
     marker = mods / "FullSoloProbe" / CAPTURE_MARKER
-    if needs_capture(mods, build_id):
+    if capture or needs_capture(mods, build_id):
         install_mod(mods, "FullSoloProbe")
         marker.write_text(build_id or "", encoding="utf-8")
         set_load_order(mods, ["FullSoloProbe"])
@@ -450,25 +537,31 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("status", parents=[common], help="show what the next start does (the default)")
-    commands.add_parser("online", parents=[common], help="play online from the next start")
+    going_online = commands.add_parser("online", parents=[common], help="play online from the next start")
+    going_online.add_argument("--capture", action="store_true", help="record the next online session")
     commands.add_parser("offline", parents=[common], help="play offline from the next start")
     building = commands.add_parser("build", parents=[common], help="build and install the offline data")
     building.add_argument("--capture", type=Path, help="capture file (default: the newest in mods/FullSoloProbe)")
     building.add_argument(
         "--new-save", action="store_true", help="start a new save; the old one moves to a dated folder"
     )
+    syncing = commands.add_parser("sync-operative", parents=[common], help="import one operative's online progress")
+    syncing.add_argument("name", metavar="NAME", help="the operative's exact name in the capture")
+    syncing.add_argument("--capture", type=Path, help="capture file (default: the newest in mods/FullSoloProbe)")
     args = parser.parse_args()
     try:
         mods = mods_dir(getattr(args, "game", None))
         if args.command == "build":
             build(mods, args.capture, args.new_save)
             print("Next: run offline (Play offline)")
+        elif args.command == "sync-operative":
+            sync_operative(mods, args.name, args.capture)
         elif args.command == "offline":
             switch_mods_on(mods.parent)
             offline(mods)
         elif args.command == "online":
             switch_mods_on(mods.parent)
-            online(mods)
+            online(mods, args.capture)
         else:
             status(mods)
     except (SetupError, CaptureError, OSError, ValueError, KeyError) as error:

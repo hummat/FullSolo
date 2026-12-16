@@ -2624,6 +2624,7 @@ describe("offline router", function()
 	local steam_native
 	local backend_class
 	local account_client
+	local expedition_service
 	local online_searches
 	local session_class
 	local play_presses
@@ -2741,6 +2742,17 @@ describe("offline router", function()
 		-- backend/havoc.lua:213-219 (refresh_settings resolves the settings with min_participants).
 		package.loaded["scripts/managers/data_service/services/mission_board_service"] =
 			{ start_mission = original_producer }
+		-- expedition_service.lua:1287-1319 resolves nil or the positive bonus range.
+		expedition_service = {
+			get_quickplay_bonus = function(self)
+				local promise = Promise.resolved(self.bonus_range)
+				promise.next = function(result, on_fulfilled)
+					return Promise.resolved(on_fulfilled(result.value))
+				end
+				return promise
+			end,
+		}
+		package.loaded["scripts/managers/data_service/services/expedition_service"] = expedition_service
 		CLASSES.PartyImmateriumManager.are_all_members_in_hub = function()
 			return false
 		end
@@ -2906,6 +2918,15 @@ describe("offline router", function()
 		assert.is_true(account_class.signin ~= original_producer, "local sign-in orchestration not installed")
 		local title_result, title_param = CLASSES.StateTitle.update({ _backend_data_synced = false }, 0.01, 1)
 		assert.is_true(title_result == "preserved" and title_param == 17, "title observation changed return values")
+	end)
+
+	it("gives the expedition sidebar an empty range when there is no quickplay bonus", function()
+		local no_bonus = expedition_service.get_quickplay_bonus({})
+		assert.are.equal("fulfilled", no_bonus.state)
+		assert.same({}, no_bonus.value)
+
+		local bonus = expedition_service.get_quickplay_bonus({ bonus_range = { 10, 25 } })
+		assert.same({ 10, 25 }, bonus.value)
 	end)
 
 	-- Steam offline: the title continues to the local sign-in; online the stock check runs.

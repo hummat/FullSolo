@@ -1065,6 +1065,16 @@ log(
 	"HOOK PartyImmateriumManager.wanted_mission_selected installed "
 		.. "(activated Havoc missions and terminal board entries hosted locally)"
 )
+-- Darktide 185d23f0: expedition_service.lua:1287-1319 resolves nil without a positive bonus.
+-- expedition_view_sidebar.lua:28-45 indexes the range and omits the bonus text when both bounds are absent.
+local ExpeditionService = require("scripts/managers/data_service/services/expedition_service")
+local get_quickplay_bonus = ExpeditionService.get_quickplay_bonus
+ExpeditionService.get_quickplay_bonus = function(self)
+	return get_quickplay_bonus(self):next(function(range)
+		return range or {}
+	end)
+end
+log("HOOK ExpeditionService.get_quickplay_bonus installed (empty range without a bonus)")
 -- Havoc's Play button needs a party of the settings' minPrivateParticipants (havoc_play_view.lua:24,795-871;
 -- backend/havoc.lua:213-219 reads it into min_participants). Offline the strike team is the player and Solo
 -- Play's bots, so FullSolo's own rule lowers it to one; the served settings stay as captured.

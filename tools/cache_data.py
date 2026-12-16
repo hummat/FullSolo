@@ -213,9 +213,13 @@ def account_entries(cached: dict[str, object]) -> dict[str, tuple[str, object]]:
             f"{data}/account/data/legal",
             {"data": [{"typePath": ["legal"], "value": {"cross_play_support": 1, "privacy_policy": 1}}]},
         ),
+        # account.lua:168-185 resolves the migration link before checking whether one is pending.
         "account_migrations": (
             f"{data}/account/migrations/status",
-            {"status": {"hasPending": False, "isBlocking": False}},
+            {
+                "_links": {"migrate": {"href": f"{data}/account/migrations"}},
+                "status": {"hasPending": False, "isBlocking": False},
+            },
         ),
         "account_traits": (f"{data}/account/traits/", {}),
         "account_wallets": (
@@ -253,10 +257,10 @@ def account_entries(cached: dict[str, object]) -> dict[str, tuple[str, object]]:
             f"{data}/account/commendations?includeStats=false&includeAll=true",
             {"stats": {}, "commendations": []},
         ),
-        # Gear.fetch's first page (gear.lua:10-58); purchases, drops and created gear join it (router.lua).
+        # Gear.fetch_paged reads page.size even when the inventory is empty (backend_utilities.lua:71-86).
         "gear_page_" + hashlib.sha256(gear.encode()).hexdigest()[:12]: (
             gear,
-            {"_embedded": {"items": []}, "_links": {}},
+            {"_embedded": {"items": []}, "_links": {}, "page": {"size": 500}},
         ),
     }
 

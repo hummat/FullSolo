@@ -12,7 +12,7 @@ As of FullSolo 1.0, offline you get:
 - levels up to 30 and weapon mastery
 - threat levels: a win at an operative's current threat level or above unlocks the next one (Solo Play's own menu offers every difficulty regardless)
 - the Battle for Tertium campaign, which a new operative starts at its first mission, with the Mourningstar's facilities opening as you win its story missions; you can skip the campaign when the Mourningstar first asks
-- new operatives of every archetype, prologue included, and of a DLC class if you own it on Steam
+- new operatives of every archetype, including DLC classes you own on Steam
 - the Armoury Exchange, Brunt's armoury, Hadron's crafting and the cosmetics vendor's outfits, weapon skins and trinkets for credits
 - Melk's contracts and his marks store
 - penances, their rewards and the penance track
@@ -34,7 +34,7 @@ Fatshark's reward rules aren't public. FullSolo's mission rewards, store prices,
 
 ## Starting without a recording
 
-If you run `offline` before FullSolo has recorded your account, it builds offline data from the game's own cache instead. That needs one earlier online start of Darktide on this PC. You then start as a new account: no operatives, no currency and nothing owned, with the DLC classes Steam says you own.
+If the game still has a cache from an earlier online start, you can run `offline` without recording your account. You start with no operatives, no currency and no gear, and create your first operative in the prologue. A blocked Linux run reached the prologue; finishing onboarding and the first campaign mission from this setup are still untested.
 
 To switch to your real account later, record it with `online` as in the README, then run `python3 tools/fullsolo.py build --new-save` and `offline`. The old save moves to a dated folder next to it.
 

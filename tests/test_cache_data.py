@@ -92,6 +92,17 @@ class CacheData(unittest.TestCase):
         self.assertEqual(len(gear), 1)
         self.assertIn("/account/gear?limit=500", files[gear[0]]["request_path"])
 
+    def test_new_account_serves_migrations_and_empty_inventory_at_sign_in(self):
+        dataset = self.build()
+        migrations = json.loads((dataset / "account_migrations.json").read_text())
+        self.assertFalse(migrations["status"]["hasPending"])
+        self.assertEqual(migrations["_links"]["migrate"]["href"], f"/data/{cache_data.ACCOUNT}/account/migrations")
+        (gear,) = dataset.glob("gear_page_*.json")
+        inventory = json.loads(gear.read_text())
+        self.assertEqual(inventory["_embedded"]["items"], [])
+        self.assertEqual(inventory["page"]["size"], 500)
+        self.assertNotIn("next", inventory["_links"])
+
     def test_the_newest_catalogue_backs_the_metadata(self):
         dataset = self.build(version=9)
         metadata = json.loads((dataset / "master_items_metadata.json").read_text())

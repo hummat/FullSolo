@@ -26,11 +26,11 @@ from extract_local_data import LOCAL, REPOSITORY, UUID, extract, local_path, red
 
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
-# settings, experience tables and the hub circumstance the hub server synced. Mastery and penance tracks
-# with the account's track state also come from the newer capture; the adapter serves saved weapon
-# mastery over it without lowering it. The blessing sticker book (account_traits) records the mastery
-# points spent on those tracks, so it comes from the same capture; online ranks only ever get added, and
-# the save keeps blessings bought offline as bits over it. Every other entry describes the account or its
+# settings, experience tables and the hub circumstance the hub server synced. Track definitions and the
+# aggregate track states also come from the newer capture. Individual track states already in the base
+# stay there: saved claims and progress are relative to them. The blessing sticker book (account_traits)
+# records mastery points spent; online ranks only ever get added, and the save keeps blessings bought
+# offline as bits over it. Every other entry describes the account or its
 # operatives, the captured Havoc state (havoc_latest, havoc_summary, havoc_status, havoc_orders) included:
 # it seeds the save's first Havoc order, so it stays with the save's base.
 GAME_DATA = {
@@ -59,6 +59,9 @@ GAME_DATA = {
 # capture quits at the operative selection, before the hub. FullSoloProbe's record files hold no sticker
 # book.
 OPTIONAL_GAME_DATA = {"hub_circumstance", "account_traits", "expedition_tracks"}
+# The operative-menu capture never opens stores or the Expedition terminal that requests layouts and
+# global stats. Keep those responses when a new capture did not ask for them.
+OPTIONAL_GAME_DATA_PREFIXES = ("storefront_", "track_layout_", "global_stats_")
 HUB_CIRCUMSTANCE = "hub_circumstance.json"
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 ACCOUNT_PATH = re.compile(rf"/data/({UUID.pattern})/account")
@@ -156,14 +159,16 @@ def merge_game_data(
         )
         for name in dropped:
             del new_files[name]
-        # Optional entries the new capture lacks stay the base's, like account and operative files. Stores
-        # load only when a session opens them (an online start that quits at the operative selection opens
-        # none), so a store the new capture did not visit keeps its earlier rotation.
-        kept = {
+        # A newer personal track state can invalidate claims already saved offline. Keep the base
+        # state for existing tracks and take the new capture's state only for tracks without one.
+        kept = {name for name in base_game_data if name.startswith("track_state_")}
+        for name in kept:
+            new_files.pop(name, None)
+        kept.update(
             name
             for name in base_game_data - new_files.keys()
-            if entry_name(name) in OPTIONAL_GAME_DATA or entry_name(name).startswith("storefront_")
-        }
+            if entry_name(name) in OPTIONAL_GAME_DATA or name.startswith(OPTIONAL_GAME_DATA_PREFIXES)
+        )
         base_game_data -= kept
         missing = sorted({described(entry_name(name)) for name in base_game_data - new_files.keys()})
         if missing:
@@ -231,7 +236,7 @@ def merge_game_data(
     replaced = len(base_game_data)
     print(
         f"Replaced {replaced} game-data files, added {len(new_files) - replaced}, "
-        f"kept {len(files) - len(new_files)} account and operative files, "
+        f"kept {len(files) - len(new_files)} base files, "
         f"dropped {len(dropped)} storefronts of operatives the base lacks: {destination}"
     )
     return destination

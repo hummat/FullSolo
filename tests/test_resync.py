@@ -170,6 +170,65 @@ class ResyncGameData(unittest.TestCase):
         self.assertEqual(self.read(merged, storefront), {"tag": "old"}, "the unopened store lost its rotation")
         self.assertEqual(self.read(merged, "game_settings.json"), {"tag": "new"})
 
+    def test_game_data_refresh_keeps_unvisited_expedition_responses(self):
+        routes = (
+            ("expedition_tracks.json", "/tracks/category/expedition"),
+            (f"track_layout_{TRACK}.json", f"/tracks/{TRACK}/graph/layout"),
+            ("global_stats_lw-mb.json", "/globaldata/stats/lw-mb/all"),
+        )
+        state_name = f"track_state_{TRACK}.json"
+        state_path = f"/data/{ACCOUNT}/trackstate/{TRACK}?errorOnEmpty=false"
+
+        def expedition(tag: str) -> list[str]:
+            return [
+                *capture_lines(tag),
+                *(http(seq, path, {"tag": tag}) for seq, (_, path) in enumerate(routes, 40)),
+                http(43, state_path, {"tag": tag}),
+            ]
+
+        expedition_base = self.local / "expedition_base"
+        extractor.extract(self.write_capture("expedition_base.jsonl", expedition("old")), expedition_base)
+        (base,) = expedition_base.iterdir()
+        menu = self.write_capture("menu_only.jsonl", capture_lines("menu"))
+        kept = resync.merge_game_data(base, menu, self.out)
+        for name in [*(name for name, _ in routes), state_name]:
+            self.assertEqual(self.read(kept, name), {"tag": "old"}, name)
+        self.assertEqual(self.read(kept, "game_settings.json"), {"tag": "menu"})
+
+        capture = self.write_capture("expedition_new.jsonl", expedition("new"))
+        merged = resync.merge_game_data(base, capture, self.out)
+        for name, _ in routes:
+            self.assertEqual(self.read(merged, name), {"tag": "new"}, name)
+        self.assertEqual(self.read(merged, state_name), {"tag": "old"})
+
+    def test_game_data_refresh_keeps_the_penance_claim_baseline(self):
+        track = "dec942ce-b6ba-439c-95e2-022c5d71394d"
+        definition_path = f"/tracks/{track}"
+        state_path = f"/data/{ACCOUNT}/trackstate/{track}?errorOnEmpty=false"
+        state_name = f"track_state_{track}.json"
+
+        def penances(tag: str, rewarded: int) -> list[str]:
+            return [
+                *capture_lines(tag),
+                http(40, definition_path, {"tag": tag}),
+                http(41, state_path, {"track": {"id": track, "state": {"rewarded": rewarded}}}),
+            ]
+
+        penance_base = self.local / "penance_base"
+        extractor.extract(self.write_capture("penance_base.jsonl", penances("old", 0)), penance_base)
+        (base,) = penance_base.iterdir()
+        capture = self.write_capture("penance_new.jsonl", penances("new", 1))
+        merged = resync.merge_game_data(base, capture, self.out)
+        # A claim saved for tier 1 is only valid if tier 1 wasn't already claimed in the base.
+        self.assertEqual(self.read(merged, state_name)["track"]["state"]["rewarded"], 0)
+        self.assertEqual(self.read(merged, f"track_{track}.json"), {"tag": "new"})
+        self.assertEqual(
+            self.read(merged, "manifest.json")["files"][state_name],
+            self.read(base, "manifest.json")["files"][state_name],
+        )
+        incomplete = self.write_capture("no_track_definition.jsonl", capture_lines("partial"))
+        self.assert_refused(base, incomplete, self.out, f"lacks game data the base has: track_{track}")
+
     def test_hub_circumstance_kept_without_hub_sync_and_replaced_with_one(self):
         # fullsolo.py online captures quit at the operative selection, before the hub server's sync
         # (mechanism_hub.lua:399-409), so a merge without one keeps the base's hub circumstance.

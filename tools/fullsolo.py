@@ -739,7 +739,7 @@ def offline(mods: Path) -> None:
     install_mod(mods, CONTROL)
     set_load_order(mods, ["FullSoloOffline", "SoloPlay", CONTROL])
     print(
-        "Next: start Darktide from Steam; Steam itself must be online. Run online (Play online) before playing "
+        "Next: start Darktide from Steam, online or in its offline mode. Run online (Play online) before playing "
         "online again."
     )
 

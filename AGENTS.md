@@ -40,4 +40,8 @@ Mock only engine members verified in the decompiled source or a runtime dump. Bu
 
 Tests alone cannot establish offline support. Follow `docs/validation.md`: cold launch, scoped connectivity evidence, mission completion and local-state inspection. Record failures and missing prerequisites. Do not treat hot reload, online startup followed by disconnection, or a successful tool launch as offline cold-boot proof.
 
+## Writing for readers
+
+Decide what each text must convey before writing it, and keep only that. The README does two jobs: say what FullSolo does and why it is worth having, then get it running. Release notes, the Nexus description and issue comments state the change or finding in a few plain sentences. Details a reader may want (rules, limits, run records, source citations) go into supporting docs under `docs/`, linked once; no reader should need them. Write README, release and Nexus text for players, not developers.
+
 Update affected docs with behavior changes. Use Conventional Commits (`type(scope): description`); do not add AI-attribution trailers. Do not push, release or make the repository public unless requested.

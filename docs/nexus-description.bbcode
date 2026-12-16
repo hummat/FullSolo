@@ -1,104 +1,31 @@
-FullSolo adds progression to Darktide's solo missions. [url=https://www.nexusmods.com/warhammer40kdarktide/mods/176]Solo Play[/url] already lets you play any mission alone with bots, but those missions pay nothing: your operative earns no experience, credits or loot. With FullSolo they pay experience, credits, materials and sometimes a weapon, your operatives level up to 30, and you spend what they earn at the Mourningstar's vendors and at Hadron.
+[url=https://www.nexusmods.com/warhammer40kdarktide/mods/176]Solo Play[/url] lets you play any Darktide mission alone with bots, but those missions pay nothing. FullSolo makes them pay experience, credits, materials and loot. Your operatives level up to 30, and you spend what they earn at the Mourningstar's vendors, much as Vermintide 2 let you progress in solo play.
 
-FullSolo can't send that progress to your Fatshark account: Fatshark's servers never granted those rewards, and submitting them would put the account at risk. So it keeps your progress in a local save on your PC. You start the game online once, and FullSolo records your account. From then on it answers the game's requests to Fatshark's servers itself, from that copy. Your online account keeps its own progress, and progress you make online later doesn't reach the local save. The one change FullSolo can make online is optional: when you start the game online, it offers to give your online operatives the builds you set up offline, using gear, cosmetics and talent points they already have online, and it changes nothing until you press Apply. If you played Vermintide 2, this will sound familiar: in November 2026 Fatshark [url=https://www.vermintide.com/news/mod-tools-out-now]announced[/url] local, offline progression for Vermintide 2's Modded Realm. It [url=https://forums.fatsharkgames.com/t/mod-tools-out-now/127983/28]copies your official save[/url] the first time you enter it, and the loot and experience you earn there stay apart from the Official Realm. Darktide has no such mode, so FullSolo builds one from your own account.
+FullSolo keeps this progress in a local save on your PC and never sends it to your Fatshark account. Since it answers the game's server requests itself, Darktide also stays playable while Fatshark's servers are down, and after they shut down for good.
 
-Since the game no longer talks to Fatshark's servers, FullSolo also keeps it playable while they are down for maintenance or an outage, and after Fatshark switches them off for good. Without FullSolo, Darktide stops at the title screen whenever it can't reach them, even if you only want to play alone.
-
-FullSolo needs your own copy of the game and your own account. It unlocks no premium content: the Commissary sells nothing offline, the cosmetics vendor sells only its offers for credits, and you can create an operative of a DLC class only if you own that DLC on Steam, which the game checks as it does online. The download contains no game files and no account data.
-
-FullSolo is early work. It is tested and works on Windows and on Linux with Proton. If something doesn't work for you, please report it (see [b]Bug reports[/b] below).
-
-[size=3][b]What works[/b][/size]
-
-Automated runs with the game's network blocked and one played session have shown:
-
-[list]
-[*]a start to the main menu with your operatives, and new operatives of all six archetypes (the prologue is skipped);
-[*]the Mourningstar with the facilities you had unlocked online;
-[*]Solo Play missions and missions from the Mourningstar's mission board that pay experience, credits, materials and sometimes a weapon, with levels up to 30 and weapon mastery;
-[*]story missions from the mission board or Solo Play's menu that advance their campaign;
-[*]Havoc orders from the Havoc terminal for operatives of level 30, with ranks that rise as you win;
-[*]the credits store, the armoury, the marks store's pre-rolled offers and crafting at Hadron;
-[*]the cosmetics vendor's outfits, weapon skins and trinkets for credits;
-[*]Melk's contracts, from won missions and collected materials up to the marks for the whole contract;
-[*]penance progress, penance rewards and the penance track.
-[/list]
-
-One mission has been played by hand offline so far; the others ran under an autopilot. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up; a lost one pays nothing. A mission from the board also pays its circumstance and side-mission bonuses. These amounts and the Havoc ranks follow FullSolo's own rules, since Fatshark's aren't public.
-
-New, and so far played only under the autopilot: wins at an operative's current threat level or above unlock the next one, the mission board lists a Maelstrom mission at Heresy and Auric, and Melk's contracts also ask for kills, boss kills, tomes and grimoires, and wins without dying, a task no run has drawn yet. Their counts and marks come from recorded online play; the threat level rule and the contract draw are FullSolo's fits to it.
-
-New, and played once by hand: as online, a new operative starts the Battle for Tertium campaign at its first mission, and the Mourningstar's facilities open as you win its story missions. A new Skitarii won that first mission, and the armoury opened. When the Mourningstar first asks, you can skip the campaign instead. Operatives created with FullSolo 0.4 or earlier keep their skipped campaign.
-
-While it runs, FullSolo shows short notices in the game: after sign-in, when it saves a purchase, crafting, a new operative or a mission reward, and when something fails.
+The only change FullSolo makes to your online account is an optional build sync: after you confirm it, your online operatives get the builds you set up offline, made from gear, cosmetics and talent points the account already has. Darktide's EULA forbids programs that intercept or redirect the game's traffic to Fatshark's servers, and FullSolo does that for your own game, so use it at your own risk.
 
 [size=3][b]Requirements[/b][/size]
 
 [list]
 [*]Darktide on Steam, on Windows or on Linux with Proton
-[*][url=https://www.nexusmods.com/warhammer40kdarktide/mods/19]Darktide Mod Loader[/url]
-[*][url=https://www.nexusmods.com/warhammer40kdarktide/mods/8]Darktide Mod Framework (DMF)[/url], with mods switched on
+[*][url=https://www.nexusmods.com/warhammer40kdarktide/mods/19]Darktide Mod Loader[/url] and [url=https://www.nexusmods.com/warhammer40kdarktide/mods/8]Darktide Mod Framework[/url], with mods switched on
 [*][url=https://www.nexusmods.com/warhammer40kdarktide/mods/176]Solo Play[/url]
-[*]On Linux, Python 3.11 or newer. On Windows, the download brings its own Python.
+[*]on Linux, Python 3.11 or newer (the Windows download brings its own)
 [/list]
 
-[size=3][b]Install[/b][/size]
+[size=3][b]Get it running[/b][/size]
 
-Download the zip by hand; no mod manager has been tried with it. Unpack it somewhere permanent outside Darktide's [font=Courier New]mods[/font] folder, such as your Documents folder. FullSolo installs its mods into the game itself and keeps your offline data in its own [font=Courier New]local[/font] folder, so keep that folder after installing.
-
-On Windows, double-click [font=Courier New]Play online.bat[/font] or [font=Courier New]Play offline.bat[/font]. The window stays open until you press a key, so you can read what it did. On Linux, run [font=Courier New]python3 tools/fullsolo.py online[/font] or [font=Courier New]offline[/font] in a terminal in the unpacked folder; without a command, it shows what the next start does and what to run next. Both find Darktide in your Steam libraries, and if they can't, the window says what to add.
-
-The Windows Python is the official embeddable package from python.org, under its own license in [font=Courier New]python/LICENSE.txt[/font]. The build checks it against a pinned SHA-256.
-
-[size=3][b]First offline start[/b][/size]
+Download the zip by hand and unpack it somewhere permanent outside Darktide's [font=Courier New]mods[/font] folder, such as your Documents folder. Keep that folder, since it holds your offline data, and unpack later versions into it.
 
 [list=1]
-[*]Run [font=Courier New]Play online[/font]. It installs the FullSoloProbe mod, which records your account on the next start.
-[*]Start Darktide from Steam as usual, online. Once the operative selection has loaded, wait a few seconds, then quit through the game's menu. Besides recording what the game loads anyway, the probe asks Fatshark's servers, through the game's own code, for the data your operative views and the vendors show. It only reads, and it removes login tokens before it saves anything.
-[*]Run [font=Courier New]Play offline[/font]. It turns the recording into offline data, installs the FullSoloOffline mod and creates your local save.
-[*]Start Darktide from Steam. Steam can be online or in its offline mode. With Steam offline, the game asks you once to accept its EULA, and FullSolo keeps your answer.
+[*]Run [font=Courier New]Play online.bat[/font] (Linux: [font=Courier New]python3 tools/fullsolo.py online[/font] in a terminal in the FullSolo folder).
+[*]Start Darktide from Steam. Once the operative selection has loaded, wait a few seconds and quit through the game's menu.
+[*]Run [font=Courier New]Play offline.bat[/font] (Linux: [font=Courier New]python3 tools/fullsolo.py offline[/font]).
+[*]Start Darktide from Steam. You now play offline, from your local save.
 [/list]
 
-If the game closed before the operative selection had loaded, [font=Courier New]Play offline[/font] says the recording is incomplete; repeat steps 1 and 2.
+To play online again, run [font=Courier New]Play online.bat[/font] before you start the game. After a game update, repeat steps 1 to 3; your save stays.
 
-Your other mods stay in the load order. The played session ran with 29 other mods, BetterBots among them, and none of them logged an error; any other mod is untested offline.
+The [url=https://github.com/hummat/FullSolo/blob/main/docs/guide.md]player guide on GitHub[/url] covers what works, switching in the game, taking offline builds online, importing online progress, troubleshooting and bug reports.
 
-[size=3][b]Switch in the game[/b][/size]
-
-With a Steam launch option, you choose online or offline in the game instead of running a launcher. This works on Linux; on Windows it is untested, and if FullSolo's folder moves, Darktide won't start until you remove the launch option. After the first [font=Courier New]Play online[/font] or [font=Courier New]Play offline[/font], run [font=Courier New]tools/fullsolo.py[/font] without a command (see the README) and paste the launch option it prints into Darktide's Properties in Steam. Then set Next start under Options, Mod Options, FullSolo, quit and start the game again from Steam. A notice at the title screen says what FullSolo did, in red with the reason if it failed. After a game update, that start plays online and records your account by itself.
-
-[size=3][b]Back online and after game updates[/b][/size]
-
-[font=Courier New]Play online[/font] switches FullSolo off, and the next start is a normal online start. Your local save stays, and [font=Courier New]Play offline[/font] picks it up again.
-
-Once you have a local save, [font=Courier New]Play online[/font] also installs the FullSoloSync mod. At the operative selection it compares your online operatives with their offline versions and, if you changed weapons, curios, worn cosmetics or talents offline, asks in a popup whether to apply those builds online. It lists what it would change and what it keeps: gear you bought or earned offline stays offline, emotes and poses stay as they are online, and a talent tree that needs more points than the online operative has stays as it is online. Press Apply or Not now. If you leave the main menu or the online service refuses a change, FullSoloSync stops and tells you what already went through. It never buys, crafts or spends anything, and it does nothing if the save belongs to another account.
-
-After a game update, an offline start ends at a sign-in error, and a FullSolo notice beside it says what to do: run [font=Courier New]Play online[/font], start the game online once and quit through the menu, then run [font=Courier New]Play offline[/font]. FullSolo takes the new game data from that recording and keeps your offline operatives and progress. If the update removed an item that your offline gear uses, FullSolo keeps that gear in the save but leaves it out of the game, and the game log names the item.
-
-A game update also switches mods off, and [font=Courier New]Play online[/font] and [font=Courier New]Play offline[/font] switch them on again with the Mod Loader's dtkit-patch. On Linux, put the Linux dtkit-patch from its [url=https://github.com/manshanko/dtkit-patch/releases]releases[/url] into the game's [font=Courier New]tools[/font] folder once.
-
-For a new FullSolo version, unpack it into the same folder as before, replacing the old files, and run [font=Courier New]Play offline[/font]. It reinstalls the mods and keeps your offline data and your save.
-
-[size=3][b]Known limits[/b][/size]
-
-[list]
-[*]A Skitarii, whose creator offers no skip, has played the prologue offline once, and nobody has compared the result with an online prologue yet. Solo Play's menu offers every difficulty, whatever the operative's threat level.
-[*]Havoc pays no weekly rewards.
-[*]The Psykhanium has no Mortis Trials offline.
-[*]Solo Play's expeditions run offline but pay nothing yet.
-[*]There is no co-op.
-[*]Steam's offline mode has been tested once, on Linux.
-[*]On Linux the game sometimes hangs when it quits, also without FullSolo. It has saved by then, so end the process.
-[/list]
-
-[size=3][b]Your data[/b][/size]
-
-The recording, FullSolo's [font=Courier New]local[/font] folder and [font=Courier New]mods/FullSoloOffline/data[/font] hold your account data, operatives and items. Keep them to yourself, and don't post them in comments or bug reports. To back up the save, copy [font=Courier New]mods/FullSoloSave[/font] while the game is closed.
-
-[size=3][b]Bug reports[/b][/size]
-
-If something breaks, open an [url=https://github.com/hummat/FullSolo/issues]issue on GitHub[/url] with your game and FullSolo versions and the lines starting with [font=Courier New][FullSoloOffline][/font] and [font=Courier New][FullSoloControl][/font] from the game's log, with ids and names removed. On Windows the log is in [font=Courier New]%APPDATA%\Fatshark\Darktide\console_logs[/font].
-
-The [url=https://github.com/hummat/FullSolo#readme]README[/url] covers the rest: uninstalling, blocking the game in the firewall and starting over with your current online operatives.
-
-[url=https://github.com/hummat/FullSolo]Source on GitHub[/url] (MIT license). FullSolo is a fan project and not affiliated with Fatshark.
+FullSolo is a fan project and not affiliated with Fatshark. [url=https://github.com/hummat/FullSolo]Source on GitHub[/url] (MIT license).

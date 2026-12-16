@@ -1094,28 +1094,34 @@ HavocBackend.refresh_settings = function(self)
 	end)
 end
 log("HOOK Havoc.refresh_settings installed (one participant offline)")
--- After a mission's reward: the original end, then the reward's end-of-round cards. Online the hub
--- refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that path is skipped, so drop
--- the store service's cached wallets (store_service.lua:384-401,421-429). Progression and profiles have no
--- client cache to drop: profiles_service.lua:27-88 refetches.
-local function settle_end(self, result, reason, original, rewarded)
-	local data_service = rewarded and Managers.data_service
+-- After a committed reward (router.mission_complete's result, nil when nothing was saved), once the mission's
+-- session report exists: the end-of-round cards. Online the hub refetches wallets after a mission
+-- (mechanism_hub.lua:120,137-140); offline that path is skipped, so drop the store service's cached wallets
+-- (store_service.lua:384-401,421-429). Progression and profiles have no client cache to drop:
+-- profiles_service.lua:27-88 refetches.
+local function show_rewards(rewarded)
+	if not rewarded then
+		return
+	end
+	local data_service = Managers.data_service
 	if data_service and data_service.store then
 		data_service.store:invalidate_wallets_cache()
 	end
-	local value = original(self, result, reason)
-	if rewarded and rewarded.experience then
+	if rewarded.experience then
 		show_experience(rewarded.experience)
 	end
-	if rewarded and rewarded.drop then
+	if rewarded.drop then
 		show_drop(rewarded.drop)
 	end
-	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then
+	if rewarded.mastery and #rewarded.mastery > 0 then
 		show_mastery(rewarded.mastery)
 	end
-	if rewarded then
-		retime_summary()
-	end
+	retime_summary()
+end
+-- The host's mission end: the original end, which fetches the session report, then the reward's cards.
+local function settle_end(self, result, reason, original, rewarded)
+	local value = original(self, result, reason)
+	show_rewards(rewarded)
 	return value
 end
 -- The mission end's local settlement: the won board entry's reward (missions.reward) and the activated
@@ -1213,6 +1219,59 @@ GameModeExpedition._gamemode_complete = terminal_complete(GameModeExpedition._ga
 	log(ok and "EXPEDITION node played loot=" .. loot or "EXPEDITION node not counted (" .. tostring(problem) .. ")")
 end)
 log("HOOK GameModeExpedition._gamemode_complete installed (local reward; original preserved)")
+-- A player who joins another player's session (issue #15, Realms) runs no _gamemode_complete: the end
+-- conditions are evaluated only on the server (game_mode_manager.lua:370-388). The client learns the outcome
+-- from rpc_game_mode_end_conditions_met (:408-412, registered for clients only at :41-43 and dispatched by
+-- name, network_event_delegate.lua:135-137), sent once the server's game mode reports done after the outro
+-- (game_mode_manager.lua:393-406). Each of the three modes sent rpc_fetch_session_report earlier,
+-- from its _gamemode_complete when the outro began (game_mode_coop_complete_objective.lua:107,132,141,147,153-161;
+-- game_mode_survival.lua:242,267,276-282,288-296; game_mode_expedition.lua:638,673,682-688,694-705), so
+-- SoloPlay's local report normally exists here; without it the cards are skipped and logged.
+-- FullSolo's joiner rule: the joiner earns as a mission started from SoloPlay's menu would, the challenge
+-- medians plus, in a coop mission, the team's collected materials (pickup_system.lua:1215-1228 reads them on a
+-- client) and its story, threat level and contract progress; trials and expeditions pay no materials, as on the
+-- host. The joiner started no board entry or Havoc mission and holds no expedition node, so none of those
+-- settle here. Outcomes other than won and lost ("n/a", network_lookup.lua:220-224) settle nothing.
+local GameModeManager = require("scripts/managers/game_mode/game_mode_manager")
+local end_conditions_met = GameModeManager.rpc_game_mode_end_conditions_met
+-- game_mode_settings_coop_complete_objective.lua:12, game_mode_settings_survival.lua:12,
+-- game_mode_settings_expedition.lua:13; true where the coop rule applies.
+local JOINER_MODES = { coop_complete_objective = true, survival = false, expedition = false }
+GameModeManager.rpc_game_mode_end_conditions_met = function(self, channel_id, outcome_id)
+	end_conditions_met(self, channel_id, outcome_id)
+	-- game_mode_manager.lua:166-172,430-432; the original set the outcome (:393-395).
+	local name = self:game_mode_name()
+	local coop = JOINER_MODES[name]
+	local result = self:end_conditions_met_outcome()
+	if coop == nil or (result ~= "won" and result ~= "lost") then
+		return
+	end
+	log("JOINER settle result=" .. result .. " mode=" .. name)
+	local materials, played = NO_MATERIALS, nil
+	if coop then
+		materials = result == "won"
+				and store.enabled
+				and { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
+			or nil
+		played = {
+			mission_name = Managers.state.mission:mission_name(),
+			circumstance_name = Managers.state.circumstance:circumstance_name(),
+			resistance = Managers.state.difficulty:get_resistance(),
+			stats = result == "won" and contract_stats() or nil,
+		}
+	end
+	show_rewards(
+		router.mission_complete(
+			self:game_mode(),
+			result,
+			Managers.state.difficulty:get_challenge(),
+			materials,
+			nil,
+			played
+		)
+	)
+end
+log("HOOK GameModeManager.rpc_game_mode_end_conditions_met installed (joiner reward; original preserved)")
 -- state_mission_server_exit.lua:41-43 hot-joins the hub after a mission. Offline that boot fails
 -- (party_immaterium_hub_session_boot.lua:150-156, run 7a) and the client state has no other exit.
 -- Leave as the system menu's Exit to main menu does (system_view_content_list.lua:402-411). The

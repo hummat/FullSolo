@@ -2633,6 +2633,7 @@ describe("offline router", function()
 	local completed
 	local game_mode_class
 	local terminal_classes, terminal_completed = {}, nil
+	local game_mode_manager_class
 	local wallet_invalidations
 	local early_store
 	local save_opens, save_refused
@@ -2784,6 +2785,24 @@ describe("offline router", function()
 			}
 			package.loaded[path] = terminal_classes[name]
 		end
+		-- game_mode_manager.lua:166-172,393-395,408-412,430-432: the client's end RPC decodes the outcome id
+		-- (network_lookup.lua:220-224) and records it; the game mode answers its settings name.
+		local outcomes = { "n/a", "won", "lost" }
+		game_mode_manager_class = {
+			rpc_game_mode_end_conditions_met = function(self, _, outcome_id)
+				self._end_conditions_met_outcome = outcomes[outcome_id]
+			end,
+			game_mode_name = function(self)
+				return self._game_mode:name()
+			end,
+			game_mode = function(self)
+				return self._game_mode
+			end,
+			end_conditions_met_outcome = function(self)
+				return self._end_conditions_met_outcome
+			end,
+		}
+		package.loaded["scripts/managers/game_mode/game_mode_manager"] = game_mode_manager_class
 		-- Engine members the reward hook reads: difficulty_manager.lua:68-70; hud_element_tactical_overlay.lua:2035-2044
 		-- (extension:system, pickup_system.lua:1215 get_collected_materials, backend_manager.lua:611 session_setting);
 		-- mission_manager.lua:65 mission_name; circumstance_manager.lua:25 circumstance_name.
@@ -3065,6 +3084,53 @@ describe("offline router", function()
 			table.concat(terminal_completed, ",") == "survival won,expedition won,survival lost,expedition lost",
 			"terminal game modes skipped their originals"
 		)
+	end)
+
+	-- A joiner (issue #15) settles on the server's end RPC: a won coop mission pays the challenge medians and
+	-- the team's collected materials to the selected operative, once per game mode; a loss pays no credits.
+	it("credits a joiner's won coop mission once on the end RPC and pays a lost one no credits", function()
+		local function joiner(name)
+			return setmetatable({
+				_game_mode = {
+					name = function()
+						return name
+					end,
+				},
+			}, { __index = game_mode_manager_class })
+		end
+		local function saved()
+			local state = early_store.state
+			-- A currency is saved in the operative's wallet or the account's, wherever the capture holds it.
+			local function amount(currency)
+				local owned = state.wallets[character_id] and state.wallets[character_id][currency]
+				return (owned or state.wallets[account_id][currency]).amount
+			end
+			return {
+				seq = state.mission_seq,
+				credits = amount("credits"),
+				plasteel = amount("plasteel"),
+				diamantine = amount("diamantine"),
+				xp = state.progression[character_id].currentXp,
+			}
+		end
+		local before = saved()
+		local won = joiner("coop_complete_objective")
+		won:rpc_game_mode_end_conditions_met(1, 2)
+		local after = saved()
+		assert.is_true(
+			has_log("[FullSoloOffline] JOINER settle result=won mode=coop_complete_objective")
+				and won:end_conditions_met_outcome() == "won"
+				and after.seq == before.seq + 1
+				and after.credits == before.credits + 4180
+				and after.plasteel == before.plasteel + 30
+				and after.diamantine == before.diamantine + 3
+				and after.xp == before.xp + 2000,
+			"the joiner's won coop mission did not pay medians and materials"
+		)
+		won:rpc_game_mode_end_conditions_met(1, 2)
+		joiner("coop_complete_objective"):rpc_game_mode_end_conditions_met(1, 3)
+		joiner("hub"):rpc_game_mode_end_conditions_met(1, 2)
+		assert.are.same(after, saved(), "the joiner was paid twice for one mission, for a loss or for another mode")
 	end)
 
 	-- The main menu after the exit presses Play once, when the button is shown, enabled and on top.

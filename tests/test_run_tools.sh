@@ -113,7 +113,7 @@ stubs=$tmp/stubs
 game_dir=$tmp/game
 save=$game_dir/mods/FullSoloSave
 mkdir -p "$repo/tools" "$repo/build" "$tmp/darktide-devkit/tools" "$game_dir/mods" "$stubs"
-cp tools/fullsolo-run.sh "$repo/tools/"
+cp tools/{fullsolo-run.sh,run_import.py,fullsolo.py,resync.py,extract_local_data.py,cache_data.py} "$repo/tools/"
 touch "$repo/build/FullSoloOffline.zip" "$repo/build/FullSoloProbe.zip"
 # shellcheck disable=SC2016 # "$1" belongs to the stub
 printf '#!/bin/sh\n[ "$1" != status ] || echo "verdict: blocked"\n' >"$stubs/netblock"
@@ -126,6 +126,9 @@ cat >"$stubs/unzip" <<'EOF'
 #!/bin/sh
 mod=$5/$(basename "$3" .zip)
 mkdir -p "$mod" && : >"$mod/from-zip"
+if [ "${mod##*/}" = FullSoloOffline ] && [ -n "$STUB_IMPORT_DATA" ]; then
+	cp -R "$STUB_IMPORT_DATA" "$mod/data"
+fi
 EOF
 # The stub game records its arguments and the save and offline data it starts with, then writes a
 # slot and a probe capture as the adapter and the probe would. STUB_BREAK makes the run's evidence
@@ -136,6 +139,27 @@ printf '%s\n' "$@" >"$STUB_ARGS"
 mods=$DARKTIDE_DIR/mods
 cp -R "$mods/FullSoloSave" "$STUB_SEEN"
 [ ! -e "$mods/FullSoloOffline" ] || cp -R "$mods/FullSoloOffline" "$STUB_SEEN.offline"
+[ ! -e "$mods/FullSoloProbe/capture-run.jsonl" ] || cp "$mods/FullSoloProbe/capture-run.jsonl" "$STUB_SEEN.probe"
+if [ -n "$STUB_IMPORT_OUTCOME" ]; then
+	python3 - "$mods/FullSoloOffline/import" "$STUB_IMPORT_OUTCOME" <<'PY' || exit 1
+import json
+import sys
+from pathlib import Path
+
+pending = Path(sys.argv[1])
+offer = json.loads((pending / "pending.json").read_text())
+assert len(offer["operatives"]) == 1 and offer["account"]
+if sys.argv[2] == "accept":
+    (pending / "accept").write_text(offer["id"], encoding="ascii")
+else:
+    choice = {
+        "id": offer["id"],
+        "operatives": {offer["operatives"][0]["id"]: sys.argv[2] == "mixed"},
+        "account": sys.argv[2] != "mixed",
+    }
+    (pending / "choice.json").write_text(json.dumps(choice), encoding="utf-8")
+PY
+fi
 printf game >"$mods/FullSoloSave/slot-b.json"
 mkdir -p "$mods/FullSoloProbe" && printf capture >"$mods/FullSoloProbe/capture-run.jsonl"
 if [ -n "$STUB_BREAK" ]; then
@@ -152,9 +176,10 @@ day=$(date +%F)
 run_mode() {
 	local mode=$1 status=$2 label=$3
 	shift 3
-	rm -rf "$tmp/seen" "$tmp/seen.offline" "$tmp/args"
+	rm -rf "$tmp/seen" "$tmp/seen.offline" "$tmp/seen.probe" "$tmp/args"
 	env PATH="$stubs:$PATH" FULLSOLO_NETBLOCK_BIN="$stubs/netblock" DARKTIDE_DIR="$game_dir" \
 		STUB_SEEN="$tmp/seen" STUB_ARGS="$tmp/args" STUB_STATUS="$status" STUB_BREAK="${STUB_BREAK:-}" \
+		STUB_IMPORT_DATA="${STUB_IMPORT_DATA:-}" STUB_IMPORT_OUTCOME="${STUB_IMPORT_OUTCOME:-}" \
 		"$repo/tools/fullsolo-run.sh" "$mode" --label "$label" "$@" >"$tmp/run.out" 2>&1
 }
 run_offline() { run_mode offline "$@"; }
@@ -210,9 +235,23 @@ done
 	fail "offline did not pass --board-campaign's value after it"
 run_mode play 0 play-horde --horde-mission && fail "play accepted --horde-mission"
 run_offline 0 bogus --bogus && fail "offline accepted an unknown option"
-for flag in --horde-mission --expedition-mission --havoc-reward --board-campaign --exchange-offers; do
+for flag in --horde-mission --expedition-mission --havoc-reward --board-campaign --exchange-offers \
+	--board-map --horde-first-wave --import-choices; do
 	grep -q -- "\[$flag" "$tmp/run.out" || fail "the usage does not name $flag"
 done
+
+run_offline 0 orthus --stop-at hub_mission --board-mission --board-campaign player-journey --board-map km_enforcer_twins ||
+	fail "named Orthus run was refused"
+[[ $(grep -A1 -x -- --board-map "$tmp/args" | tail -n 1) == km_enforcer_twins ]] ||
+	fail "named Orthus run did not forward its map"
+run_offline 0 no-campaign --board-map km_enforcer_twins && fail "--board-map without a campaign was not refused"
+[[ ! -e $tmp/seen ]] || fail "invalid --board-map launched"
+run_offline 0 mortis --stop-at hub_mission --horde-mission --horde-first-wave ||
+	fail "first-wave Mortis run was refused"
+grep -qx -- --horde-first-wave "$tmp/args" || fail "first-wave Mortis run did not forward its end condition"
+run_offline 0 wrong-end --horde-mission --mission-end complete --horde-first-wave &&
+	fail "--horde-first-wave with combat completion was not refused"
+[[ ! -e $tmp/seen ]] || fail "incompatible --horde-first-wave launched"
 
 # A player's save and offline data leave the run's way and come back unchanged, also after a
 # failing runner; the run's FullSoloOffline and probe capture do not stay behind.
@@ -232,6 +271,94 @@ diff -r "$tmp/player-offline" "$offline_dir" >/dev/null || fail "the player's of
 [[ $(cat "$repo/evidence/$day-parked/save/slot-b.json" 2>/dev/null) == game ]] || fail "parked run's save not kept as evidence"
 [[ -f $repo/evidence/$day-parked/capture-run.jsonl && ! -e $game_dir/mods/FullSoloProbe/capture-run.jsonl ]] ||
 	fail "the run's probe capture was not moved into its evidence"
+
+# Use the synthetic player-tool recordings with the actual import stager. Only the game
+# writing the popup result, and package unpacking into the temporary checkout, are stubbed.
+PYTHONPATH="$repo/tools:$PWD/tests" python3 - "$tmp" <<'PY'
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from test_fullsolo import ACCOUNT, GameFolder, extractor, read
+
+root = Path(sys.argv[1])
+fixture = GameFolder()
+try:
+    fixture.setUp()
+    fixture.marker.parent.mkdir()
+    base = extractor.LOCAL / "run-fixture"
+    extractor.extract(fixture.operative_capture("base", batch=True), base)
+    (data,) = base.iterdir()
+    shutil.copytree(data, root / "import-data")
+    shutil.copyfile(fixture.operative_capture("online", batch=True, credits=150), root / "import-recording.jsonl")
+    seed = root / "import-seed" / "save"
+    seed.mkdir(parents=True)
+    (seed / "slot-a.json").write_text(json.dumps({
+        "account_sub": ACCOUNT,
+        "capture_sha256": read(data / "manifest.json")["capture_sha256"],
+        "version": 1,
+        "generation": 3,
+        "state": {},
+    }), encoding="utf-8")
+finally:
+    fixture.doCleanups()
+PY
+source="$tmp/import-recording.jsonl"
+chmod 400 "$source"
+cp "$source" "$tmp/source-before"
+probe_dir="$game_dir/mods/FullSoloProbe"
+printf online >"$probe_dir/capture-run.jsonl"
+printf 100 >"$probe_dir/FULLSOLO_CAPTURE"
+cp -R "$probe_dir" "$tmp/player-probe"
+import_args=(--save "$tmp/import-seed" --import-capture "$source")
+
+run_offline 0 no-import-source --save "$tmp/import-seed" --import-choices import &&
+	fail "--import-choices without a recording was not refused"
+run_offline 0 no-import-choices "${import_args[@]}" && fail "--import-capture without choices was not refused"
+run_offline 0 no-import-seed --import-capture "$source" --import-choices import &&
+	fail "an import on a fresh save was not refused"
+run_offline 0 installed-source --save "$tmp/import-seed" --import-capture "$probe_dir/capture-run.jsonl" \
+	--import-choices import,keep && fail "an installed recording was not refused"
+[[ ! -e $tmp/seen && ! -e $park ]] || fail "invalid import arguments launched or parked the player"
+
+STUB_IMPORT_DATA="$tmp/import-data" run_offline 0 import-unbound --save "$repo/evidence/$day-fresh" \
+	--import-capture "$source" --import-choices import,keep && fail "an unbound import seed was not refused"
+[[ ! -e $tmp/seen && ! -e $park ]] || fail "unbound import seed launched or left the player parked"
+
+STUB_IMPORT_DATA="$tmp/import-data" run_offline 0 import-count "${import_args[@]}" --import-choices import &&
+	fail "a plan missing one offered choice was not refused"
+grep -q 'the recording offers 2 import choices; got 1' "$tmp/run.out" || fail "the import choice count refusal was unclear"
+[[ ! -e $tmp/seen && ! -e $park ]] || fail "wrong import choice count launched or left the player parked"
+
+STUB_IMPORT_DATA="$tmp/import-data" STUB_IMPORT_OUTCOME=mixed run_offline 0 import-mixed \
+	"${import_args[@]}" --import-choices import,keep || fail "matching mixed choices failed: $(tail -n 4 "$tmp/run.out")"
+[[ $(grep -A1 -x -- --import-choices "$tmp/args" | tail -n 1) == import,keep &&
+	$(grep -A1 -x -- --stop-at "$tmp/args" | tail -n 1) == main_menu ]] ||
+	fail "mixed import did not forward the menu plan"
+[[ -f $repo/evidence/$day-import-mixed/import/choice.json && ! -e $tmp/seen.probe ]] ||
+	fail "mixed import did not preserve the game decision or started with the live probe capture"
+
+STUB_IMPORT_DATA="$tmp/import-data" STUB_IMPORT_OUTCOME=accept run_offline 0 import-accept \
+	"${import_args[@]}" --import-choices import,import || fail "matching accept marker failed: $(tail -n 4 "$tmp/run.out")"
+[[ -s $repo/evidence/$day-import-accept/import/accept ]] || fail "import accept marker was not kept"
+
+STUB_IMPORT_DATA="$tmp/import-data" STUB_IMPORT_OUTCOME=reversed run_offline 0 import-reversed \
+	"${import_args[@]}" --import-choices import,keep && fail "reversed operative and account choices reported success"
+grep -q 'the game did not save exactly the requested import choices' "$tmp/run.out" ||
+	fail "the reversed choice failure was unclear"
+[[ -s $repo/evidence/$day-import-reversed/import/choice.json ]] || fail "wrong import choices were not kept as evidence"
+
+for item in save offline probe; do
+	case $item in
+		save) installed=$save ;;
+		offline) installed=$offline_dir ;;
+		probe) installed=$probe_dir ;;
+	esac
+	diff -r "$tmp/player-$item" "$installed" >/dev/null || fail "import changed the player's $item"
+done
+cmp -s "$source" "$tmp/source-before" || fail "import changed the source recording"
+[[ ! -e $park ]] || fail "import left the player parked"
 
 # A failed copy leaves the run's save in place, so the player's save stays parked and the next run refuses.
 STUB_BREAK=1 run_offline 0 broken && fail "run whose save copy failed reported success"

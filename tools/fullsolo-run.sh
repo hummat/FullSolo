@@ -3,13 +3,14 @@
 #
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
-#                                 [--mission-end quit|complete|run_through] [--after-end quit|main_menu|hub]
+#                                 [--mission-end quit|complete|run_through|opening] [--after-end quit|main_menu|hub]
 #                                 [--select-archetype ARCHETYPE[:K]] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
 #                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--board-circumstance]
-#                                 [--board-page PAGE] [--board-category common|maelstrom] [--board-campaign CAMPAIGN]
-#                                 [--havoc-mission] [--horde-mission] [--expedition-mission] [--havoc-reward] [--exchange-offers]
+#                                 [--board-page PAGE] [--board-category common|maelstrom] [--board-campaign CAMPAIGN] [--board-map MAP]
+#                                 [--havoc-mission] [--horde-mission] [--horde-first-wave] [--expedition-mission] [--havoc-reward] [--exchange-offers]
+#                                 [--import-choices import,keep,... --import-capture PATH --save EVIDENCE_DIR]
 #                                 [--soloplay-mode normal|expedition] [--kill-enemies] [--side-pickups]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
@@ -31,7 +32,9 @@
 # save directory with its marker (empty for --save fresh, the default; seeded with the slots of
 # an earlier run's EVIDENCE_DIR/save/ otherwise), and on exit copy that save to
 # evidence/<date>-<label>/save/, remove the run's save and FullSoloOffline and move the parked
-# folders back. While mods/FullSoloParked exists, they refuse to start. capture does not use a save.
+# folders back. An import run also parks FullSoloProbe, stages from a standalone recording, and
+# keeps the popup result under evidence/<date>-<label>/import/ without applying it.
+# While mods/FullSoloParked exists, offline and play refuse to start. capture does not use a save.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -47,6 +50,7 @@ SLICE_DIR=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/fu
 SAVE_DIR=$GAME/mods/FullSoloSave
 SAVE_MARKER=fullsolo-local-save
 OFFLINE_DIR=$GAME/mods/FullSoloOffline
+PROBE_DIR=$GAME/mods/FullSoloProbe
 PARK_DIR=$GAME/mods/FullSoloParked
 
 die() {
@@ -55,7 +59,7 @@ die() {
 }
 
 usage() {
-	sed -n '4,15s/^# \{0,1\}//p' "$0" >&2
+	sed -n '4,/^#$/s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 }
 
@@ -103,7 +107,7 @@ collect() {
 	else
 		echo "console log: none reported by the runner" >&2
 	fi
-	capture=$(find "$GAME/mods/FullSoloProbe" -maxdepth 1 -name 'capture-*.jsonl' \
+	capture=$(find "$PROBE_DIR" -maxdepth 1 -name 'capture-*.jsonl' \
 		-newer "$evidence/.launch" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-) || true
 	if [[ -n $capture ]]; then
 		mv -- "$capture" "$evidence/"
@@ -144,7 +148,7 @@ check_save() {
 			die "--save $from: no slot-a.json or slot-b.json in $from/save/"
 	fi
 	[[ ! -e $PARK_DIR && ! -L $PARK_DIR ]] ||
-		die "$PARK_DIR exists: an interrupted run left the player's FullSoloSave or FullSoloOffline there;" \
+		die "$PARK_DIR exists: an interrupted run left the player's FullSolo state there;" \
 			"with the game closed, move them back into $GAME/mods and remove $PARK_DIR"
 }
 
@@ -152,7 +156,7 @@ check_save() {
 # which restore_player moves back what was parked.
 park_player() {
 	local dir
-	for dir in "$SAVE_DIR" "$OFFLINE_DIR"; do
+	for dir in "$SAVE_DIR" "$OFFLINE_DIR" "$@"; do
 		[[ -e $dir || -L $dir ]] || continue
 		[[ -d $PARK_DIR ]] || mkdir -- "$PARK_DIR" || die "cannot create $PARK_DIR"
 		mv -- "$dir" "$PARK_DIR/" || die "cannot move $dir to $PARK_DIR"
@@ -160,14 +164,17 @@ park_player() {
 	done
 }
 
-# Removes the run's FullSoloOffline and moves the parked folders back. A folder whose place is
-# taken, such as the run's save after a failed copy, stays parked, and the next run refuses to start.
+# Removes the run's offline mod and, for import runs, its probe. A player's folder whose place
+# is taken, such as the save after a failed copy, stays parked, and the next run refuses to start.
 restore_player() {
 	local failed=0 name
 	if ((installed)); then
 		rm -rf -- "$OFFLINE_DIR" || failed=1
 	fi
-	for name in FullSoloSave FullSoloOffline; do
+	if ((probe_installed)); then
+		rm -rf -- "$PROBE_DIR" || failed=1
+	fi
+	for name in FullSoloSave FullSoloOffline FullSoloProbe; do
 		[[ -e $PARK_DIR/$name || -L $PARK_DIR/$name ]] || continue
 		if [[ ! -e $GAME/mods/$name && ! -L $GAME/mods/$name ]] && mv -- "$PARK_DIR/$name" "$GAME/mods/"; then
 			echo "restored $GAME/mods/$name"
@@ -220,6 +227,9 @@ finish_offline() {
 				"then run 'sudo $NETBLOCK unblock' once the game is gone." >&2
 			while slice_populated; do sleep 2; done
 		fi
+		if ((import_attempted)); then
+			python3 "$REPO/tools/run_import.py" check "$GAME/mods" "$evidence/import" || status=1
+		fi
 		# shellcheck disable=SC2024 # the user, not root, writes the evidence files
 		sudo -n "$NETBLOCK" status >"$evidence/netblock-status.txt" 2>&1
 		if [[ -n $launch_epoch ]]; then
@@ -234,8 +244,8 @@ finish_offline() {
 		fi
 	fi
 	finish_save || status=1
-	restore_player || status=1
 	[[ ! -e $evidence/autopilot.out ]] || collect
+	restore_player || status=1
 	echo "--- summary ($evidence)"
 	grep -h 'autopilot: quitting (' "$evidence/autopilot.out" 2>/dev/null | tail -n 1 ||
 		echo "no autopilot quit line"
@@ -263,23 +273,41 @@ user_load_order() {
 # takes autopilot plan options; play runs the runner's --manual mode for a person to play.
 blocked_run() {
 	local mode=$1 label=$1 save=fresh args=() pre on_start user_mods=0 mods extra
+	local import_choices='' import_capture='' stop_at='' mods_path probe_to_park=()
+	local board_map='' board_campaign='' horde_first_wave=0 horde_mission=0 mission_end=quit
 	shift
 	while (($#)); do
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
 			--save) save=${2:?--save needs a value}; shift 2 ;;
+			--import-capture)
+				[[ $mode == offline ]] || usage
+				import_capture=${2:?--import-capture needs a value}
+				shift 2
+				;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-archetype | --buy-offer | \
 				--buy-kind | --create-operative | --missions | --craft | --contract-reroll | --soloplay-mode | --board-page | \
-				--board-category | --board-campaign)
+				--board-category | --board-campaign | --board-map | --import-choices)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
+				case $1 in
+					--stop-at) stop_at=$2 ;;
+					--mission-end) mission_end=$2 ;;
+					--board-campaign) board_campaign=$2 ;;
+					--board-map) board_map=$2 ;;
+					--import-choices) import_choices=$2 ;;
+				esac
 				shift 2
 				;;
 			--invulnerable | --equip-bought | --buy-blessing | --talents | --claim-penances | --contracts | --buy-cosmetic | \
 				--board-mission | --board-circumstance | --havoc-mission | --kill-enemies | --side-pickups | \
-				--horde-mission | --expedition-mission | --havoc-reward | --exchange-offers)
+				--horde-mission | --horde-first-wave | --expedition-mission | --havoc-reward | --exchange-offers)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
+				case $1 in
+					--horde-mission) horde_mission=1 ;;
+					--horde-first-wave) horde_first_wave=1 ;;
+				esac
 				shift
 				;;
 			--user-mods)
@@ -289,6 +317,29 @@ blocked_run() {
 			*) usage ;;
 		esac
 	done
+	if [[ -n $board_map ]]; then
+		[[ $board_map =~ ^[a-z0-9_]+$ && -n $board_campaign ]] ||
+			die "--board-map takes a lowercase internal map ID and needs --board-campaign"
+	fi
+	if ((horde_first_wave)); then
+		[[ $horde_mission == 1 && $mission_end == quit ]] ||
+			die "--horde-first-wave needs --horde-mission and --mission-end quit"
+	fi
+	if [[ -n $import_choices || -n $import_capture ]]; then
+		[[ -n $import_choices && -n $import_capture && $save != fresh ]] ||
+			die "--import-choices and --import-capture must be used together with --save EVIDENCE_DIR"
+		[[ $import_choices =~ ^(import|keep)(,(import|keep))*$ ]] ||
+			die "--import-choices takes a comma-separated list of import or keep"
+		[[ -z $stop_at || $stop_at == main_menu ]] || die "--import-choices needs --stop-at main_menu"
+		((!user_mods)) || die "--import-choices cannot load --user-mods"
+		[[ -n $stop_at ]] || args+=(--stop-at main_menu)
+		[[ -f $import_capture && -r $import_capture ]] || die "--import-capture must be a readable recording file"
+		import_capture=$(readlink -f -- "$import_capture")
+		mods_path=$(readlink -f -- "$GAME/mods")
+		[[ $import_capture != "$mods_path/"* ]] ||
+			die "--import-capture must be a standalone recording outside the installed mods"
+		probe_to_park=("$PROBE_DIR")
+	fi
 	# shellcheck disable=SC2054 # the commas belong to the --mods value
 	if [[ $mode == play ]]; then
 		mods=FullSoloOffline,FullSoloProbe,SoloPlay
@@ -309,14 +360,18 @@ blocked_run() {
 	check_save "$save"
 	prepare "$label" FullSoloOffline.zip FullSoloProbe.zip
 
-	blocked=0 launch_epoch='' save_created=0 installed=0
+	blocked=0 launch_epoch='' save_created=0 installed=0 probe_installed=0 import_attempted=0
 	trap finish_offline EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
-	park_player
+	park_player "${probe_to_park[@]}"
 	installed=1
+	probe_installed=${#probe_to_park[@]}
 	install_zips FullSoloOffline.zip FullSoloProbe.zip
 	create_save "$save"
+	if [[ -n $import_choices ]]; then
+		python3 "$REPO/tools/run_import.py" stage "$GAME/mods" "$evidence/import" "$import_capture" "$import_choices"
+	fi
 	systemctl --user start fullsolo.slice
 	# From here on finish_offline unblocks, even when block fails halfway.
 	blocked=1
@@ -338,6 +393,7 @@ blocked_run() {
 	launch_epoch=$(date +%s)
 	[[ $mode != play ]] ||
 		echo "play: the game starts under the block; play the session, then quit through the game's own menu"
+	[[ -z $import_choices ]] || import_attempted=1
 	run_autopilot "${args[@]}" --pre-launch "$pre" --on-start "$on_start"
 	return "$runner_status"
 }

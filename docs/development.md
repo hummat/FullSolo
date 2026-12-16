@@ -7,7 +7,7 @@
 
 ## Scope
 
-While Fatshark's services run, SoloPlay and BetterBots already provide solo missions with capable bots, but without rewards. FullSolo adds two things: independence from those services, so the game keeps working through outages and after a shutdown, and persistent local progression kept in a separate local save. Co-op with friends without Fatshark's matchmaking is a later goal; Realms Server is the first prior art to study ([architecture notes](architecture.md#prior-art)).
+While Fatshark's services run, SoloPlay and BetterBots already provide solo missions with capable bots, but without rewards. FullSolo adds two things: independence from those services, so the game keeps working through outages and after a shutdown, and persistent local progression kept in a separate local save. Co-op with friends without Fatshark's matchmaking goes through Realms Server ([architecture notes](architecture.md#prior-art)); FullSolo's side of it waits for a two-player test ([validation](validation.md#3-persist-separate-local-state)).
 
 Progress earned locally stays local. Moving it to the official account would mean submitting rewards that Fatshark's servers never granted, which would put that account at risk. FullSolo is independent of [BetterBots](https://github.com/hummat/BetterBots), an optional bot-behavior mod rather than an offline backend.
 

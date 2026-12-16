@@ -541,10 +541,6 @@ describe("offline router", function()
 			),
 			"foreign operative equip accepted"
 		)
-		rejected(
-			saved_backend:title_request(inventory_path .. "slot_primary", { method = "DELETE" }),
-			"unequip accepted"
-		)
 		assert.is_true(
 			store.generation == generation and served_operative(1).inventory.slot_primary == "gear-2",
 			"denied equip changed the save"
@@ -558,6 +554,32 @@ describe("offline router", function()
 					== "fulfilled"
 				and served_operative(1).inventory.slot_secondary == "gear-3",
 			"equip into an empty slot refused"
+		)
+	end)
+
+	-- characters.lua:57-67: the inventory empties a slot with one DELETE per slot, as when a cosmetic is removed.
+	it("empties a filled slot over the captured one and fills it again on the next equip", function()
+		local slot_path = inventory_path .. "slot_primary"
+		assert.is_true(
+			saved_backend:title_request(slot_path, { method = "DELETE" }).state == "fulfilled"
+				and served_operative(1).inventory.slot_primary == nil,
+			"the emptied slot is still served, or the captured item came back"
+		)
+		generation = store.generation
+		rejected(saved_backend:title_request(slot_path, { method = "DELETE" }), "an empty slot emptied")
+		rejected(
+			saved_backend:title_request(
+				character_path .. foreign_id .. "/inventory/slot_primary",
+				{ method = "DELETE" }
+			),
+			"a foreign operative's slot emptied"
+		)
+		assert.is_true(store.generation == generation, "a denied unequip changed the save")
+		assert.is_true(
+			put(saved_backend, inventory_path, { { instanceId = "gear-2", slotId = "slot_primary" } }).state
+					== "fulfilled"
+				and served_operative(1).inventory.slot_primary == "gear-2",
+			"the emptied slot was not equipped again"
 		)
 	end)
 
@@ -2629,6 +2651,7 @@ describe("offline router", function()
 	local session_class
 	local play_presses
 	local main_menu_view_class
+	local terminal_views
 	local exit_to_main_menu_state
 	local completed
 	local game_mode_class
@@ -2731,6 +2754,30 @@ describe("offline router", function()
 		play_presses = 0
 		main_menu_view_class = { _update_play_button_state = function() end }
 		package.loaded["scripts/ui/views/main_menu_view/main_menu_view"] = main_menu_view_class
+		-- The terminals' start checks: the board polls its issues (mission_board_view.lua:945-947,1081-1085);
+		-- the Psykhanium and expedition views lock Play for a Private start alone (horde_play_view.lua:550-553,
+		-- expedition_view.lua:880-891).
+		terminal_views = {
+			board = {
+				_poll_issue_localized = function(self, issue_key, _, should_add)
+					self.issues[issue_key] = should_add
+				end,
+			},
+			horde = {
+				_update_can_start_mission = function(self)
+					self.locked = self._private_match
+					return self.locked
+				end,
+			},
+			expedition = {
+				_update_can_start_mission = function(self)
+					self.locked = self._current_match_visibility == "private"
+				end,
+			},
+		}
+		package.loaded["scripts/ui/views/mission_board_view/mission_board_view"] = terminal_views.board
+		package.loaded["scripts/ui/views/horde_play_view/horde_play_view"] = terminal_views.horde
+		package.loaded["scripts/ui/views/expedition_view/expedition_view"] = terminal_views.expedition
 		-- game_states/game/state_exit_to_main_menu.lua: the state a left session's timeout returns.
 		exit_to_main_menu_state = {}
 		package.loaded["scripts/game_states/game/state_exit_to_main_menu"] = exit_to_main_menu_state
@@ -3187,6 +3234,28 @@ describe("offline router", function()
 		assert.is_true(
 			changed_to == "hub" and online_searches == 0,
 			"Play after a mission searched online instead of the local hub"
+		)
+		-- In the local hub a terminal set to Private starts alone, and the player's toggles stay as they were.
+		local board, horde, expedition =
+			{ issues = {} }, { _private_match = true }, { _current_match_visibility = "private" }
+		terminal_views.board._poll_issue_localized(
+			board,
+			"private_error",
+			2,
+			true,
+			"loc_mission_board_cannot_private_match"
+		)
+		terminal_views.board._poll_issue_localized(board, "mission_locked", 2, true, "loc_mission_board_locked_issue")
+		local horde_locked = terminal_views.horde._update_can_start_mission(horde)
+		terminal_views.expedition._update_can_start_mission(expedition)
+		assert.is_true(
+			board.issues.private_error == false
+				and board.issues.mission_locked == true
+				and horde_locked == false
+				and horde._private_match == true
+				and expedition.locked == false
+				and expedition._current_match_visibility == "private",
+			"a terminal refused a Private start alone, the board dropped another issue, or a toggle changed"
 		)
 		changed_to, left_session._left_session_done = nil, false
 		local next_state, context = session_class.find_available_session(hub_session)

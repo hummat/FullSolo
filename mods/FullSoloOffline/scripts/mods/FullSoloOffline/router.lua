@@ -835,7 +835,8 @@ local function valid_height(value)
 	return type(value) == "number" and value == value and value > 0 and value ~= math.huge
 end
 
--- Served inventories by operative: captured or created inventory with saved slot changes.
+-- Served inventories by operative: captured or created inventory with saved slot changes. A saved slot of
+-- false was emptied offline (the router's unequip) and is served empty.
 local function inventories(data, state, created)
 	local result = {}
 	local function add(id, inventory)
@@ -845,7 +846,7 @@ local function inventories(data, state, created)
 		end
 		local saved = state.characters and state.characters[id]
 		for slot, uuid in pairs(type(saved) == "table" and type(saved.inventory) == "table" and saved.inventory or {}) do
-			result[id][slot] = uuid
+			result[id][slot] = uuid or nil
 		end
 	end
 	for _, character in ipairs(data.characters.characters) do
@@ -2397,6 +2398,9 @@ function Router.validate_state(data, state, creation, havoc)
 					-- The item must fit the slot; the operative need not have held the slot before. Gear whose item
 					-- the catalogue lacks stays equipped unchecked: penance gear takes its slots from the catalogue.
 					return check_map(value, function(slot, gear_id)
+						if gear_id == false then
+							return true -- emptied offline (the router's unequip)
+						end
 						local item = gear[gear_id]
 							or added[gear_id]
 							or created_gear[gear_id]
@@ -3390,7 +3394,7 @@ function Router.new(
 				local saved = state.characters and state.characters[character.id]
 				if saved then
 					for slot, gear_id in pairs(saved.inventory or {}) do
-						character.inventory[slot] = gear_id
+						character.inventory[slot] = gear_id or nil
 					end
 					if saved.body_build then
 						character.body_build = saved.body_build
@@ -3781,6 +3785,21 @@ function Router.new(
 			end
 		end
 	end
+	-- characters.lua:57-67 DELETE <characters>/<char>/inventory/<slot>, one request per slot the inventory
+	-- empties (inventory_background_view.lua:887-943), such as a removed cosmetic. The save keeps the slot as
+	-- false over the captured inventory. Only a filled slot can be emptied. Which slots the server lets a
+	-- player empty is unknown; FullSolo empties any filled slot the client asks for.
+	local function unequip(id, slot)
+		local inventory = slot and inventories(data, store.state, (indexes.created(store.state)))[id]
+		if not inventory or not inventory[slot] then
+			return nil
+		end
+		return function(draft)
+			local saved = section(draft, "characters", id)
+			saved.inventory = saved.inventory or {}
+			saved.inventory[slot] = false
+		end
+	end
 	-- characters.lua:171-176,327-377 PUT <characters>/<char>/data/vocation {data={talents,expertise}},
 	-- queued and merged. Packed strings stay opaque; the server's point validation is not reproduced.
 	local function talents(id, body)
@@ -3893,12 +3912,19 @@ function Router.new(
 		if method == "PUT" and path == core_path then
 			return account_core(body)
 		end
-		if method ~= "PUT" or type(path) ~= "string" or path:sub(1, #character_prefix) ~= character_prefix then
+		if
+			(method ~= "PUT" and method ~= "DELETE")
+			or type(path) ~= "string"
+			or path:sub(1, #character_prefix) ~= character_prefix
+		then
 			return nil
 		end
 		local id, rest = path:sub(#character_prefix + 1):match("^(" .. UUID .. ")(/.*)$")
 		if not id or not operative(id) then
 			return nil
+		end
+		if method == "DELETE" then
+			return unequip(id, rest:match("^/inventory/([%w_]+)$"))
 		end
 		-- characters.lua:192-199 writes the appearance key that profile_utils reads on next load.
 		if rest == "/bodybuild" then

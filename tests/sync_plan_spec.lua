@@ -356,6 +356,18 @@ describe("FullSoloSync plan", function()
 		end
 	)
 
+	it("leaves a slot emptied offline as it is online and names it when the online slot is filled", function()
+		live.profiles[1].loadout_item_ids.slot_gear_head = "gear-hat"
+		local plan = Plan.build(
+			{ characters = { [OPERATIVE] = { inventory = { slot_gear_head = false, slot_attachment_1 = false } } } },
+			live
+		)
+		local entry = plan.operatives[1]
+		assert.are.same({}, entry.gear)
+		assert.are.same({ slot_gear_head = "emptied offline; FullSoloSync doesn't empty slots online" }, skips(entry))
+		assert.is_false(Plan.has_changes(plan))
+	end)
+
 	it("skips gear whose master item names another breed", function()
 		local catalogue =
 			{ ["content/items/weapons/ogryn_club"] = { slots = { "slot_primary" }, breeds = { "ogryn" } } }

@@ -419,6 +419,25 @@ describe("offline operative import", function()
 		assert.same({}, writes)
 	end)
 
+	it("offers again after a save write since staging and sends the answers to the launcher", function()
+		-- A mod's request at the main menu wrote generation 7 onto the generation 6 the import was staged from.
+		markers.accept, pending.base_generation = nil, 6
+		local _, store, offer = start()
+		assert.equals(import_id, offer.id)
+		local operatives = { [character_id] = true }
+		assert.same({ "accept", import_id }, { Import.answers(offer, 6, operatives, true) })
+		local name, content = Import.answers(offer, store.generation, operatives, true)
+		assert.equals("choice.json", name, "an accept marker would be refused at the next start")
+		assert.same({ id = import_id, operatives = operatives, account = true }, content)
+		assert.equals("choice.json", (Import.answers(offer, 6, { [character_id] = false })))
+
+		-- Without the launcher, the next start finds the choice still waiting and says so.
+		choice = content
+		start()
+		assert.is_true(logged("hasn't imported the online progress you chose"))
+		assert.same({}, writes)
+	end)
+
 	it("refuses an operative offer without an id or its offline progress, and a choice for another import", function()
 		pending.operatives[1].id = nil
 		assert_base()

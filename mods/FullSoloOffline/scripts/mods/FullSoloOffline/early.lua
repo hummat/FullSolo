@@ -433,9 +433,9 @@ if not router then
 end
 if pending then
 	-- Each offered operative and the account changes are separate choices, one popup each (issue #38).
-	-- Importing all of them writes the accept marker the next start commits (import.lua); anything less
-	-- writes choice.json, which fullsolo.py apply_import_choice stages again with only the chosen parts and
-	-- accepts before the next start. A declined part isn't offered again until a newer capture changes it.
+	-- Import.answers decides between the accept marker the next start commits and choice.json, which
+	-- fullsolo.py apply_import_choice stages again with only the chosen parts and accepts before the next
+	-- start. A declined part isn't offered again until a newer capture changes it.
 	local steps = {}
 	for _, operative in ipairs(pending.operatives) do
 		steps[#steps + 1] = { operative = operative }
@@ -447,23 +447,18 @@ if pending then
 	local closing = "Darktide quits after your last choice if you import anything, and the next start brings it in."
 
 	local function finish()
-		if store.generation ~= pending.base_generation then
-			notify("FullSolo skipped the online import: the save generation changed.")
-			return
-		end
-		local operatives, account, all, any = {}, nil, true, false
+		local operatives, account, any = {}, nil, false
 		for index, step in ipairs(steps) do
 			if step.operative then
 				operatives[step.operative.id] = answers[index]
 			else
 				account = answers[index]
 			end
-			all = all and answers[index]
 			any = any or answers[index]
 		end
-		local name, content = "accept", pending.id
-		if not all then
-			name, content = "choice.json", json.encode({ id = pending.id, operatives = operatives, account = account })
+		local name, content = Import.answers(pending, store.generation, operatives, account)
+		if name == "choice.json" then
+			content = json.encode(content)
 		end
 		if not Save.write_verified(io, import_dir .. name, content) then
 			notify("FullSolo could not save your import choice.")
@@ -547,11 +542,6 @@ if pending then
 			return
 		end
 		if answers[asked] == nil and asked > 0 then
-			return
-		end
-		if store.generation ~= pending.base_generation then
-			show_import = nil
-			notify("FullSolo skipped the online import: the save generation changed.")
 			return
 		end
 		asked = asked + 1
@@ -1009,6 +999,45 @@ log(
 	"HOOK PartyImmateriumManager.are_all_members_in_hub installed "
 		.. "(alone in the hub at the mission board, Havoc, Psykhanium or expedition terminal)"
 )
+-- A terminal set to Private refuses a start without another strike team member (Darktide 185d23f0
+-- mission_board_view.lua:1081-1085, horde_play_view.lua:550-553, expedition_view.lua:880-891). Offline
+-- nobody can join, and the local start ignores the setting (MissionBoardService.start_mission and
+-- wanted_mission_selected below), so the terminals start without that check. The toggles keep what the
+-- player set: the board's per operative (mission_board_view_logic.lua:58-63), the Psykhanium's for the
+-- account (horde_play_view.lua:186-191) and the expedition terminal's own (expedition_view.lua:26). The
+-- views are loaded when the Mourningstar starts, once the game and other mods can hook them, and only
+-- the private check changes: the board's private_error issue, and the other two terminals' private field
+-- read as public while they check.
+local private_check_skipped = false
+local function skip_private_start_check()
+	if private_check_skipped then
+		return
+	end
+	private_check_skipped = true
+	local MissionBoardView = require("scripts/ui/views/mission_board_view/mission_board_view")
+	local poll_issue_localized = MissionBoardView._poll_issue_localized
+	MissionBoardView._poll_issue_localized = function(self, issue_key, priority, should_add, ...)
+		return poll_issue_localized(self, issue_key, priority, should_add and issue_key ~= "private_error", ...)
+	end
+	local HordePlayView = require("scripts/ui/views/horde_play_view/horde_play_view")
+	local horde_can_start = HordePlayView._update_can_start_mission
+	HordePlayView._update_can_start_mission = function(self, ...)
+		local private = self._private_match
+		self._private_match = false
+		local locked = horde_can_start(self, ...)
+		self._private_match = private
+		return locked
+	end
+	local ExpeditionView = require("scripts/ui/views/expedition_view/expedition_view")
+	local expedition_can_start = ExpeditionView._update_can_start_mission
+	ExpeditionView._update_can_start_mission = function(self, ...)
+		local visibility = self._current_match_visibility
+		self._current_match_visibility = "public" -- MATCH_VISIBILITY.public (expedition_view_definitions.lua:13)
+		expedition_can_start(self, ...)
+		self._current_match_visibility = visibility
+	end
+	log("HOOK mission board, Psykhanium and expedition terminal start checks installed (Private alone allowed)")
+end
 -- Havoc (issue #12): the play view activates the order, then hands the mission id to the party's
 -- matchmaking (havoc_play_view.lua:495-523 -> party_immaterium_manager.lua:1275-1293), which ignores the
 -- returned promise. The mission FullSolo activated (router.havoc_mission) is hosted locally instead. The
@@ -1342,6 +1371,7 @@ SessionManager.find_available_session = function(self)
 		return StateExitToMainMenu, {}
 	end
 	log("HUB starting the Mourningstar locally state=" .. select(1, caller_state()))
+	skip_private_start_check()
 	return_to_hub = false
 	local_hub_pending = true
 	self:boot_singleplayer_session()

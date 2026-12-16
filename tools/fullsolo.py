@@ -602,8 +602,10 @@ def declined_imports(mods: Path) -> dict:
 def apply_import_choice(mods: Path) -> None:
     """Apply the parts of a staged import the player chose in game (early.lua show_import).
 
-    The declined parts go to DECLINED_IMPORTS, so the same recording doesn't offer them again. The chosen ones
-    are staged again alone from the same recording and accepted, and the adapter commits them at the next start.
+    The popup leaves this choice for a partial import, and for any import answered after something wrote the
+    save (import.lua Import.answers). The declined parts go to DECLINED_IMPORTS, so the same recording doesn't
+    offer them again. The chosen ones are staged again alone from the same recording onto the current save and
+    accepted, and the adapter commits them at the next start.
     """
     mod = mods / "FullSoloOffline"
     data, pending = mod / "data", mod / "import"

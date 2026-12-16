@@ -73,7 +73,10 @@ end
 -- lacks the captured data, so the gear ids and operative ids themselves stay unchecked here.
 local CHARACTER_FIELDS = {
 	inventory = function(value)
-		return check_map(value, is_string)
+		-- false: a slot emptied offline (router.lua unequip)
+		return check_map(value, function(_, gear_id)
+			return gear_id == false or type(gear_id) == "string"
+		end)
 	end,
 	body_build = function(value)
 		return type(value) == "string"
@@ -310,7 +313,8 @@ end
 -- Saved inventory slots the live account can equip, with the client's own checks
 -- (items.lua:1252-1267, 1301-1355) plus ownership as the gear service lists it (gear_service.lua:259-296).
 -- The offline router denies masterId equips (router.lua:3431-3453), so saved slots hold gear ids only;
--- one that is not in the live gear list exists only offline.
+-- one that is not in the live gear list exists only offline. A slot emptied offline stays as it is online:
+-- the plan only equips.
 local function plan_gear(entry, inventory, profile, live)
 	local loadout = type(profile.loadout_item_ids) == "table" and profile.loadout_item_ids or {}
 	local breed = profile.archetype.breed
@@ -322,7 +326,9 @@ local function plan_gear(entry, inventory, profile, live)
 		local item = type(master) == "string" and live.catalogue[master] or nil
 		local unlock = SLOT_UNLOCKS[slot] and live.unlocks[SLOT_UNLOCKS[slot]]
 		local reason
-		if loadout[slot] == gear_id then
+		if gear_id == false then
+			reason = loadout[slot] ~= nil and "emptied offline; FullSoloSync doesn't empty slots online"
+		elseif loadout[slot] == gear_id then
 			reason = false
 		elseif not BUILD_SLOTS[slot] then
 			reason = "not part of a build"

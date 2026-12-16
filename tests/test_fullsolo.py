@@ -537,6 +537,22 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
             {item["uuid"] for page in staged.glob("gear_page_*.json") for item in read(page)["_embedded"]["items"]},
         )
 
+    def test_import_answered_after_a_save_write_is_staged_again_onto_that_save(self):
+        slot = self.offer_both()
+        # A mod wrote the save before the player imported everything (BetterMelk creating the week's contracts),
+        # so the popup kept the answers in choice.json instead of accepting (import.lua Import.answers).
+        written = dict(slot, generation=4, state=dict(slot["state"], mission_seq=26))
+        (self.save / "slot-b.json").write_text(json.dumps(written), encoding="utf-8")
+        self.choose({FIRST: True}, True)
+        fullsolo.offline(self.mods)
+
+        pending = read(self.pending / "pending.json")
+        self.assertEqual(pending["base_generation"], 4, "the import was staged onto the older save")
+        self.assertEqual(read(self.pending / "state.json")["mission_seq"], 26, "the mod's write was lost")
+        self.assertEqual([entry["id"] for entry in pending["operatives"]], [FIRST])
+        self.assertEqual(pending["account"]["currencies"], {"credits": 50})
+        self.assertEqual((self.pending / "accept").read_text(encoding="utf-8"), pending["id"])
+
     def test_declining_everything_keeps_the_save_and_offers_nothing_again_until_a_newer_capture(self):
         self.offer_both()
         self.choose({FIRST: False}, False)

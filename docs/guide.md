@@ -20,6 +20,8 @@ As of FullSolo 1.0, offline you get:
 - Mortis Trials from the Psykhanium
 - expeditions from the expedition terminal or Solo Play, with rewards
 
+The mission board, the Psykhanium and the expedition terminal start a Private game alone offline, so you can leave Private on for online play.
+
 Your operatives keep the facilities and campaign progress they had online when FullSolo recorded them. Operatives created with FullSolo 0.4 or earlier keep their skipped campaign.
 
 Your other mods stay in the load order; `offline` only puts FullSoloOffline and Solo Play first. [BetterBots](https://www.nexusmods.com/warhammer40kdarktide/mods/745), which makes the bots use their abilities, works with FullSolo. Steam can be online or in its offline mode. With Steam offline, the game asks you once to accept its EULA, and FullSolo keeps your answer.
@@ -55,7 +57,7 @@ To stop, clear Darktide's launch options in Steam. A new FullSolo folder prints 
 
 Once you have a local save, `online` also installs the FullSoloSync mod. At the online operative selection it compares each online operative with its offline version. If you changed gear, talents, cosmetics, emotes, the pose, frame, insignia or title, or a weapon's skin or trinket offline, a popup asks "FullSolo: apply your offline builds?" and lists what it would change and what it keeps. Press Apply to change the builds, or Not now to ask again at the next online start.
 
-FullSoloSync only rearranges what your online account already owns, through the same calls the game's own screens make. It never buys, crafts or spends anything. It leaves out gear, skins and trinkets you got offline, items the operative can't use or hasn't unlocked a slot for, and a talent tree that needs more points than the online operative has. If you leave the main menu or the online service refuses a change, it stops and tells you what already went through.
+FullSoloSync only rearranges what your online account already owns, through the same calls the game's own screens make. It never buys, crafts or spends anything. It leaves out gear, skins and trinkets you got offline, items the operative can't use or hasn't unlocked a slot for, and a talent tree that needs more points than the online operative has. It only equips: a slot you emptied offline stays as it is online. If you leave the main menu or the online service refuses a change, it stops and tells you what already went through.
 
 ## Importing online progress
 
@@ -63,7 +65,7 @@ After playing online, quit through the game's menu and run `offline`. If the new
 
 An operative's popup shows its offline and online level. Import replaces its offline experience, talents, loadout, contracts, story, threat level and gear with the online ones; Keep offline leaves it as it is. The account popup lists currency you earned or spent online, new items, penance progress and your Havoc rank. Importing these moves your offline balances by the online difference, so what you earned offline stays.
 
-FullSolo won't offer what you kept offline again for the same recording. If you import anything, Darktide quits after your last choice, and the next start brings it in.
+FullSolo won't offer what you kept offline again for the same recording. If you import anything, Darktide quits after your last choice, and the next start brings it in. Without the launch option, run `offline` (Play offline) before that start; the game tells you if it's still waiting for that.
 
 To import one operative yourself, including one you created online since your first recording, close the game and run `python3 tools/fullsolo.py sync-operative "Operative Name"`. It takes that operative from the newest recording, or from another one with `--capture "path/to/capture.jsonl"`, and keeps the rest of your save. A new operative needs a free slot.
 

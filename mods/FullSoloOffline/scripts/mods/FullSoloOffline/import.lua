@@ -64,7 +64,15 @@ function Import.resolve(base, options)
 	then
 		return refuse("the staged import is incomplete", options.open(base))
 	end
-	if choice or pending.id == base.binding.offline_import_id then
+	if pending.id == base.binding.offline_import_id then
+		return base, options.open(base)
+	end
+	if choice then
+		-- Only the launcher applies a saved choice, so it hasn't run since the player answered.
+		options.notify(
+			"FullSolo hasn't imported the online progress you chose yet: quit, run offline (Play offline) "
+				.. "and start Darktide again."
+		)
 		return base, options.open(base)
 	end
 	if
@@ -115,10 +123,26 @@ function Import.resolve(base, options)
 		end
 		return staged, store
 	end
-	if store.generation ~= pending.base_generation then
-		return refuse("the save generation changed", store)
-	end
+	-- Offered even if the save was written since staging: Import.answers sends the answers to the launcher.
 	return base, store, pending
+end
+
+-- Where the popup's answers go (early.lua show_import): a file name under import/ and its content. The next
+-- start commits an accept marker only onto the save the import was staged from (Store:commit_import). A
+-- partial choice, or answers given after something wrote the save, go to choice.json instead, and
+-- fullsolo.py apply_import_choice stages the chosen parts again onto the save as it is then. Mods can write
+-- the save before the player answers: BetterMelk asks for every operative's contract at the main menu, which
+-- creates them in a new week. `operatives` maps each offered id to its answer; `account` is nil without an
+-- account step.
+function Import.answers(pending, generation, operatives, account)
+	local all = account ~= false
+	for _, import in pairs(operatives) do
+		all = all and import
+	end
+	if all and generation == pending.base_generation then
+		return "accept", pending.id
+	end
+	return "choice.json", { id = pending.id, operatives = operatives, account = account }
 end
 
 return Import

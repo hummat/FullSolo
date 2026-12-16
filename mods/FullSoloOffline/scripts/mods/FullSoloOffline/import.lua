@@ -3,9 +3,10 @@
 -- with this import uses the staged dataset. Merely writing an accept marker cannot switch data.
 local Import = {}
 
--- pending.operatives lists the operatives the import replaces; pending.account what the online account
+-- pending.operatives lists the operatives the import replaces, each a choice of its own with its id and
+-- whether it also progressed offline (resync.py stage_import); pending.account what the online account
 -- gained (resync.py account_changes): currencies = { [type] = gain }, items = count, penances/havoc = true.
--- Imports staged by FullSolo 0.5.0 and earlier have no account field.
+-- An import without account changes has no account field.
 local function valid_summary(operatives, account)
 	account = account == nil and {} or account
 	if type(operatives) ~= "table" or type(account) ~= "table" or (#operatives == 0 and next(account) == nil) then
@@ -14,6 +15,8 @@ local function valid_summary(operatives, account)
 	for _, entry in ipairs(operatives) do
 		if
 			type(entry) ~= "table"
+			or type(entry.id) ~= "string"
+			or type(entry.offline_progress) ~= "boolean"
 			or type(entry.name) ~= "string"
 			or type(entry.archetype) ~= "string"
 			or type(entry.offline_level) ~= "number"
@@ -45,8 +48,9 @@ function Import.resolve(base, options)
 	end
 	local pending = options.read_json("pending.json")
 	local accept = options.read("accept")
-	local decline = options.read("decline")
-	if pending == nil and accept == nil and decline == nil then
+	-- A choice the popup saved that declines a part; fullsolo.py apply_import_choice applies it before a start.
+	local choice = options.read_json("choice.json")
+	if pending == nil and accept == nil and choice == nil then
 		return base, options.open(base)
 	end
 	if
@@ -55,12 +59,12 @@ function Import.resolve(base, options)
 		or #pending.id ~= 64
 		or not pending.id:match("^%x+$")
 		or (accept ~= nil and accept ~= pending.id)
-		or (decline ~= nil and decline ~= pending.id)
-		or (accept and decline)
+		or (choice ~= nil and (type(choice) ~= "table" or choice.id ~= pending.id))
+		or (accept and choice)
 	then
 		return refuse("the staged import is incomplete", options.open(base))
 	end
-	if decline or pending.id == base.binding.offline_import_id then
+	if choice or pending.id == base.binding.offline_import_id then
 		return base, options.open(base)
 	end
 	if

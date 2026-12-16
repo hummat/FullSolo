@@ -230,11 +230,21 @@ function Router.validate(data, manifest)
 			end
 		end
 	end
-	require_type(selected, "table", "characters/selected")
-	-- The selected operative's narrative is required; other operatives' entries are optional.
-	local narrative = "character_narrative." .. tostring(data.selected_character)
-	require_type(data[narrative], "table", "character_narrative/selected")
-	require_type(files[narrative .. ".json"], "table", "manifest/files/character_narrative/selected")
+	-- An account without operatives selects none (issue #27): data from the game's cache (tools/cache_data.py)
+	-- holds selected_character "" and an account core without selected_character, as a new account's
+	-- (account.lua:44-46 reads nil). The main menu then opens the creator (state_main_menu.lua:23-43).
+	local unselected = data.selected_character == ""
+	if unselected then
+		if type(characters) == "table" and next(characters) ~= nil then
+			problem("selected_character", "missing-selection")
+		end
+	else
+		require_type(selected, "table", "characters/selected")
+		-- The selected operative's narrative is required; other operatives' entries are optional.
+		local narrative = "character_narrative." .. tostring(data.selected_character)
+		require_type(data[narrative], "table", "character_narrative/selected")
+		require_type(files[narrative .. ".json"], "table", "manifest/files/character_narrative/selected")
+	end
 	for name, value in pairs(data) do
 		-- characters.lua:382-385 reads body.data of GET .../data/narrative|events as well.
 		if
@@ -297,7 +307,11 @@ function Router.validate(data, manifest)
 			"boolean",
 			"account_core/data/1/value/has_completed_onboarding"
 		)
-		if core_value.selected_character ~= data.selected_character then
+		local expected = data.selected_character
+		if unselected then
+			expected = nil
+		end
+		if core_value.selected_character ~= expected then
 			problem("account_core/data/1/value/selected_character", "selection-mismatch")
 		end
 	end
@@ -458,7 +472,13 @@ function Router.load(read_json)
 	-- GET /tracks/category/mastery, track_states GET /data/<account>/trackstate, and per track
 	-- track_<id> GET /tracks/<id> and track_state_<id> GET /data/<account>/trackstate/<id>?errorOnEmpty=false.
 	-- hub_circumstance answers GET /hub/config (issue #22); absent, the hub falls back to `default`.
+	-- The expedition terminal (issue #36; Router.new expedition_routes): expedition_tracks is
+	-- GET /tracks/category/expedition, track_layout_<id> GET /tracks/<id>/graph/layout,
+	-- expedition_statistics_<campaign>_<rotation> GET /data/<account>/account/statistics/
+	-- expedition|campaign|<campaign>|rotation|<rotation> and global_stats_<category>
+	-- GET /globaldata/stats/<category>/all (global_stats.lua:5-9).
 	local optional = {
+		["expedition_tracks.json"] = true,
 		["account_wallets.json"] = true,
 		["campaigns.json"] = true,
 		["currencies.json"] = true,
@@ -474,6 +494,9 @@ function Router.load(read_json)
 				or filename:match("^([%w_%-]+%." .. UUID .. ")%.json$")
 				or filename:match("^(track_" .. UUID .. ")%.json$")
 				or filename:match("^(track_state_" .. UUID .. ")%.json$")
+				or filename:match("^(track_layout_" .. UUID .. ")%.json$")
+				or filename:match("^(expedition_statistics_%w+_%w+)%.json$")
+				or filename:match("^(global_stats_[%w%-]+)%.json$")
 				or optional[filename] and filename:match("^(.-)%.json$")
 			if name then
 				data[name] = read_json(filename)
@@ -483,8 +506,11 @@ function Router.load(read_json)
 	return data, manifest
 end
 
+-- Indexes of captured data and the save, one table so Router.new stays under LuaJIT's 60-upvalue limit.
+local indexes = {}
+
 -- Captured operatives by id and by list index; logs name operatives by index only.
-local function index_operatives(data)
+function indexes.operatives(data)
 	local by_id, index_of = {}, {}
 	for index, character in ipairs(data.characters.characters) do
 		by_id[character.id] = character
@@ -493,7 +519,7 @@ local function index_operatives(data)
 	return by_id, index_of
 end
 
-local function index_gear(data)
+function indexes.gear(data)
 	local gear = {}
 	for name, value in pairs(data) do
 		if name:match("^gear_page_%x+$") then
@@ -624,7 +650,7 @@ end
 -- Weapon mastery tracks (tracks.lua:98-104 GET /tracks/category/mastery, body.tracks) by id, by data.pattern
 -- and by data.trait_category. A track needs tiers of natural, non-decreasing xpLimit; penance tracks are
 -- not in this list and stay read-only.
-local function index_tracks(data)
+function indexes.tracks(data)
 	local tracks, by_pattern, by_category = {}, {}, {}
 	local body = data.mastery_tracks
 	for _, track in ipairs(type(body) == "table" and type(body.tracks) == "table" and body.tracks or {}) do
@@ -653,7 +679,7 @@ local function index_tracks(data)
 end
 
 -- Captured track states (GET /data/<account>/trackstate, body.tracks[]) by track id.
-local function index_track_states(data)
+function indexes.track_states(data)
 	local states = {}
 	local body = data.track_states
 	for _, entry in ipairs(type(body) == "table" and type(body.tracks) == "table" and body.tracks or {}) do
@@ -838,7 +864,7 @@ end
 -- the armoury's random-item offers are sold through armoury_purchase in Router.new.
 -- Offer ids and gear ids occurring more than once are dropped. Returns offers by offerId
 -- ({offer, storefront, operative}) and offer ids by gearId.
-local function index_offers(data)
+function indexes.offers(data)
 	local offers, by_gear, offer_count, gear_count = {}, {}, {}, {}
 	for name, body in pairs(data) do
 		local store_name, operative = name:match("^storefront_([%w_]+)%.(" .. UUID .. ")$")
@@ -1009,7 +1035,7 @@ end
 
 -- The captured cosmetics stores by name (the first capture in name order when several operatives
 -- fetched one) and the master id of every gear id they sell. A gear id sold as two items is dropped.
-local function index_cosmetics(data)
+function indexes.cosmetics(data)
 	local stores, items, conflicts, names = {}, {}, {}, {}
 	for name in pairs(data) do
 		names[#names + 1] = name
@@ -1188,19 +1214,21 @@ local state_fields = {
 	penances = true,
 	cosmetics = true,
 	legal = true,
+	account_core = true,
 	weapon_skins = true,
 	weapon_trinkets = true,
 	havoc = true,
 	campaigns = true,
 	difficulty = true,
 	deleted = true,
+	expedition = true,
 }
 
 -- Story missions (issue #28). GET /data/campaigns (mission_board.lua:225-234) lists each campaign's missions
 -- with the circumstance the mission is played with in it: km_station with player_journey_01, fm_cargo with
 -- player_journey_06_B in the player journey and with story_spillway_01 in Spillway. Returns
 -- { [campaign id] = { [mission] = circumstance names } }.
-local function index_story(data)
+function indexes.story(data)
 	local index = {}
 	local campaigns = type(data.campaigns) == "table" and data.campaigns.campaigns
 	for _, campaign in ipairs(type(campaigns) == "table" and campaigns or {}) do
@@ -1308,6 +1336,135 @@ local function created_access(access, skipped)
 		end
 	end
 	return progress_access(result, {})
+end
+
+-- FullSolo's access list without a captured one (issue #27), which created_access turns into a created
+-- operative's. Fitted to the access lists of the online record of 2026-12-12 (a new operative's before and
+-- after its journey skip), whose 110 entries it reproduces in keys and prerequisites, except that FullSolo
+-- also requires dm_stockpile for the common Spillway entry (the record requires only the Spillway campaign's
+-- last mission, which itself follows dm_stockpile). The server's own rule is unknown.
+-- - Story entries: each mission of the campaigns list (GET /data/campaigns), required after its listed parents;
+--   a campaign after the parents of its missions that lie in another campaign.
+-- - Board entries: every map the board offers (the client's adventure missions of the coop game mode,
+--   mission_templates.lua, as missions.lua picks them) in each category of ACCESS_CATEGORIES, required after
+--   that category's player-journey mission and after the map's own story entry: the player journey's mission
+--   on the map, else the mission on the map of the campaign named after it (Spillway's last mission).
+-- - ACCESS_UNLOCKS: hub facilities, game modes and group finder tags, each after one player-journey mission.
+local MISSION_TEMPLATES = "scripts/settings/mission/mission_templates"
+local ACCESS_CATEGORIES = { { "common", "dm_stockpile" }, { "maelstrom", "km_heresy" }, { "event", "cm_habs" } }
+local ACCESS_UNLOCKS = {
+	{ "hub_facility", "armoury", "km_station" },
+	{ "hub_facility", "commissary", "dm_stockpile" },
+	{ "hub_facility", "omnissiah", "km_enforcer" },
+	{ "hub_facility", "requisitorium", "dm_propaganda" },
+	{ "game_mode", "group_finder" },
+	{ "game_mode", "quickplay", "dm_stockpile" },
+	{ "game_mode", "training_grounds", "km_station" },
+	{ "game_mode", "hordes", "fm_cargo" },
+	{ "game_mode", "expedition", "fm_armoury" },
+	{ "group_finder", "tag_maelstrom", "km_heresy" },
+	{ "group_finder", "tag_horde", "fm_cargo" },
+	{ "group_finder", "tag_expedition", "fm_armoury" },
+}
+-- Returns the list from a campaigns body and the mission templates, or nil when either lacks what the rule
+-- names (a campaigns mission without name, campaign or flags, or a missing player-journey mission).
+local function rule_access(campaigns, templates)
+	local listed = type(campaigns) == "table" and campaigns.campaigns
+	if type(listed) ~= "table" or type(templates) ~= "table" then
+		return nil
+	end
+	local function story_mission(mission)
+		return type(mission) == "table"
+			and type(mission.mission) == "string"
+			and type(mission.campaign) == "string"
+			and type(mission.flags) == "table"
+	end
+	-- An entry's prerequisite naming a story mission, in the access list's shape.
+	local function reference(mission)
+		return {
+			type = "mission",
+			key = mission.mission,
+			campaign = mission.campaign,
+			category = "story",
+			data = { flags = copy(mission.flags) },
+		}
+	end
+	local access, story = {}, {}
+	for _, campaign in ipairs(listed) do
+		local id = type(campaign) == "table" and campaign.id
+		if type(id) ~= "string" or type(campaign.missions) ~= "table" then
+			return nil
+		end
+		local entry, outside = { type = "campaign", key = id }, {}
+		access[#access + 1] = entry
+		story[id] = {}
+		for _, mission in ipairs(campaign.missions) do
+			if not story_mission(mission) or mission.campaign ~= id then
+				return nil
+			end
+			story[id][mission.mission] = mission
+			local prerequisites = {}
+			for _, parent in ipairs(type(mission.parents) == "table" and mission.parents or {}) do
+				if not story_mission(parent) then
+					return nil
+				end
+				prerequisites[#prerequisites + 1] = reference(parent)
+				if parent.campaign ~= id then
+					outside[#outside + 1] = reference(parent)
+				end
+			end
+			access[#access + 1] = {
+				type = "mission",
+				key = mission.mission,
+				campaign = id,
+				category = "story",
+				data = { flags = copy(mission.flags) },
+				prerequisites = prerequisites[1] and prerequisites or nil,
+			}
+		end
+		entry.prerequisites = outside[1] and outside or nil
+	end
+	local journey = story["player-journey"]
+	if not journey then
+		return nil
+	end
+	local maps = {}
+	for name, template in pairs(templates) do
+		if
+			type(name) == "string"
+			and type(template) == "table"
+			and template.mechanism_name == "adventure"
+			and template.game_mode_name == "coop_complete_objective"
+		then
+			maps[#maps + 1] = name
+		end
+	end
+	table.sort(maps)
+	for _, category in ipairs(ACCESS_CATEGORIES) do
+		local base = journey[category[2]]
+		if not base then
+			return nil
+		end
+		for _, map in ipairs(maps) do
+			local own = journey[map] or story[map] and story[map][map]
+			local prerequisites = { reference(base) }
+			if own and own ~= base then
+				prerequisites[2] = reference(own)
+			end
+			access[#access + 1] = { type = "mission", key = map, category = category[1], prerequisites = prerequisites }
+		end
+	end
+	for _, unlock in ipairs(ACCESS_UNLOCKS) do
+		local entry = { type = unlock[1], key = unlock[2] }
+		if unlock[3] then
+			if not journey[unlock[3]] then
+				return nil
+			end
+			entry.prerequisites = { reference(journey[unlock[3]]) }
+		end
+		access[#access + 1] = entry
+	end
+	return access
 end
 
 -- The difficulty that created operative was served before its first mission.
@@ -1439,6 +1596,24 @@ local function legal_acceptance(values)
 	end
 	for _, value in pairs(values) do
 		if not natural(value) or value < 1 then
+			return false
+		end
+	end
+	return true
+end
+
+-- The account core flags a new account sets (issue #27): creation sends has_created_first_character
+-- (state_main_menu.lua:359-361), the onboarding's last chapter has_completed_onboarding (narrative_stories.lua:
+-- 161-165,393; account_service.lua:231-241). account.lua:18-32 writes each as the string "true" and the client
+-- reads true and "true" alike (account_service.lua:151,203-207). The save field `account_core` keeps them as true;
+-- the client never clears either.
+local CORE_FLAGS = { has_created_first_character = true, has_completed_onboarding = true }
+local function core_flags(values)
+	if type(values) ~= "table" or next(values) == nil or not only_fields(values, CORE_FLAGS) then
+		return false
+	end
+	for _, value in pairs(values) do
+		if value ~= true then
 			return false
 		end
 	end
@@ -1647,7 +1822,7 @@ local PENANCE_TRACK = "dec942ce-b6ba-439c-95e2-022c5d71394d"
 -- 77-109,330-363): captured completion, whether the mission host computes it (trigger "server"; a
 -- "backend" penance the backend derives from data FullSolo does not have), its score and the master ids
 -- of its item rewards (player_rewards via achievements_manager.lua:766-793), nil when a reward is not an item.
-local function index_penances(data)
+function indexes.penances(data)
 	local penances = {}
 	local body = data.commendations
 	for _, entry in ipairs(type(body) == "table" and type(body.commendations) == "table" and body.commendations or {}) do
@@ -1784,7 +1959,7 @@ local function penance_problem(data, saved, free)
 	if type(saved) ~= "table" or not only_fields(saved, PENANCE_FIELDS) then
 		return "wrong-type"
 	end
-	local penances = index_penances(data)
+	local penances = indexes.penances(data)
 	local completed = saved.completed or {}
 	local ok, problem = check_map(completed, function(id, value)
 		if value ~= true then
@@ -1879,7 +2054,7 @@ local function penance_gear(catalogue, saved)
 end
 
 -- Operatives created offline (save field `created`, issue #5) by id, and their gear by uuid.
-local function index_created(state)
+function indexes.created(state)
 	local characters, gear = {}, {}
 	for id, entry in pairs(type(state.created) == "table" and state.created or {}) do
 		characters[id] = entry.character
@@ -1888,6 +2063,65 @@ local function index_created(state)
 		end
 	end
 	return characters, gear
+end
+
+-- An expedition statistics path (issue #36), segments joined by "|" under "expedition" as the client
+-- builds them (expedition_service.lua:843-848; account.lua:204-217): its segments, or nil.
+local function expedition_segments(path)
+	if type(path) ~= "string" or (path ~= "expedition" and path:sub(1, 11) ~= "expedition|") then
+		return nil
+	end
+	local segments = {}
+	for segment in (path .. "|"):gmatch("(.-)|") do
+		if not segment:match("^[%w_%-]+$") then
+			return nil
+		end
+		segments[#segments + 1] = segment
+	end
+	return segments
+end
+
+-- The save field `expedition` (issue #36): claimed = { [track id] = { node ids } } in claim order and
+-- statistics = { [path] = { [stat] = natural } }. Claims need not name a node of the served track: a re-sync
+-- may bring another rotation, and older entries then stay as history. Returns a problem, or nil.
+local EXPEDITION_FIELDS = { claimed = true, statistics = true }
+local function expedition_problem(saved)
+	if type(saved) ~= "table" or not only_fields(saved, EXPEDITION_FIELDS) then
+		return "wrong-type"
+	end
+	local ok, problem = check_map(saved.claimed or {}, function(track_id, nodes)
+		if not track_id:match("^" .. UUID .. "$") or type(nodes) ~= "table" then
+			return false, "wrong-type"
+		end
+		local seen, count = {}, 0
+		for _ in pairs(nodes) do
+			count = count + 1
+		end
+		if count ~= #nodes then
+			return false, "wrong-type"
+		end
+		for _, node_id in ipairs(nodes) do
+			if type(node_id) ~= "string" or not node_id:match("^node_[%w_%-]+$") or seen[node_id] then
+				return false, "wrong-node"
+			end
+			seen[node_id] = true
+		end
+		return true
+	end)
+	if not ok then
+		return "claimed " .. problem
+	end
+	ok, problem = check_map(saved.statistics or {}, function(path, value)
+		if not expedition_segments(path) then
+			return false, "wrong-path"
+		end
+		return check_map(value, function(_, number)
+			return natural(number), "wrong-value"
+		end)
+	end)
+	if not ok then
+		return "statistics " .. problem
+	end
 end
 
 -- Local save deltas may name captured or created operatives, captured, purchased or created gear
@@ -1906,11 +2140,11 @@ function Router.validate_state(data, state, creation, havoc)
 			return false, "state unknown-field"
 		end
 	end
-	local operatives = index_operatives(data)
-	local gear = index_gear(data)
-	local offers, offer_by_gear = index_offers(data)
+	local operatives = indexes.operatives(data)
+	local gear = indexes.gear(data)
+	local offers, offer_by_gear = indexes.offers(data)
 	local offered = offered_gear(data)
-	local _, cosmetic_offers = index_cosmetics(data)
+	local _, cosmetic_offers = indexes.cosmetics(data)
 	local account = data.authentication.sub
 	local purchased = type(state.purchased_offers) == "table" and state.purchased_offers or {}
 	local added = type(state.gear_added) == "table" and state.gear_added or {}
@@ -1954,7 +2188,7 @@ function Router.validate_state(data, state, creation, havoc)
 			return false, "created " .. problem
 		end
 	end
-	local created, created_gear = index_created(state)
+	local created, created_gear = indexes.created(state)
 	local function operative(id)
 		return operatives[id] or created[id]
 	end
@@ -2110,9 +2344,12 @@ function Router.validate_state(data, state, creation, havoc)
 	if state.legal ~= nil and not legal_acceptance(state.legal) then
 		return false, "legal wrong-shape"
 	end
+	if state.account_core ~= nil and not core_flags(state.account_core) then
+		return false, "account_core wrong-shape"
+	end
 	local catalogue = data.master_items_download
-	local tracks = index_tracks(data)
-	local track_states = index_track_states(data)
+	local tracks = indexes.tracks(data)
+	local track_states = indexes.track_states(data)
 	local equipped = {}
 	for _, inventory in pairs(inventories(data, state, created)) do
 		for _, uuid in pairs(inventory) do
@@ -2480,6 +2717,13 @@ function Router.validate_state(data, state, creation, havoc)
 			return false, "havoc " .. problem
 		end
 	end
+	-- Expeditions (issue #36): claimed nodes and statistics (expedition_problem).
+	if state.expedition ~= nil then
+		local problem = expedition_problem(state.expedition)
+		if problem then
+			return false, "expedition " .. problem
+		end
+	end
 	return true
 end
 
@@ -2520,17 +2764,17 @@ function Router.migrate_gear_ids(data, state, gear_id)
 			inventory_of(entry.character)
 		end
 	end
-	for id in pairs(index_operatives(data)) do
+	for id in pairs(indexes.operatives(data)) do
 		named[id] = true
 	end
-	for id in pairs(index_gear(data)) do
+	for id in pairs(indexes.gear(data)) do
 		named[id] = true
 	end
 	for id in pairs(offered_gear(data)) do
 		named[id] = true
 	end
 	-- Bought cosmetics keep their version 4 store ids; a migrated id must not take one.
-	for id in pairs(select(2, index_cosmetics(data))) do
+	for id in pairs(select(2, indexes.cosmetics(data))) do
 		named[id] = true
 	end
 	for _, maps in pairs(type(state.penances) == "table" and { state.penances.claimed, state.penances.track } or {}) do
@@ -2607,7 +2851,8 @@ end
 -- store: the save.lua contract (enabled, state, commit). A disabled store denies every write except
 -- the in-memory selection. creation: creation.lua's object, or nil to deny operative creation.
 -- stores: stores.lua's object, or nil to deny created operatives' stores and armoury purchases.
--- game_require: the game's require, for its bundled Grudge Marks configs; nil denies their settings.
+-- game_require: the game's require, for its bundled Grudge Marks configs (nil denies their settings) and the
+-- mission templates of FullSolo's access rule (nil denies creation without a captured access list).
 -- notify: shows a short text to the player in game (early.lua), or nil to show nothing.
 -- missions: missions.lua's object, or nil to deny the mission board.
 -- havoc: havoc.lua's object, or nil to deny Havoc.
@@ -2634,10 +2879,10 @@ function Router.new(
 	end
 	notify = notify or function() end
 	local account = data.authentication.sub
-	local operatives, operative_index = index_operatives(data)
-	local gear = index_gear(data)
-	local offers, offer_gear = index_offers(data)
-	local cosmetics_stores, cosmetic_offers = index_cosmetics(data)
+	local operatives, operative_index = indexes.operatives(data)
+	local gear = indexes.gear(data)
+	local offers, offer_gear = indexes.offers(data)
+	local cosmetics_stores, cosmetic_offers = indexes.cosmetics(data)
 	-- Purchased gear joins the captured page without a next link (gear.lua:22-32 reads all pages).
 	local last_gear_page
 	for name, body in pairs(data) do
@@ -2740,7 +2985,9 @@ function Router.new(
 	end
 	-- A created operative's journey GETs (mission_board.lua:241-292): an access list created_access derives
 	-- from a captured list, the selected operative's first, and the difficulty and skip answers the record's
-	-- created operative was served. Without any captured list, creation is denied. Online a new operative
+	-- created operative was served. Without any captured list, from FullSolo's rule (rule_access) over the served
+	-- campaigns list and the client's mission templates, built when first needed: the templates load with the
+	-- main menu (missions.lua). Without either, creation is denied. Online a new operative
 	-- starts the player journey at its first mission until it skips the journey in the hub's popup
 	-- (mechanism_hub.lua:219-266). Creation saves an empty player-journey entry in `campaigns` for that, and
 	-- the skip and won journey missions fill it. Operatives created by FullSolo 0.4 or earlier have no such
@@ -2750,13 +2997,28 @@ function Router.new(
 	for _, character in ipairs(data.characters.characters) do
 		journey_source = journey_source or access_body(character.id)
 	end
-	if journey_source then
+	local function set_journey(access)
 		created_journey = {
-			["/access"] = { status = 200, body = { access = created_access(journey_source.access, false) } },
+			["/access"] = { status = 200, body = { access = created_access(access, false) } },
 			["/difficulty"] = { status = 200, body = copy(CREATED_DIFFICULTY) },
 			["/campaigns/player-journey/skip"] = { status = 200, body = { skippable = true } },
 		}
-		skipped_journey = { access = created_access(journey_source.access, true) }
+		skipped_journey = { access = created_access(access, true) }
+	end
+	if journey_source then
+		set_journey(journey_source.access)
+	end
+	-- created_journey, or nil while neither a captured list nor the rule's inputs are available.
+	local function journey()
+		if not created_journey and game_require and data.campaigns then
+			local ok, templates = pcall(game_require, MISSION_TEMPLATES)
+			local access = ok and rule_access(data.campaigns, templates)
+			if access then
+				set_journey(access)
+				log("JOURNEY access list from FullSolo's rule entries=" .. #access)
+			end
+		end
+		return created_journey
 	end
 	local function journey_from_start(id)
 		local saved = store.state.campaigns and store.state.campaigns[id]
@@ -2764,12 +3026,12 @@ function Router.new(
 	end
 	-- A created operative's access body before saved story progress, or nil.
 	local function created_access_body(id)
-		if not created_journey then
+		if not journey() then
 			return nil
 		end
 		return journey_from_start(id) and created_journey["/access"].body or skipped_journey
 	end
-	local story_index = index_story(data)
+	local story_index = indexes.story(data)
 	-- An operative's access list as served, saved story progress included, or nil.
 	local function access_list(id)
 		local body = access_body(id)
@@ -2794,7 +3056,7 @@ function Router.new(
 		if type(body) == "table" and type(body.difficulty) == "table" then
 			return body.difficulty
 		end
-		return created(id) and created_journey and created_journey["/difficulty"].body.difficulty or nil
+		return created(id) and journey() and created_journey["/difficulty"].body.difficulty or nil
 	end
 	local function threat_progress(id, result, challenge, resistance)
 		local difficulty = served_difficulty(id)
@@ -2886,8 +3148,8 @@ function Router.new(
 	end
 	-- Weapon mastery (issue #9): tracks of the mastery list, their captured states and saved progress over
 	-- them. Every listed track's own GETs may be served (mastery_route), so their ids are known ids.
-	local mastery_tracks, track_by_pattern, track_by_category = index_tracks(data)
-	local track_states = index_track_states(data)
+	local mastery_tracks, track_by_pattern, track_by_category = indexes.tracks(data)
+	local track_states = indexes.track_states(data)
 	for id in pairs(mastery_tracks) do
 		tracks[id] = true
 	end
@@ -2902,7 +3164,7 @@ function Router.new(
 		return xp, rewarded
 	end
 	-- Penances (issue #11): the captured penances, the penance track and the save field `penances`.
-	local penance_index = index_penances(data)
+	local penance_index = indexes.penances(data)
 	local penance_tiers, _, penance_rewarded = penance_track(data)
 	local function penance_state()
 		return store.state.penances or {}
@@ -3107,6 +3369,10 @@ function Router.new(
 			-- account.lua:44-46,131-145: get_selected_character reads this entry on every call.
 			local id = selection()
 			body.data[1].value.selected_character = id
+			-- account_service.lua:128-151,203-207 reads the saved flags (issue #27).
+			for field, value in pairs(state.account_core or {}) do
+				body.data[1].value[field] = value
+			end
 			log("SERVE core selected_index=" .. (id and index_of(id) or "none"))
 		elseif name == "account_legal" then
 			-- account.lua:131-145: the legal check reads each acceptance from this entry (state_title.lua:178-195).
@@ -3444,7 +3710,7 @@ function Router.new(
 		return body
 	end
 	-- A credits cosmetics store for any operative, captured or created: the captured body of that store
-	-- (index_cosmetics), whoever's characterId it was captured with. Each operative opening the vendor
+	-- (indexes.cosmetics), whoever's characterId it was captured with. Each operative opening the vendor
 	-- asks for every archetype's tab with its own characterId (store_service.lua:117-120,178-243), and a
 	-- capture holds each store once. That the server serves the same public offers to every operative is
 	-- FullSolo's assumption. The body is served as captured: capture 14 lists cosmetics its gear already
@@ -3589,9 +3855,43 @@ function Router.new(
 			end
 		end
 	end
+	-- account.lua:18-46,108-117 PUT /data/<account>/account/data/core {data={<field>=value}} (issue #27): the
+	-- flags core_flags names, sent as "true", and selected_character, which early.lua answers locally through
+	-- select_character but a direct write may carry as well. Saved in `account_core` and `selected_character`;
+	-- the account_core overlay serves them. Any other field, value or operative is denied.
+	local core_path = manifest.files["account_core.json"].request_path
+	local function account_core(body)
+		local values = type(body) == "table" and only_fields(body, { data = true }) and body.data
+		if type(values) ~= "table" or next(values) == nil then
+			return nil
+		end
+		local flags, selected = {}, values.selected_character
+		for field, value in pairs(values) do
+			if field ~= "selected_character" then
+				flags[field] = value == "true" or value
+			end
+		end
+		if (next(flags) ~= nil and not core_flags(flags)) or (selected ~= nil and not operative(selected)) then
+			return nil
+		end
+		return function(draft)
+			if next(flags) ~= nil then
+				draft.account_core = draft.account_core or {}
+				for field in pairs(flags) do
+					draft.account_core[field] = true
+				end
+			end
+			if selected ~= nil then
+				draft.selected_character = selected
+			end
+		end
+	end
 	local function write(method, path, body)
 		if method == "PUT" and path == legal_path then
 			return legal(body)
+		end
+		if method == "PUT" and path == core_path then
+			return account_core(body)
 		end
 		if method ~= "PUT" or type(path) ~= "string" or path:sub(1, #character_prefix) ~= character_prefix then
 			return nil
@@ -3658,7 +3958,7 @@ function Router.new(
 	-- offer.lua:54-94, store_service.lua:288-307: POST /store/<account>/wallets/<owner>/purchases
 	-- {storeName, catalogId, priceId | offerId, characterId, latestTransactionId, ownedSkus}. Credits
 	-- and marks are combined_wallets entries (store_service.lua:366-381), account wallets first, so the
-	-- owner is the account. Sold: index_offers offers of captured operatives and the generated credits
+	-- owner is the account. Sold: indexes.offers offers of captured operatives and the generated credits
 	-- store of created ones (the item is the offer's description), and armoury weapons (built here).
 	-- Each returns the delta and the response, or nil and a reason without ids.
 	local purchase_path = "/store/" .. account .. "/wallets/" .. account .. "/purchases"
@@ -4497,7 +4797,7 @@ function Router.new(
 		then
 			return nil, "uncaptured settings"
 		end
-		local inventory = inventories(data, store.state, (index_created(store.state)))[selection()] or {}
+		local inventory = inventories(data, store.state, (indexes.created(store.state)))[selection()] or {}
 		local seen, total = {}, 0
 		for _, uuid in ipairs(ids) do
 			if seen[uuid] then
@@ -5006,6 +5306,15 @@ function Router.new(
 		if path == "/hub/config" then
 			return hub_config()
 		end
+		-- version_check.lua:12-34 sends the client's own version in the query. A capture's answer is served for
+		-- the recorded query only; data from the game's cache (tools/cache_data.py, issue #27) has no recorded
+		-- version, so its answer carries the bare path and serves every version: no server is left to refuse one.
+		if
+			path:match("^/game%-version/status%?")
+			and manifest.files["version_status.json"].request_path == "/game-version/status"
+		then
+			return { status = 200, body = copy(data.version_status) }
+		end
 		-- grudge_marks.lua:6-16 returns the response body. PacingManager's poll
 		-- (pacing_manager.lua:1338-1357) honors use_local and keeps the bundled rules
 		-- and templates; no live service configuration is reproduced here. It only asks
@@ -5051,8 +5360,8 @@ function Router.new(
 		if not creation then
 			return nil, "creation unavailable"
 		end
-		if not created_journey then
-			return nil, "no captured access list"
+		if not journey() then
+			return nil, "no access list"
 		end
 		if type(body) ~= "table" or type(body.newCharacter) ~= "table" or next(body, next(body)) ~= nil then
 			return nil, "malformed body"
@@ -5116,7 +5425,7 @@ function Router.new(
 		end
 		-- Created gear without a characterId (template cosmetics) may be equipped by another operative; the
 		-- deletion would leave that slot naming missing gear, so it is refused.
-		for other, inventory in pairs(inventories(data, store.state, (index_created(store.state)))) do
+		for other, inventory in pairs(inventories(data, store.state, (indexes.created(store.state)))) do
 			if other ~= id and operative(other) then
 				for _, uuid in pairs(inventory) do
 					if owned[uuid] then
@@ -5166,7 +5475,7 @@ function Router.new(
 			if not journey_from_start(id) then
 				return nil, { status = 202, body = {} }
 			end
-			eligible = created_journey and created_journey["/campaigns/player-journey/skip"].body
+			eligible = journey() and created_journey["/campaigns/player-journey/skip"].body
 			listed = created_access_body(id)
 		elseif operative(id) then
 			eligible, listed = data["character_journey_skip." .. id], access_body(id)
@@ -5218,7 +5527,7 @@ function Router.new(
 		if path:sub(1, #character_prefix + #id) ~= character_prefix .. id then
 			return nil
 		end
-		if created_journey and created_journey[rest] then
+		if journey() and created_journey[rest] then
 			local response = copy(created_journey[rest])
 			if rest == "/access" then
 				response.body = copy(created_access_body(id))
@@ -5290,8 +5599,9 @@ function Router.new(
 	-- Havoc (issue #12; havoc.lua): the terminal's requests for an account the capture shows unlocked
 	-- (account core havoc_unlock_status, havoc_service.lua:133-198). The captured online Havoc state only
 	-- seeds the first order (Havoc.seed); it is never served as captured.
-	-- Paths: backend/havoc.lua:7-205,295-313 and backend/orders.lua:7-117 under /data/<account>/. Any other
-	-- Havoc request (synchronize, history, another week, personal mission reads) stays denied.
+	-- Paths: backend/havoc.lua:7-205,295-313 and backend/orders.lua:7-117 under /data/<account>/. The weekly
+	-- reward (issue #34): an ended week with a rank is served unpaid until PUT synchronize claims it. Any other
+	-- Havoc request (history, another week, personal mission reads) stays denied.
 	local havoc_prefix = "/data/" .. account .. "/"
 	local function havoc_ready()
 		if not havoc then
@@ -5381,8 +5691,8 @@ function Router.new(
 			return { orders = { havoc.served_order(saved) } }
 		end
 		if week then
-			local status = havoc.status(saved)
-			if status.havocStatus.id ~= week then
+			local status = havoc.week_status(saved, week)
+			if not status then
 				return nil, "other week"
 			end
 			return status
@@ -5393,9 +5703,43 @@ function Router.new(
 		end
 		return { order = havoc.served_order(saved) }
 	end
-	-- A Havoc write: the next saved state, the response and the log label, or nil and a reason; nil without
-	-- a reason for a path that is not Havoc's. The activation's participants are not read (offline the
-	-- strike team is the player).
+	-- The save mutation that stores a next Havoc state.
+	function havoc_routes.saved(next_state)
+		return function(draft)
+			draft.havoc = copy(next_state)
+		end
+	end
+	-- PUT havoc/synchronize: the ended week's payout under FullSolo's rule (havoc.claim, Havoc.WEEK_REWARD),
+	-- credited once to the selected operative's wallets, or the account's where the capture holds the
+	-- currency there (wallet_owner). The rewards list only what a captured wallet takes; the client re-reads
+	-- the wallets when any is positive (havoc_service.lua:303-322). Nothing due answers an empty list.
+	function havoc_routes.claim(saved)
+		local next_state, due, ended = havoc.claim(saved)
+		local body = { highestRank = saved and saved.highest or havoc.seed.highest, rewards = {} }
+		if not next_state then
+			return false, { status = 200, body = body }, "HAVOC week reward none due"
+		end
+		local id = selection() or account
+		local line = "HAVOC week reward week=" .. ended.week .. " rank=" .. ended.rank
+		for _, reward in ipairs(due) do
+			if reward.amount > 0 and wallet_owner(id, reward.type) then
+				body.rewards[#body.rewards + 1] = reward
+				line = line .. " " .. reward.type .. "=+" .. reward.amount
+			end
+		end
+		return function(draft)
+			draft.havoc = copy(next_state)
+			for _, reward in ipairs(body.rewards) do
+				grant(draft, id, reward.type, reward.amount)
+			end
+		end,
+			{ status = 200, body = body },
+			line,
+			"FullSolo saved your Havoc weekly reward"
+	end
+	-- A Havoc write: the save mutation (false for an answer that changes nothing), the response, the log
+	-- label and an optional notice, or nil and a reason; nil without a reason for a path that is not Havoc's.
+	-- The activation's participants are not read (offline the strike team is the player).
 	function havoc_routes.write(method, path)
 		if type(path) ~= "string" or path:sub(1, #havoc_prefix) ~= havoc_prefix then
 			return nil
@@ -5404,7 +5748,8 @@ function Router.new(
 		local activate = method == "POST" and rest:match("^orders/(" .. UUID .. ")/activate$")
 		local cancel = method == "DELETE" and rest:match("^account/missions/(" .. UUID .. ")$")
 		local reject = method == "DELETE" and rest:match("^havoc/orders/(" .. UUID .. ")$")
-		if not (activate or cancel or reject) then
+		local sync = method == "PUT" and rest == "havoc/synchronize"
+		if not (activate or cancel or reject or sync) then
 			return nil
 		end
 		local ready, problem = havoc_ready()
@@ -5412,6 +5757,9 @@ function Router.new(
 			return nil, problem
 		end
 		local saved = store.state.havoc
+		if sync then
+			return havoc_routes.claim(saved)
+		end
 		if not saved then
 			return nil, "no order"
 		end
@@ -5421,7 +5769,7 @@ function Router.new(
 			if not next_state then
 				return nil, result
 			end
-			return next_state,
+			return havoc_routes.saved(next_state),
 				{ status = 200, body = { mission = result } },
 				"HAVOC activated rank=" .. saved.order.rank .. " charges=" .. next_state.order.charges
 		elseif cancel then
@@ -5429,7 +5777,7 @@ function Router.new(
 			if not next_state then
 				return nil, result
 			end
-			return next_state,
+			return havoc_routes.saved(next_state),
 				{ status = 200, body = {} },
 				"HAVOC mission cancelled rank=" .. saved.order.rank .. " charges=" .. saved.order.charges
 		end
@@ -5437,13 +5785,351 @@ function Router.new(
 		if not next_state then
 			return nil, result
 		end
-		return next_state, { status = 200, body = {} }, result
+		return havoc_routes.saved(next_state), { status = 200, body = {} }, result
 	end
 
-	local single_progression = manifest.files["progression.json"].request_path .. "/character/"
+	-- Expeditions (issue #36): the expedition terminal's data. ExpeditionService.fetch_nodes
+	-- (expedition_service.lua:874-982) reads GET /tracks/category/expedition (tracks.lua:106-112, body.tracks),
+	-- then the active track's GET /tracks/<id>/graph/layout (tracks.lua:114-120, body.layout),
+	-- GET /data/<account>/trackstate/<id>?errorOnEmpty=false (tracks.lua:18-44, body.track.state.rewardedNodes;
+	-- the record answered 204 for an account without claims) and GET /data/<account>/account/statistics/<path>
+	-- (account.lua:204-217, body.statistics as a list of { typePath, value }). A failed track list rejects
+	-- fetch_nodes and the view closes (expedition_view.lua:66-141). The view then claims each node it shows
+	-- unlockable by default, and the player the others (expedition_view.lua:113-121,783):
+	-- POST /data/<account>/tracks/<id>/nodes/<node> (tracks.lua:122-132), whose answer
+	-- expedition_service.lua:1227-1247 ignores. The global stat guards read the captured
+	-- GET /globaldata/stats/<category>/all, served as captured. Saved in `expedition` (expedition_problem).
+	-- Every other expedition request (claim_track_node_reward, another track's layout) stays denied.
+	-- One table, so request() gains a single upvalue (LuaJIT allows 60 per function).
+	local expedition_routes = {}
+	local statistics_prefix = "/data/" .. account .. "/account/statistics/"
+	-- The client's clock in ms (early.lua passes Managers.backend:get_server_time to both), or nil.
+	function expedition_routes.now()
+		local now = stores and stores.now() or missions and missions.now()
+		return type(now) == "number" and now or nil
+	end
+	-- The served track: the first captured one with a track id and nodes (missions.lua lists its nodes'
+	-- board entries by the same pick), or nil.
+	function expedition_routes.track()
+		local body = data.expedition_tracks
+		for _, track in ipairs(type(body) == "table" and type(body.tracks) == "table" and body.tracks or {}) do
+			if
+				type(track) == "table"
+				and type(track.id) == "string"
+				and track.id:match("^" .. UUID .. "$")
+				and type(track.nodes) == "table"
+				and #track.nodes > 0
+			then
+				return track
+			end
+		end
+	end
+	function expedition_routes.node(track, node_id)
+		for _, node in ipairs(track.nodes) do
+			if type(node) == "table" and node.nodeId == node_id then
+				return node
+			end
+		end
+	end
+	-- The served track's rotation path, expedition|campaign|<campaign>|rotation|<rotation>
+	-- (expedition_service.lua:843-848), or nil when its data lacks either id.
+	function expedition_routes.rotation(track)
+		local ids = type(track.data) == "table" and track.data
+		local path = ids
+			and type(ids.campaignId) == "string"
+			and type(ids.rotationId) == "string"
+			and "expedition|campaign|" .. ids.campaignId .. "|rotation|" .. ids.rotationId
+		return path and expedition_segments(path) and path or nil
+	end
+	-- A guard's name list joined into a statistics path, or nil.
+	function expedition_routes.path(names)
+		if type(names) ~= "table" or #names == 0 then
+			return nil
+		end
+		for _, name in ipairs(names) do
+			if type(name) ~= "string" then
+				return nil
+			end
+		end
+		local path = table.concat(names, "|")
+		return expedition_segments(path) and path or nil
+	end
+	-- The served statistics by path: the entries the served rotation's capture answered, each replaced by the
+	-- saved entry of its path, and the saved paths the capture lacks.
+	function expedition_routes.statistics(track)
+		local result = {}
+		local rotation = expedition_routes.rotation(track)
+		local recorded = rotation
+			and data["expedition_statistics_" .. track.data.campaignId .. "_" .. track.data.rotationId]
+		local list = type(recorded) == "table" and type(recorded.statistics) == "table" and recorded.statistics or {}
+		for _, entry in ipairs(list) do
+			local path = type(entry) == "table" and expedition_routes.path(entry.typePath)
+			if path and type(entry.value) == "table" then
+				result[path] = entry.value
+			end
+		end
+		local saved = store.state.expedition and store.state.expedition.statistics
+		for path, value in pairs(saved or {}) do
+			result[path] = value
+		end
+		return result
+	end
+	-- The served track's claimed nodes: the captured ones, then the saved ones, in order without repeats.
+	function expedition_routes.rewarded(track)
+		local list, seen = {}, {}
+		local recorded = data["track_state_" .. track.id]
+		local state = type(recorded) == "table" and type(recorded.track) == "table" and recorded.track.state
+		local saved = store.state.expedition and store.state.expedition.claimed
+		for _, source in ipairs({
+			type(state) == "table" and state.rewardedNodes or {},
+			saved and saved[track.id] or {},
+		}) do
+			for _, node_id in ipairs(type(source) == "table" and source or {}) do
+				if type(node_id) == "string" and not seen[node_id] then
+					seen[node_id] = true
+					list[#list + 1] = node_id
+				end
+			end
+		end
+		return list, seen
+	end
+	-- FullSolo's claim rule, the server's check being unrecorded: a node whose guards hold. Without
+	-- guards.expression every guard must hold, as the client reads them (expedition_service.lua:207-249): a
+	-- personal guard's single stat reaches its limit in the served statistics entry at the guard's name path
+	-- (:440-520), a global time guard's date has passed and a global stat guard's stat reaches its limit in
+	-- the captured GET /globaldata/stats/<category>/all (:525-622). A node with an expression is claimed as
+	-- the client asks; its query language (ql_expression_parser.lua) is not reproduced.
+	function expedition_routes.claimable(track, node)
+		local guards = type(node.guards) == "table" and node.guards or {}
+		if guards.expression ~= nil and guards.expression ~= "" then
+			return true
+		end
+		local statistics = expedition_routes.statistics(track)
+		for _, guard in ipairs(type(guards.personal) == "table" and guards.personal or {}) do
+			local stats = type(guard) == "table"
+				and guard.type == "stat"
+				and type(guard.stats) == "table"
+				and guard.stats
+			local key, limit = next(stats or {})
+			local path = stats and expedition_routes.path(guard.name)
+			local value = path and type(statistics[path]) == "table" and statistics[path][key]
+			if type(limit) ~= "number" or type(value) ~= "number" or value < limit then
+				return false
+			end
+		end
+		local now = expedition_routes.now()
+		for _, guard in ipairs(type(guards.global) == "table" and guards.global or {}) do
+			local held = false
+			if type(guard) == "table" and guard.type == "time" then
+				held = now ~= nil and tonumber(guard.date) ~= nil and tonumber(guard.date) <= now
+			elseif type(guard) == "table" and guard.type == "stat" then
+				local recorded = data["global_stats_" .. tostring(guard.category)]
+				local value = type(recorded) == "table"
+					and type(recorded.stats) == "table"
+					and recorded.stats[guard.name]
+				held = type(value) == "number" and tonumber(guard.limit) ~= nil and value >= tonumber(guard.limit)
+			end
+			if not held then
+				return false
+			end
+		end
+		return true
+	end
+	-- The served track list. The client takes the track whose validFrom..validTo (epoch ms strings) holds
+	-- the server time (expedition_service.lua:809-841) and refetches at validTo (:850-855,880-882,912-917).
+	-- FullSolo's rule, as no rotation after the capture is known: when the window does not hold now, both
+	-- ends move by whole window lengths until it does, so the recorded rotation repeats with its track id,
+	-- nodes, claims and statistics.
+	function expedition_routes.tracks(track)
+		local served = copy(track)
+		local from, to, now = tonumber(served.validFrom), tonumber(served.validTo), expedition_routes.now()
+		if from and to and now and to > from and (now < from or now >= to) then
+			local shift = math.floor((now - from) / (to - from)) * (to - from)
+			served.validFrom = string.format("%.0f", from + shift)
+			served.validTo = string.format("%.0f", to + shift)
+		end
+		return { tracks = { served } }
+	end
+	-- The response to an expedition GET, or nil and a reason; nil without a reason for a path that is not one.
+	function expedition_routes.get(path)
+		local track = expedition_routes.track()
+		if path == "/tracks/category/expedition" then
+			if not track then
+				return nil, "no expedition track"
+			end
+			return { status = 200, body = expedition_routes.tracks(track) }
+		end
+		local layout_id = path:match("^/tracks/(" .. UUID .. ")/graph/layout$")
+		if layout_id and track and layout_id == track.id then
+			local layout = data["track_layout_" .. track.id]
+			if type(layout) ~= "table" or type(layout.layout) ~= "table" then
+				return nil, "no captured layout"
+			end
+			return { status = 200, body = copy(layout) }
+		end
+		local state_id = path:sub(1, #trackstate_prefix) == trackstate_prefix
+			and path:sub(#trackstate_prefix + 1):match("^(" .. UUID .. ")%?errorOnEmpty=false$")
+		if state_id and track and state_id == track.id then
+			local rewarded = expedition_routes.rewarded(track)
+			if #rewarded == 0 then
+				return { status = 204, body = {} }
+			end
+			local recorded = data["track_state_" .. track.id]
+			local served = type(recorded) == "table" and type(recorded.track) == "table" and copy(recorded.track)
+				or { id = track.id }
+			served.state = type(served.state) == "table" and served.state or {}
+			served.state.rewardedNodes = rewarded
+			return { status = 200, body = { track = served } }
+		end
+		local requested = path:sub(1, #statistics_prefix) == statistics_prefix and path:sub(#statistics_prefix + 1)
+		if requested and requested:sub(1, 10) == "expedition" then
+			if not expedition_segments(requested) then
+				return nil, "malformed statistics path"
+			end
+			if not track then
+				return nil, "no expedition track"
+			end
+			-- Every entry at the path or below it: fetch_nodes reads the node entries from the rotation's
+			-- answer (expedition_service.lua:957-975).
+			local statistics, paths = expedition_routes.statistics(track), {}
+			for stat_path in pairs(statistics) do
+				if stat_path == requested or stat_path:sub(1, #requested + 1) == requested .. "|" then
+					paths[#paths + 1] = stat_path
+				end
+			end
+			table.sort(paths)
+			local list = {}
+			for _, stat_path in ipairs(paths) do
+				list[#list + 1] = { typePath = expedition_segments(stat_path), value = copy(statistics[stat_path]) }
+			end
+			return { status = 200, body = { statistics = list } }
+		end
+	end
+	-- A node claim: the save mutation, the response and the log label, or nil and a reason; nil without a
+	-- reason for a path that is not one. The response repeats the node's rewards, as the recorded mastery tier
+	-- claims answer with theirs; no node claim is recorded.
+	function expedition_routes.write(method, path)
+		if method ~= "POST" or path:sub(1, #tracks_prefix) ~= tracks_prefix then
+			return nil
+		end
+		local track_id, node_id = path:sub(#tracks_prefix + 1):match("^(" .. UUID .. ")/nodes/([^/?]+)$")
+		if not track_id then
+			return nil
+		end
+		local track = expedition_routes.track()
+		if not track or track.id ~= track_id then
+			return nil, "unknown expedition track"
+		end
+		local node = expedition_routes.node(track, node_id)
+		if not node or not node_id:match("^node_[%w_%-]+$") then
+			return nil, "unknown node"
+		end
+		if not store.enabled then
+			return nil, "save disabled"
+		end
+		local _, seen = expedition_routes.rewarded(track)
+		if seen[node_id] then
+			return nil, "node already claimed"
+		end
+		if not expedition_routes.claimable(track, node) then
+			return nil, "node guards unmet"
+		end
+		return function(draft)
+			draft.expedition = draft.expedition or {}
+			draft.expedition.claimed = draft.expedition.claimed or {}
+			local claimed = draft.expedition.claimed[track.id] or {}
+			claimed[#claimed + 1] = node_id
+			draft.expedition.claimed[track.id] = claimed
+		end,
+			{ status = 200, body = { rewards = copy(type(node.rewards) == "table" and node.rewards or {}) } },
+			"EXPEDITION node claimed name=" .. tostring(node.name)
+	end
+	-- FullSolo's statistics rule for a won expedition on a node of the served track, the server's being
+	-- unrecorded: the scopes and stat names of the session report's expeditionStats card
+	-- (dummy_session_report.lua:255-361; progression_manager.lua:405-420,531-545). The all-time, campaign,
+	-- rotation and node paths each count the run, add its loot to total_loot and keep the highest loot in
+	-- best_loot (node guards read best_loot and total_loot, expedition_service.lua:22-49), and with the
+	-- mission's danger name (danger_settings.lua) the same under count_<danger>, total_loot_<danger> and
+	-- best_loot_<danger>. Unknown: what a loss counts and whether the server keeps best_loot above the node.
+	function expedition_routes.played(node_id, loot, danger)
+		if not store.enabled then
+			return nil, "save disabled"
+		end
+		local track = expedition_routes.track()
+		local rotation = track and expedition_routes.rotation(track)
+		if not rotation then
+			return nil, "no expedition track"
+		end
+		local node = type(node_id) == "string" and expedition_routes.node(track, node_id)
+		if not node or not expedition_segments(rotation .. "|node|" .. node_id) then
+			return nil, "unknown node"
+		end
+		if not natural(loot) then
+			return nil, "malformed loot"
+		end
+		if danger ~= nil and not (type(danger) == "string" and danger:match("^%l+$")) then
+			return nil, "malformed danger"
+		end
+		local served = expedition_routes.statistics(track)
+		local changed = {}
+		for _, path in ipairs({
+			"expedition",
+			"expedition|campaign|" .. track.data.campaignId,
+			rotation,
+			rotation .. "|node|" .. node_id,
+		}) do
+			local value = {}
+			for key, number in pairs(type(served[path]) == "table" and served[path] or {}) do
+				if type(key) == "string" and natural(number) then
+					value[key] = number
+				end
+			end
+			for _, suffix in ipairs(danger and { "", "_" .. danger } or { "" }) do
+				value["count" .. suffix] = (value["count" .. suffix] or 0) + 1
+				value["total_loot" .. suffix] = (value["total_loot" .. suffix] or 0) + loot
+				value["best_loot" .. suffix] = math.max(value["best_loot" .. suffix] or 0, loot)
+			end
+			changed[path] = value
+		end
+		if
+			not store:commit(function(draft)
+				draft.expedition = draft.expedition or {}
+				draft.expedition.statistics = draft.expedition.statistics or {}
+				for path, value in pairs(changed) do
+					draft.expedition.statistics[path] = value
+				end
+			end)
+		then
+			log("EXPEDITION statistics failed (save write failed)")
+			return nil, "save write failed"
+		end
+		log(
+			"EXPEDITION statistics saved node="
+				.. tostring(node.name)
+				.. " loot="
+				.. loot
+				.. " count="
+				.. changed[rotation].count
+		)
+		return true
+	end
+
 	-- Operatives whose missing progression entry has been logged. The true_level mod asks again on every
 	-- hub panel update while the entry is missing (issue #39), so the 404 is logged once per operative.
 	local unprogressed = {}
+	-- request is at LuaJIT's 60-upvalue limit, so it reaches these through two tables.
+	local request_paths = {
+		purchase = purchase_path,
+		characters = characters_path,
+		character = character_prefix,
+		crafting = crafting_path,
+		rewards = rewards_prefix,
+		tracks = tracks_prefix,
+		traits = traits_prefix,
+		gear = gear_prefix,
+		progression = manifest.files["progression.json"].request_path .. "/character/",
+	}
+	local feature_routes = { havoc = havoc_routes, expedition = expedition_routes }
 	local function request(path, options, url)
 		local method = options and options.method
 		if method == nil then
@@ -5453,7 +6139,7 @@ function Router.new(
 			method = "<invalid-method>"
 		end
 		if method ~= "GET" then
-			if not url and method == "POST" and path == purchase_path then
+			if not url and method == "POST" and path == request_paths.purchase then
 				local mutate, response = purchase(options.body)
 				if not mutate then
 					return denied(method, path, response)
@@ -5484,7 +6170,7 @@ function Router.new(
 						or "FullSolo saved your new contract task"
 				)
 			end
-			if not url and method == "POST" and path == characters_path then
+			if not url and method == "POST" and path == request_paths.characters then
 				local mutate, response = create(options.body)
 				if not mutate then
 					return denied(method, path, response)
@@ -5500,8 +6186,8 @@ function Router.new(
 			local delete_id = not url
 				and method == "DELETE"
 				and type(path) == "string"
-				and path:sub(1, #character_prefix) == character_prefix
-				and path:sub(#character_prefix + 1):match("^(" .. UUID .. ")$")
+				and path:sub(1, #request_paths.character) == request_paths.character
+				and path:sub(#request_paths.character + 1):match("^(" .. UUID .. ")$")
 			if delete_id then
 				local mutate, response = delete_operative(delete_id)
 				if not mutate then
@@ -5519,7 +6205,11 @@ function Router.new(
 				and method == "POST"
 				and type(path) == "string"
 				and path:match(
-					"^" .. character_prefix:gsub("%-", "%%-") .. "(" .. UUID .. ")/campaigns/player%-journey/skip$"
+					"^"
+						.. request_paths.character:gsub("%-", "%%-")
+						.. "("
+						.. UUID
+						.. ")/campaigns/player%-journey/skip$"
 				)
 			if skip_id then
 				local mutate, response = skip_journey(skip_id, options.body)
@@ -5538,7 +6228,7 @@ function Router.new(
 				return save("CAMPAIGN skipped player-journey index=" .. index_of(skip_id), mutate, response)
 			end
 			-- Crafting, mastery tier claims and blessing purchases (issues #8, #9).
-			if not url and method == "POST" and path == crafting_path then
+			if not url and method == "POST" and path == request_paths.crafting then
 				local mutate, response, op = craft(options.body)
 				if not mutate then
 					return denied(method, path, response)
@@ -5564,7 +6254,7 @@ function Router.new(
 				not url
 				and method == "PUT"
 				and type(path) == "string"
-				and path:sub(1, #rewards_prefix) == rewards_prefix
+				and path:sub(1, #request_paths.rewards) == request_paths.rewards
 			then
 				local mutate, response, details = claim_rewards(path, options.body)
 				if not mutate then
@@ -5579,14 +6269,23 @@ function Router.new(
 					"FullSolo saved your penance reward"
 				)
 			end
+			-- Expedition node claims (issue #36): see expedition_routes.write.
+			if not url and type(path) == "string" then
+				local mutate, response, label = feature_routes.expedition.write(method, path)
+				if mutate then
+					return save(label, mutate, response)
+				elseif response then
+					return denied(method, path, response)
+				end
+			end
 			local claim_tier = not url
 				and method == "POST"
 				and type(path) == "string"
-				and path:sub(1, #tracks_prefix) == tracks_prefix
+				and path:sub(1, #request_paths.tracks) == request_paths.tracks
 			local blessing = not url
 				and method == "PUT"
 				and type(path) == "string"
-				and path:sub(1, #traits_prefix) == traits_prefix
+				and path:sub(1, #request_paths.traits) == request_paths.traits
 			if claim_tier or blessing then
 				local mutate, response, details
 				if claim_tier then
@@ -5606,7 +6305,12 @@ function Router.new(
 				)
 			end
 			-- Weapon skins and trinkets (issue #14).
-			if not url and method == "PUT" and type(path) == "string" and path:sub(1, #gear_prefix) == gear_prefix then
+			if
+				not url
+				and method == "PUT"
+				and type(path) == "string"
+				and path:sub(1, #request_paths.gear) == request_paths.gear
+			then
 				if not store.enabled then
 					return denied(method, path, "save disabled")
 				end
@@ -5618,11 +6322,12 @@ function Router.new(
 			end
 			-- Havoc orders and missions (issue #12).
 			if not url then
-				local next_state, response, label = havoc_routes.write(method, path)
-				if next_state then
-					return save(label, function(draft)
-						draft.havoc = copy(next_state)
-					end, response)
+				local mutate, response, label, notice = feature_routes.havoc.write(method, path)
+				if mutate then
+					return save(label, mutate, response, nil, notice)
+				elseif mutate == false then
+					log(label .. " served state=" .. select(1, caller_state()))
+					return Promise.resolved(response)
 				elseif response then
 					local rejection = denied(method, path, response)
 					if response ~= "already_has_ongoing_mission" then
@@ -5650,8 +6355,12 @@ function Router.new(
 		-- operative missing from the list gets a level-1 entry with no XP and no talent points (online
 		-- record of 2026-12-12, a Skitarii created online), which needs the curve's level-2 threshold;
 		-- without a curve the 404 the client reads as "no progression" (progression.lua:30-33) stays.
-		if not url and type(path) == "string" and path:sub(1, #single_progression) == single_progression then
-			local id = path:sub(#single_progression + 1):match("^(" .. UUID .. ")$")
+		if
+			not url
+			and type(path) == "string"
+			and path:sub(1, #request_paths.progression) == request_paths.progression
+		then
+			local id = path:sub(#request_paths.progression + 1):match("^(" .. UUID .. ")$")
 			if not id or not operative(id) then
 				return denied(method, path)
 			end
@@ -5755,9 +6464,32 @@ function Router.new(
 				},
 			})
 		end
+		-- Mortis Trials (issue #35); no recording holds either body. account.lua:123-138 reads the account data
+		-- section feature_horde as body.data, a list of typePath entries: an empty list leaves the voice lines the
+		-- Psykhanium has played unset (account.lua:78-80; dialogue_system.lua:1993). hordes.lua:12-45 reads the
+		-- horde settings: empty weights pick islands and buff families evenly and no buffs are deactivated
+		-- (game_mode_survival.lua:440-455; horde_mission_buffs_manager.lua:139-177), as the client falls back to.
+		if
+			not url and (path == "/data/horde/settings" or path == "/data/" .. account .. "/account/data/feature_horde")
+		then
+			log(
+				"REQUEST GET "
+					.. Router.display_path(path)
+					.. " served state="
+					.. select(1, caller_state())
+					.. " (empty)"
+			)
+			return Promise.resolved({
+				status = 200,
+				body = path == "/data/horde/settings" and {
+					settings = { island_weights = {}, buff_family_weights = {} },
+					deactivatedBuffs = { deactivatedBuffsEnabled = false, deactivatedBuffsList = {} },
+				} or { data = {} },
+			})
+		end
 		-- Havoc (issue #12): see havoc_routes.get.
 		if not url then
-			local body, problem = havoc_routes.get(path)
+			local body, problem = feature_routes.havoc.get(path)
 			if body then
 				log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
 				return Promise.resolved({ status = 200, body = body })
@@ -5765,7 +6497,17 @@ function Router.new(
 				return denied(method, path, problem)
 			end
 		end
-		if not url and type(path) == "string" and path:sub(1, #rewards_prefix) == rewards_prefix then
+		-- Expeditions (issue #36): see expedition_routes.get.
+		if not url and type(path) == "string" then
+			local response, problem = feature_routes.expedition.get(path)
+			if response then
+				log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+				return Promise.resolved(response)
+			elseif problem then
+				return denied(method, path, problem)
+			end
+		end
+		if not url and type(path) == "string" and path:sub(1, #request_paths.rewards) == request_paths.rewards then
 			local response = reward_bundles(path)
 			if not response then
 				return denied(method, path)
@@ -5899,6 +6641,12 @@ function Router.new(
 				draft.selected_character = character_id
 			end, nil)
 		end,
+		-- A won expedition's statistics (issue #36; expedition_routes.played): node_id of the served track, loot
+		-- the run's natural loot figure, danger the mission's danger name or nil. Returns true, or nil and a
+		-- reason without ids; never throws.
+		expedition_played = function(node_id, loot, danger)
+			return expedition_routes.played(node_id, loot, danger)
+		end,
 		-- FullSolo's reward rule (local-save-design §4), called once per finished mission with the
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
@@ -5948,7 +6696,7 @@ function Router.new(
 			-- `mastery` lists each credited track as progression_manager.lua:493-529 reads a track reward card
 			-- (weapon_slot, gainedXp, startXp, trackId, masteryId = the weapon's trait category).
 			local raised, mastery = {}, {}
-			local inventory = inventories(data, store.state, (index_created(store.state)))[id] or {}
+			local inventory = inventories(data, store.state, (indexes.created(store.state)))[id] or {}
 			for _, slot in ipairs({ "slot_primary", "slot_secondary" }) do
 				local item = type(inventory[slot]) == "string" and served_gear(inventory[slot])
 				local master = item
@@ -6027,7 +6775,7 @@ function Router.new(
 					updated = nil
 				end
 			end
-			-- Story progress (issue #28): a won story mission (index_story names it by mission and circumstance)
+			-- Story progress (issue #28): a won story mission (indexes.story names it by mission and circumstance)
 			-- completes its entry in the operative's access list, as each won Spillway mission did in the online
 			-- record. FullSolo's rule: only an unlocked entry; one played out of order (Solo Play starts any) stays.
 			local story

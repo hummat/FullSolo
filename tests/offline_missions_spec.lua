@@ -118,7 +118,14 @@ describe("offline missions", function()
 			board.refreshAt == string.format("%d", (index + 1) * rotation) and #board.missions >= 18,
 			"board shape"
 		)
+		-- The terminals' own entries (horde, expedition) are checked in their sections below.
+		local commons = {}
 		for _, entry in ipairs(board.missions) do
+			if entry.category ~= "horde" and entry.category ~= "expedition" then
+				commons[#commons + 1] = entry
+			end
+		end
+		for _, entry in ipairs(commons) do
 			local template = templates[entry.map]
 			local danger = dangers[entry.challenge .. "," .. entry.resistance]
 			assert.is_true(
@@ -185,9 +192,11 @@ describe("offline missions", function()
 
 	it("lists story entries of the campaigns with the recorded amounts", function()
 		-- Story entries (issue #28): every mission and known circumstance of the campaigns list at the five danger
-		-- levels, with the amounts of the recorded boards. op_train's entries scale by its mission size, and the
-		-- twins mission's flag starts it with SoloPlay's pacing control.
+		-- levels, with the amounts of the recorded boards. The operations maps' entries scale by their mission
+		-- size, with the recorded xp where the scaled xp ends in .5 (issue #33), and the twins mission's flag
+		-- starts it with SoloPlay's pacing control.
 		templates.km_enforcer_twins = { mechanism_name = "adventure", game_mode_name = "coop_complete_objective" }
+		templates.op_no_mans_land = { mechanism_name = "adventure", game_mode_name = "coop_complete_objective" }
 		circumstances.story_spillway_01, circumstances.story_nomansland_01, circumstances.player_journey_010 =
 			{}, {}, {}
 		local campaigns = {
@@ -209,6 +218,12 @@ describe("offline missions", function()
 						{
 							mission = "op_train",
 							circumstance = { "story_nomansland_01", "unknown_story" },
+							missionGiver = { "sergeant_a" },
+							flags = { "noqp_start", "campaign:no-mans-land" },
+						},
+						{
+							mission = "op_no_mans_land",
+							circumstance = { "story_nomansland_01" },
 							missionGiver = { "sergeant_a" },
 							flags = { "noqp_start", "campaign:no-mans-land" },
 						},
@@ -253,7 +268,7 @@ describe("offline missions", function()
 				)
 		end
 		assert.is_true(
-			story_count == 15 and common_count == #board.missions,
+			story_count == 20 and common_count == #board.missions,
 			"story entries: one per mission, known circumstance and danger"
 		)
 		assert.is_true(
@@ -262,6 +277,16 @@ describe("offline missions", function()
 				and amounts("op_train|story_nomansland_01|5,5") == "11025/2555/0/490"
 				and amounts("km_enforcer_twins|player_journey_010|5,4") == "19950/5450/0/4280",
 			"story amounts differ from the record"
+		)
+		-- Issue #33: the recorded operations entries at danger 3 to 5 (scaled xp ending in .5).
+		assert.is_true(
+			amounts("op_train|story_nomansland_01|4,4") == "6670/1965/0/375"
+				and amounts("op_train|story_nomansland_01|5,4") == "8980/2510/0/480"
+				and amounts("op_no_mans_land|story_nomansland_01|3,3") == "5580/2350/0/450"
+				and amounts("op_no_mans_land|story_nomansland_01|4,4") == "11115/3210/0/625"
+				and amounts("op_no_mans_land|story_nomansland_01|5,4") == "14965/4110/0/805"
+				and amounts("op_no_mans_land|story_nomansland_01|5,5") == "18375/4185/0/820",
+			"operations story xp differs from the record"
 		)
 		local cargo = stories["map_01|story_spillway_01|4,4"] or {}
 		assert.is_true(
@@ -354,6 +379,206 @@ describe("offline missions", function()
 				and Missions.context(board.missions[1]).is_flash == nil,
 			"Maelstrom entry shape and context"
 		)
+	end)
+
+	it("lists five Mortis Trials, one per danger, and no expedition without a track", function()
+		-- Mortis Trials (issue #35): one psykhanium entry per danger with the recorded shape and amounts; the
+		-- top danger runs waves_of_specials_more_resistance_01 with its common extra. Without a captured
+		-- expedition track the board lists no expedition entries.
+		local trials, expeditions = {}, 0
+		for _, item in ipairs(board.missions) do
+			if item.category == "horde" then
+				trials[item.challenge .. "," .. item.resistance] = item
+			elseif item.category == "expedition" then
+				expeditions = expeditions + 1
+			end
+		end
+		local function trial(key, credits, xp)
+			local item = trials[key]
+			return item
+				and item.map == "psykhanium"
+				and item.missionGiver == "training_ground_psyker_a"
+				and item.flags["random_twin-0"]
+				and item.missionSize == 1
+				and item.requiredLevel == 1
+				and item.sideMission == nil
+				and item.credits == credits
+				and item.xp == xp
+				and missions.entry(item.id) ~= nil
+		end
+		assert.is_true(
+			trial("2,2", 4180, 2000)
+				and trial("3,3", 7440, 3100)
+				and trial("4,4", 14820, 4250)
+				and trial("5,4", 19950, 5450)
+				and trial("5,5", 24500, 5550),
+			"Mortis Trial entries differ from the record"
+		)
+		local top, low = trials["5,5"], trials["2,2"]
+		assert.is_true(
+			top.circumstance == "waves_of_specials_more_resistance_01"
+				and top.flags.altered
+				and top.extraRewards.circumstance.credits == 26950
+				and top.extraRewards.circumstance.xp == 4360
+				and low.circumstance == "default"
+				and not low.flags.altered
+				and low.extraRewards.circumstance == nil,
+			"Mortis Trial circumstances"
+		)
+		local context = Missions.context(top)
+		assert.is_true(
+			context.mission_name == "psykhanium"
+				and context.mission_giver_vo_override == "training_ground_psyker_a"
+				and context.expedition_node_id == nil,
+			"Mortis Trial context"
+		)
+		assert.is_true(expeditions == 0, "expedition entries without a track")
+	end)
+
+	it("lists every node of the expedition track at danger 2 to 5", function()
+		-- Expeditions (issue #36): the first track with a UUID id and nodes; each node at danger 2 to 5 with
+		-- exped-node and exped-mods flags, one circumstance per node (auric form at danger 5) and the recorded
+		-- circumstance extras. A node keeps its settings on the next rotation's board.
+		local exp_circumstances = {}
+		for name, value in pairs(circumstances) do
+			exp_circumstances[name] = value
+		end
+		for _, name in ipairs({
+			"exps_auric",
+			"exps_dark",
+			"exps_dark_au",
+			"exps_dawn",
+			"exps_dawn_au",
+			"exps_storm",
+			"exps_storm_au",
+		}) do
+			exp_circumstances[name] = {}
+		end
+		local exp_tables = {}
+		for path, value in pairs(game_tables) do
+			exp_tables[path] = value
+		end
+		exp_tables["scripts/settings/circumstance/circumstance_templates"] = exp_circumstances
+		local node_ids = {
+			"node_00000000-0000-0000-0000-00000000000a",
+			"node_00000000-0000-0000-0000-00000000000b",
+			"node_00000000-0000-0000-0000-00000000000c",
+		}
+		local tracks = {
+			tracks = {
+				{ id = "not-a-track", nodes = { { nodeId = "node_wrong" } } },
+				{
+					id = "00000000-0000-0000-0000-0000000000ff",
+					nodes = { { nodeId = node_ids[1] }, { nodeId = node_ids[2] }, { nodeId = node_ids[3] } },
+				},
+			},
+		}
+		local exp_missions = Missions.new(
+			function(path)
+				return assert(exp_tables[path], path)
+			end,
+			Stores.generator,
+			function()
+				return now
+			end,
+			nil,
+			tracks
+		)
+		local minor = {}
+		for _, name in ipairs({
+			"locs_01",
+			"locs_03",
+			"opps_02",
+			"opps_03",
+			"enemies_01",
+			"extract_01",
+			"timer_01",
+			"timer_02",
+			"theme_01",
+			"theme_02",
+			"drops_01",
+		}) do
+			minor[name] = true
+		end
+		-- node id -> { circumstance at danger 2 to 4, mods, count } on a board.
+		local function nodes_of(exp_board)
+			local nodes = {}
+			for _, item in ipairs(exp_board.missions) do
+				if item.category == "expedition" then
+					local node_id, mods
+					for flag in pairs(item.flags) do
+						node_id = node_id or flag:match("^exped%-node%-(.+)$")
+						mods = mods or flag:match("^exped%-mods%-(.+)$")
+					end
+					assert.is_true(
+						node_id ~= nil
+							and mods ~= nil
+							and item.map == "exp_wastes"
+							and item.missionGiver == "tech_priest_a",
+						"expedition entry flags"
+					)
+					for modifier in mods:gmatch("[^;]+") do
+						assert.is_true(minor[modifier] ~= nil, "unknown modifier " .. modifier)
+					end
+					local node = nodes[node_id] or { mods = mods, count = 0 }
+					nodes[node_id] = node
+					node.count = node.count + 1
+					assert.is_true(node.mods == mods, "node mods differ between dangers")
+					local extra = item.extraRewards.circumstance
+					local paid = extra and extra.credits .. "/" .. extra.xp or "none"
+					if item.challenge == 5 and item.resistance == 5 then
+						local auric = item.circumstance == "exps_storm_au" and "19600/4360" or "12250/2725"
+						assert.is_true(
+							(item.circumstance == "exps_auric" or item.circumstance:match("_au$")) and paid == auric,
+							"danger 5 circumstance or extra"
+						)
+					else
+						assert.is_true(
+							node.circumstance == nil or node.circumstance == item.circumstance,
+							"node circumstance"
+						)
+						node.circumstance = item.circumstance
+						local storm = { ["3,3"] = "2230/900", ["4,4"] = "4445/1245", ["5,4"] = "5985/1605" }
+						assert.is_true(
+							paid
+								== (
+									item.circumstance == "exps_storm"
+										and storm[item.challenge .. "," .. item.resistance]
+									or "none"
+								),
+							"danger 2 to 4 extra"
+						)
+					end
+					assert.is_true(
+						item.credits == ({ [3] = 7440, [4] = 14820 })[item.challenge] or item.challenge == 5,
+						"base credits"
+					)
+					assert.is_true((item.flags.altered ~= nil) == (item.circumstance ~= "default"), "altered flag")
+					local context = Missions.context(item)
+					assert.is_true(
+						context.mission_name == "exp_wastes"
+							and context.expedition_node_id == node_id
+							and context.current_location_index == 1,
+						"expedition context"
+					)
+				end
+			end
+			return nodes
+		end
+		local first = nodes_of(exp_missions.board())
+		local second = nodes_of(exp_missions.board(now + rotation))
+		local seen_mods = {}
+		for _, node_id in ipairs(node_ids) do
+			local node, again = first[node_id], second[node_id]
+			assert.is_true(node and node.count == 4, "node not listed at four dangers")
+			assert.is_true(
+				again and again.mods == node.mods and again.circumstance == node.circumstance,
+				"node settings change between rotations"
+			)
+			assert.is_true(not seen_mods[node.mods], "two nodes share their settings")
+			seen_mods[node.mods] = true
+		end
+		assert.is_true(first.node_wrong == nil, "listed a track without a UUID id")
 	end)
 
 	-- Router and save as offline_rewards_spec.lua builds them; the save opens in the first section that serves.
@@ -601,6 +826,64 @@ describe("offline missions", function()
 		before_credits = credits()
 		router.mission_complete({}, "lost", chosen.challenge, materials, missions.reward(chosen, true))
 		assert.is_true(credits() == before_credits, "lost board mission paid")
+	end)
+
+	it("pays a won Mortis Trial and expedition their entry, and a lost one nothing", function()
+		-- Issues #35, #36: FullSolo's rule pays a won terminal entry as any board entry, its credits and xp
+		-- plus the circumstance extra; a loss pays nothing.
+		local trial
+		for _, item in ipairs(board.missions) do
+			if item.category == "horde" and item.challenge == 5 and item.resistance == 5 then
+				trial = item
+			end
+		end
+		local expedition = {
+			id = "synthetic",
+			displayIndex = 1,
+			map = "exp_wastes",
+			circumstance = "exps_storm",
+			category = "expedition",
+			challenge = 3,
+			resistance = 3,
+			credits = 7440,
+			xp = 3100,
+			extraRewards = { circumstance = { credits = 2230, xp = 900 } },
+			flags = {},
+		}
+		local before_credits, before_xp = credits(), xp()
+		router.mission_complete({}, "won", 5, materials, missions.reward(trial, false))
+		assert.is_true(
+			credits() == before_credits + 24500 + 26950 and xp() == before_xp + 5550 + 4360,
+			"Mortis Trial entry not paid"
+		)
+		before_credits, before_xp = credits(), xp()
+		router.mission_complete({}, "won", 3, materials, missions.reward(expedition, false))
+		assert.is_true(
+			credits() == before_credits + 7440 + 2230 and xp() == before_xp + 3100 + 900,
+			"expedition entry not paid"
+		)
+		before_credits, before_xp = credits(), xp()
+		router.mission_complete({}, "lost", 5, materials, missions.reward(trial, false))
+		router.mission_complete({}, "lost", 3, materials, missions.reward(expedition, false))
+		assert.is_true(credits() == before_credits and xp() == before_xp, "lost terminal entry paid")
+	end)
+
+	it("serves the Psykhanium's account data and horde settings empty", function()
+		-- account.lua:123-138 reads feature_horde's body.data; hordes.lua:12-45 the horde settings.
+		local feature = request("/data/" .. account_id .. "/account/data/feature_horde")
+		local settings = request("/data/horde/settings")
+		assert.is_true(
+			feature and type(feature.body.data) == "table" and next(feature.body.data) == nil,
+			"feature_horde not served empty"
+		)
+		assert.is_true(
+			settings
+				and next(settings.body.settings.island_weights) == nil
+				and next(settings.body.settings.buff_family_weights) == nil
+				and settings.body.deactivatedBuffs.deactivatedBuffsEnabled == false
+				and next(settings.body.deactivatedBuffs.deactivatedBuffsList) == nil,
+			"horde settings not served"
+		)
 	end)
 
 	it("keeps the challenge medians for any other mission", function()

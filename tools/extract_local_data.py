@@ -55,6 +55,10 @@ HTTP_ENTRIES = {
     "/data/<id>/trackstate": "track_states",
     "/tracks/<id>": "track",
     "/data/<id>/trackstate/<id>": "track_state",
+    # The expedition terminal (issue #36; expedition_service.lua:809-982): the node-map track list and
+    # each track's layout. The track's state is the track_state entry above (204 without claims).
+    "/tracks/category/expedition": "expedition_tracks",
+    "/tracks/<id>/graph/layout": "track_layout",
     # The account's online Havoc state (backend/havoc.lua:7-127, orders.lua:21-39); FullSoloOffline seeds
     # its first Havoc order from it (havoc.lua Havoc.seed). status/<week> is mapped below.
     "/data/<id>/havoc/latest": "havoc_latest",
@@ -82,6 +86,15 @@ CIRCUMSTANCE = re.compile(r"[a-z0-9_]+")
 # GET /data/<account>/havoc/status/<week> (backend/havoc.lua:164-184); the week id has the captured
 # havocStatus.id form "<year>W<week>". One file, the newest record: the probe reads the latest week's.
 HAVOC_STATUS = re.compile(r"/data/<id>/havoc/status/\d{4}W\d{2}")
+# GET /data/<account>/account/statistics/expedition|campaign|<campaign>|rotation|<rotation> (account.lua:
+# 204-217; expedition_service.lua:843-848 builds the path with a raw "|"), one file per rotation:
+# expedition_statistics_<campaign>_<rotation>.json. Ids are alphanumeric, as recorded (CAMP004, ROT01).
+EXPEDITION_STATISTICS = re.compile(
+    r"/data/<id>/account/statistics/expedition\|campaign\|([A-Za-z0-9]+)\|rotation\|([A-Za-z0-9]+)"
+)
+# GET /globaldata/stats/<category>/all (global_stats.lua:5-9): expedition global guards name a category
+# (expedition_service.lua:525-597). One file per category: global_stats_<category>.json.
+GLOBAL_STATS = re.compile(r"/globaldata/stats/([a-z0-9-]+)/all")
 
 
 def character_id(url: SplitResult) -> str | None:
@@ -168,11 +181,18 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
         entry = "storefront_" + storefront.group(1)
     if HAVOC_STATUS.fullmatch(path):
         entry = "havoc_status"
+    if statistics := EXPEDITION_STATISTICS.fullmatch(path):
+        entry = f"expedition_statistics_{statistics.group(1)}_{statistics.group(2)}"
+    if global_stats := GLOBAL_STATS.fullmatch(path):
+        entry = "global_stats_" + global_stats.group(1)
     # GET /tracks/<id> and /data/<account>/trackstate/<id> (tracks.lua:18-52) end in a track id,
     # not an operative's: one file per track, <entry>_<track uuid>.json. An underscore, because the
     # adapter reads "<entry>.<uuid>" as a per-operative entry.
     if entry in ("track", "track_state"):
         entry += "_" + url.path.rsplit("/", 1)[1].lower()
+    if entry == "track_layout":
+        # /tracks/<id>/graph/layout: track_layout_<track uuid>.json.
+        entry += "_" + url.path.split("/")[2].lower()
     if entry:
         character = character_id(url)
         if character:

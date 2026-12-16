@@ -8,8 +8,9 @@
 -- (utilities/havoc.lua:16-135), read on a local host from the mechanism context (mechanism_adventure.lua:81-83).
 -- The server's order, rank and reward rules are unknown. FullSolo's rules below read the captured
 -- settings' rankSystem (charges, maxRank, startingRank, base rates, gap multipliers; backend/havoc.lua:207-249)
--- and say where they are FullSolo's own. Pure Lua: game settings are read through the `require` given to
--- Havoc.new, the data string comes from the `generate` given to it.
+-- and the one recorded weekly payout (Havoc.WEEK_REWARD), and say where they are FullSolo's own. The weekly
+-- reward follows havoc_background_view.lua:270-322 (issue #34). Pure Lua: game settings are read through the
+-- `require` given to Havoc.new, the data string comes from the `generate` given to it.
 local Havoc = {}
 
 local MISSION_TEMPLATES = "scripts/settings/mission/mission_templates"
@@ -76,6 +77,43 @@ function Havoc.week(now_ms)
 	local year = civil(thursday)
 	local week = math.floor((thursday - days_from_civil(year)) / 7) + 1
 	return string.format("%dW%02d", year, week), monday * 86400, monday * 86400 + WEEK_S
+end
+
+-- Start and end in seconds of the ISO week a Havoc.week id names, its inverse. 4 January lies in week 1.
+function Havoc.week_bounds(id)
+	local year, week = id:match("^(%d%d%d%d)W(%d%d)$")
+	local january_4 = days_from_civil(tonumber(year)) + 3
+	local monday = january_4 - (january_4 + 3) % 7 + (tonumber(week) - 1) * 7
+	return monday * 86400, monday * 86400 + WEEK_S
+end
+
+-- FullSolo's weekly Havoc reward (issue #34). The reward view shows the payout against the ended week's
+-- havocStats.rank.week (havoc_background_view.lua:276-301), so the payout follows that rank. One online
+-- record holds a payout: GET havoc/latest for an ended, unrewarded week with week rank 10 (all-time rank
+-- 14, order rank 11) listed these amounts (local/data-havoc/63fbf55a6c5c/havoc_latest.json). No record holds
+-- a claim or another rank, so the server's rule is unknown. FullSolo pays each currency linearly in the
+-- week rank through that one payout, rounded down; a refit from more records changes only this table.
+Havoc.WEEK_REWARD = {
+	rank = 10,
+	rewards = {
+		{ type = "credits", amount = 11400 },
+		{ type = "plasteel", amount = 3800 },
+		{ type = "diamantine", amount = 1450 },
+	},
+}
+
+-- The payout of a week ended at week rank `rank` under Havoc.WEEK_REWARD: { { type, amount } } in the
+-- recorded order, empty below rank 1.
+function Havoc.week_rewards(rank)
+	local rewards = {}
+	if not whole(rank, 1) then
+		return rewards
+	end
+	for _, reward in ipairs(Havoc.WEEK_REWARD.rewards) do
+		rewards[#rewards + 1] =
+			{ type = reward.type, amount = math.floor(reward.amount * rank / Havoc.WEEK_REWARD.rank) }
+	end
+	return rewards
 end
 
 -- The fields of a havoc data string as Havoc.parse_data reads them (utilities/havoc.lua:137-193): mission;
@@ -219,7 +257,8 @@ end
 
 local ORDER_FIELDS = { id = true, rank = true, charges = true, data = true }
 local MISSION_FIELDS = { id = true, start = true }
-local STATE_FIELDS = { order = true, mission = true, highest = true, week = true, week_rank = true }
+local STATE_FIELDS = { order = true, mission = true, highest = true, week = true, week_rank = true, ended = true }
+local ENDED_FIELDS = { week = true, rank = true, paid = true }
 local function only(entry, allowed)
 	if type(entry) ~= "table" then
 		return false
@@ -248,8 +287,9 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 	end
 
 	-- The saved Havoc state (save field `havoc`): the current order { id, rank, charges, data }, the
-	-- activated mission { id, start } until it ends or is cancelled, the highest rank won, and the week
-	-- and the highest rank won in it. A problem without ids, or nil.
+	-- activated mission { id, start } until it ends or is cancelled, the highest rank won, the week and the
+	-- highest rank won in it, and the latest earlier week that reached a rank { week, rank, paid } once a
+	-- write after its end saved it (issue #34). A problem without ids, or nil.
 	function havoc.check(saved)
 		if not only(saved, STATE_FIELDS) then
 			return "wrong-type"
@@ -283,6 +323,20 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 		end
 		if type(saved.week) ~= "string" or not saved.week:match("^%d%d%d%dW%d%d$") then
 			return "week wrong-type"
+		end
+		local ended = saved.ended
+		if
+			ended ~= nil
+			and (
+				not only(ended, ENDED_FIELDS)
+				or type(ended.week) ~= "string"
+				or not ended.week:match("^%d%d%d%dW%d%d$")
+				or ended.week >= saved.week
+				or not whole(ended.rank, 1, saved.highest)
+				or type(ended.paid) ~= "boolean"
+			)
+		then
+			return "ended week invalid"
 		end
 	end
 
@@ -326,6 +380,21 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 		local state = saved or seed
 		return state.week == id and state.week_rank or 0, id, start_s, end_s
 	end
+	-- The saved state as of the current week. A state of an earlier week moves on to this one, and its
+	-- week becomes the latest ended week, unpaid, when it reached a rank (an earlier ended week is then
+	-- dropped: the view only asks for the latest). `saved` itself when nothing moves; the next write saves it.
+	local function current(saved)
+		local id = Havoc.week(now_ms())
+		if saved.week >= id then
+			return saved
+		end
+		local next_state = copy(saved)
+		if saved.week_rank > 0 then
+			next_state.ended = { week = saved.week, rank = saved.week_rank, paid = false }
+		end
+		next_state.week, next_state.week_rank = id, 0
+		return next_state
+	end
 
 	-- The order as the views read it: id, charges, data.rank, blueprint.template.id (the map,
 	-- havoc_play_view.lua:122-239) and blueprint.flags, whose havoc-circ-<name> keys must name a
@@ -358,11 +427,9 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 		}
 	end
 
-	-- GET latest and status/<week> (backend/havoc.lua:7-47,164-184): the current week, active and not yet
-	-- rewarded, so the view never asks to synchronize a past week (havoc_background_view.lua:276). FullSolo
-	-- pays no weekly reward: its rule is uncaptured, so rewards stays empty. `saved` may be nil before the
-	-- first order.
-	function havoc.status(saved)
+	-- The current week's status (backend/havoc.lua:7-47,164-184): active and not yet rewarded, with no
+	-- rewards. `saved` may be nil before the first order.
+	local function active_status(saved)
 		local week, id, start_s, end_s = week_rank(saved)
 		return {
 			havocStatus = {
@@ -376,6 +443,57 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 			havocStats = { rank = { week = week, allTime = saved and saved.highest or seed.highest, cadence = week } },
 			rewards = {},
 		}
+	end
+	-- The ended week's status, shaped as the one recorded ended week: inactive, rewarded once claimed, with
+	-- its payout under Havoc.WEEK_REWARD. The order rank held then is unsaved, so the current order's stands in.
+	local function ended_status(state)
+		local ended = state.ended
+		local start_s, end_s = Havoc.week_bounds(ended.week)
+		return {
+			havocStatus = {
+				id = ended.week,
+				start = string.format("%d", start_s),
+				["end"] = string.format("%d", end_s),
+				rank = state.order.rank,
+				isActive = false,
+				isRewarded = ended.paid,
+			},
+			havocStats = { rank = { week = ended.rank, allTime = state.highest, cadence = ended.rank } },
+			rewards = Havoc.week_rewards(ended.rank),
+		}
+	end
+	-- GET latest: the latest ended week while it is unpaid, so the view, past its end time, claims it with
+	-- PUT synchronize and reads GET status/<week> (havoc_background_view.lua:270-322); else the current week.
+	function havoc.status(saved)
+		local state = saved and current(saved)
+		if state and state.ended and not state.ended.paid then
+			return ended_status(state)
+		end
+		return active_status(saved)
+	end
+	-- GET status/<week>: the current week, or the latest ended week, paid or not (the view may read it after
+	-- its claim). Nil for any other week.
+	function havoc.week_status(saved, week)
+		if week == Havoc.week(now_ms()) then
+			return active_status(saved)
+		end
+		local state = saved and current(saved)
+		if state and state.ended and state.ended.week == week then
+			return ended_status(state)
+		end
+		return nil
+	end
+	-- PUT synchronize (backend/havoc.lua:144-160; havoc_service.lua:303-322): the latest ended week's payout,
+	-- once. Returns the next state with the week paid, its payout { { type, amount } } and the ended week; nil
+	-- and an empty payout when nothing is due. `saved` may be nil before the first order.
+	function havoc.claim(saved)
+		local state = saved and current(saved)
+		if not (state and state.ended and not state.ended.paid) then
+			return nil, {}
+		end
+		local next_state = copy(state)
+		next_state.ended.paid = true
+		return next_state, Havoc.week_rewards(next_state.ended.rank), next_state.ended
 	end
 	-- GET summary (backend/havoc.lua:49-127): FullSolo's cadence is always active.
 	function havoc.summary(saved)
@@ -502,8 +620,10 @@ function Havoc.new(require, settings, generate, now_ms, new_id, captured)
 		if not fresh then
 			return nil, issue
 		end
-		local week, id = week_rank(saved)
-		local next_state = copy(saved)
+		-- A win in a later week keeps the unpaid ended week (current).
+		local base = current(saved)
+		local week, id = week_rank(base)
+		local next_state = copy(base)
 		next_state.order, next_state.mission = fresh, nil
 		next_state.highest = math.max(saved.highest, rank)
 		next_state.week, next_state.week_rank = id, math.max(week, rank)

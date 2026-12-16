@@ -279,6 +279,45 @@ class ExtractorBoundary(unittest.TestCase):
             self.assertEqual(files[name]["request_path"], path)
             self.assertEqual(json.loads((folder / name).read_text()), {"tag": name})
 
+    def test_keeps_expedition_terminal_data(self):
+        # expedition_service.lua:809-982 sends these GETs (tracks.lua:106-120, account.lua:204-217,
+        # global_stats.lua:5-9); the newest response per path wins, and a node claim POST stays out.
+        account = ACCOUNT_PATH.removesuffix("/account")
+        track = "5555EEEE-5555-5555-5555-555555555555"
+        rotation = account + "/account/statistics/expedition|campaign|CAMP004|rotation|ROT01"
+        folder, files = self.extract_records(
+            http_record(1, "/tracks/category/expedition", {"tag": "older"}),
+            http_record(2, "/tracks/category/expedition", {"tracks": [{"id": track.lower()}]}),
+            http_record(3, f"/tracks/{track}/graph/layout", {"layout": {"nodes": []}}),
+            http_record(4, rotation, {"statistics": {}}),
+            http_record(5, account + "/account/statistics/expedition|campaign|CAMP003|rotation|ROT02", {"tag": 2}),
+            http_record(6, "/globaldata/stats/lw-mb/all", {"stats": {"rations_recovered": 1}}),
+            http_record(7, f"{account}/tracks/{track}/nodes/node_1", {}, method="POST"),
+            http_record(8, account + "/account/statistics/expedition", {"tag": "other path"}),
+        )
+        expected = {
+            "expedition_tracks.json": "/tracks/category/expedition",
+            f"track_layout_{track.lower()}.json": f"/tracks/{track}/graph/layout",
+            "expedition_statistics_CAMP004_ROT01.json": rotation,
+            "expedition_statistics_CAMP003_ROT02.json": (
+                account + "/account/statistics/expedition|campaign|CAMP003|rotation|ROT02"
+            ),
+            "global_stats_lw-mb.json": "/globaldata/stats/lw-mb/all",
+        }
+        self.assertEqual(set(files), set(expected))
+        for name, path in expected.items():
+            self.assertEqual(files[name]["request_path"], path)
+        self.assertEqual(files["expedition_tracks.json"]["seq"], 2)
+        self.assertEqual(
+            json.loads((folder / "expedition_tracks.json").read_text()), {"tracks": [{"id": track.lower()}]}
+        )
+        self.assertEqual(
+            json.loads((folder / "expedition_statistics_CAMP004_ROT01.json").read_text()), {"statistics": {}}
+        )
+        self.assertEqual(
+            json.loads((folder / "global_stats_lw-mb.json").read_text()), {"stats": {"rations_recovered": 1}}
+        )
+
     def test_keeps_newest_synced_hub_circumstance(self):
         # FullSoloProbe records the circumstance the hub server syncs (mechanism_hub.lua:399-409).
         def sync(seq: int, data: object) -> str:

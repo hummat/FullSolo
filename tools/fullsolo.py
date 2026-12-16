@@ -7,6 +7,8 @@
   offline   play offline from the next start: builds the offline data from a new recording, installs
             FullSoloOffline, loads it and SoloPlay, and creates the local save once
   build     build the offline data from a chosen capture (--capture) or start a new save (--new-save)
+  cache     build the offline data for a new account from the game's HTTP cache, without a recording, and
+            install it, or with --out only write it (for make package-offline OFFLINE_DATA=<folder>)
   sync-operative  take one operative's online progress from a capture; keep the rest of the save
   launch    Steam runs this before each start of Darktide with FullSolo's launch option, which status
             prints: it applies the next start chosen in FullSolo's mod options before the game starts
@@ -30,6 +32,7 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import traceback
@@ -38,6 +41,7 @@ from contextlib import ExitStack, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
+import cache_data
 from extract_local_data import LOCAL, REPOSITORY, extract
 from resync import game_data_destination, merge_game_data, merge_operative, report_unavailable, stage_import
 
@@ -58,6 +62,8 @@ ONLINE_MARKER = "FULLSOLO_ONLINE"
 ONLINE_CAPTURE = "online.jsonl"
 # The Steam build id the installed offline data was recorded on, next to data/ so install_mod keeps it.
 INSTALLED_BUILD = "STEAM_BUILDID"
+# The import parts the player declined in game (resync.stage_import), next to data/ so it outlives import/.
+DECLINED_IMPORTS = "import_declined.json"
 # FullSoloControl saves the next start the player chooses in game to NEXT_START. launch, which Steam runs before
 # each start (launch_option), applies it and leaves a report in LAST_START that the mod shows in game
 # (FullSoloControl.lua): REPORT_HEADER and "ok" or "error", then the notice, then the tool's output for the log.
@@ -400,6 +406,22 @@ def prepare(
     return dataset
 
 
+def from_cache(manifest: dict) -> bool:
+    """Whether the offline data is FullSolo's new account from the game's cache (cache_data.py)."""
+    return manifest.get("origin") == cache_data.ORIGIN
+
+
+def install_from_cache(mods: Path, cache: Path) -> None:
+    """Build a new account's data from the game's cache and install it; a save bound to other data is refused."""
+    check_save(mods, {"capture_sha256": cache_data.CAPTURE_SHA256})
+    LOCAL.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=LOCAL) as temp:
+        dataset = cache_data.build(cache, Path(temp))
+        install_mod(mods, "FullSoloOffline")
+        install_dataset(mods / "FullSoloOffline" / "data", dataset)
+    print(f"Installed offline data for a new account from the game's cache {cache}")
+
+
 def build(mods: Path, source: Path | None, new_save: bool, *, keep_account: bool = False) -> None:
     if not keep_account:
         finalize_import(mods)
@@ -415,6 +437,12 @@ def build(mods: Path, source: Path | None, new_save: bool, *, keep_account: bool
         save.rename(aside)
         print(f"Moved the old save to {aside}")
     progress = check_save(mods, manifest)
+    if manifest and from_cache(manifest) and progress:
+        # The recording names another account than the cache's new one, so its data cannot join this save.
+        raise CaptureError(
+            "the installed offline data is a new account from the game's cache and the local save holds progress "
+            "on it; build --new-save switches to your recorded account and keeps that save in a dated folder"
+        )
     data = mods / "FullSoloOffline" / "data"
     if manifest and not new_save and digest in (manifest["capture_sha256"], manifest.get("game_data_capture_sha256")):
         install_mod(mods, "FullSoloOffline")
@@ -566,6 +594,61 @@ def finalize_import(mods: Path) -> None:
     print("Kept the imported online progress in the installed offline data")
 
 
+def declined_imports(mods: Path) -> dict:
+    path = mods / "FullSoloOffline" / DECLINED_IMPORTS
+    return read_json(path) if path.is_file() else {"operatives": {}}
+
+
+def apply_import_choice(mods: Path) -> None:
+    """Apply the parts of a staged import the player chose in game (early.lua show_import).
+
+    The declined parts go to DECLINED_IMPORTS, so the same recording doesn't offer them again. The chosen ones
+    are staged again alone from the same recording and accepted, and the adapter commits them at the next start.
+    """
+    mod = mods / "FullSoloOffline"
+    data, pending = mod / "data", mod / "import"
+    if not (pending / "choice.json").is_file() or (pending / "accept").is_file():
+        return
+    metadata, choice = read_json(pending / "pending.json"), read_json(pending / "choice.json")
+    offered = {entry["id"]: entry["online_xp"] for entry in metadata["operatives"]}
+    # cjson writes an empty Lua table as an object; either way no operative was offered.
+    chosen = choice.get("operatives") or {}
+    account = choice.get("account")
+    if (
+        choice.get("id") != metadata["id"]
+        or not isinstance(chosen, dict)
+        or chosen.keys() != offered.keys()
+        or not all(isinstance(value, bool) for value in chosen.values())
+        or (not isinstance(account, bool) if metadata["account"] else account is not None)
+    ):
+        shutil.rmtree(pending)
+        print("Warning: the import choice saved in game is damaged; FullSolo offers the import again")
+        return
+    declined = declined_imports(mods)
+    declined["operatives"].update({operative: offered[operative] for operative, keep in chosen.items() if not keep})
+    if account is False:
+        declined["account"] = metadata["source_sha256"]
+    (mod / DECLINED_IMPORTS).write_text(json.dumps(declined, sort_keys=True) + "\n", encoding="utf-8")
+    if not any(chosen.values()) and not account:
+        shutil.rmtree(pending)
+        print("Kept the offline progress; FullSolo offers this recording's import no more")
+        return
+    capture = mods / "FullSoloProbe" / Path(metadata["source_capture"]).name
+    digest = None
+    if capture.is_file():
+        with capture.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+    manifest = installed_manifest(mods)
+    if digest == metadata["source_sha256"] and manifest is not None:
+        slot, _ = bound_slot(mods, data, manifest)
+        if stage_import(data, capture, slot, pending, required=REQUIRED, declined=declined):
+            (pending / "accept").write_text(read_json(pending / "pending.json")["id"], encoding="utf-8")
+            print("FullSolo imports the online progress you chose at this start")
+            return
+    shutil.rmtree(pending, ignore_errors=True)
+    print("Warning: the recording of the import you chose changed; FullSolo offers its import again")
+
+
 def offer_import(mods: Path, manifest: dict, capture: Path) -> None:
     probe = mods / "FullSoloProbe"
     filename = manifest["source_capture"]
@@ -587,7 +670,7 @@ def offer_import(mods: Path, manifest: dict, capture: Path) -> None:
     slot, _ = bound_slot(mods, data, manifest, allow_torn=(pending / "accept").is_file())
     if slot.get("offline_import_id") not in (None, manifest.get("offline_import_id")):
         raise SetupError("the local save still refers to an unfinalized operative import")
-    if stage_import(data, capture, slot, pending, required=REQUIRED):
+    if stage_import(data, capture, slot, pending, required=REQUIRED, declined=declined_imports(mods)):
         print("FullSolo will offer to import your online progress at the main menu")
     elif pending.is_dir():
         shutil.rmtree(pending)
@@ -598,17 +681,31 @@ def offline(mods: Path) -> None:
     if not (mods / "SoloPlay").is_dir():
         raise SetupError(f"{mods / 'SoloPlay'} is missing: install SoloPlay first")
     finalize_import(mods)
+    apply_import_choice(mods)
     manifest = installed_manifest(mods)
     marker = mods / "FullSoloProbe" / CAPTURE_MARKER
     requested = marker.is_file()
     source = newest_capture(mods, marker.stat().st_mtime if requested else 0)
+    if manifest is None and newest_capture(mods) is None:
+        # No recording at all (issue #27): a new account from the game's cache. The next online start still
+        # records the account, since no recorded build is installed (needs_capture).
+        cache = cache_data.cache_file(mods)
+        print(f"No recording of your account: building the offline data for a new account from {cache}")
+        try:
+            install_from_cache(mods, cache)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            raise SetupError(f"FullSoloOffline has no offline data and {error}: " + RECORD_AGAIN) from error
+        manifest = installed_manifest(mods)
+        marker.unlink(missing_ok=True)
+        requested = False
     if source and manifest and not requested:
         since = manifest.get("game_data_capture_mtime_ns", manifest.get("capture_mtime_ns", 0))
         if source.stat().st_mtime_ns < since:
             source = None
     try:
         if source is not None:
-            build(mods, source, False, keep_account=manifest is not None)
+            # A recording replaces a cache account without progress whole (build refuses one with progress).
+            build(mods, source, False, keep_account=manifest is not None and not from_cache(manifest))
             manifest = installed_manifest(mods)
         elif requested:
             raise CaptureError("no capture was recorded after online (Play online)")
@@ -688,7 +785,9 @@ def status(mods: Path) -> None:
     print(f"Darktide: {game}")
     print("Mods: " + ("on" if switched_on else "off, since a game update switched them off"))
     print(f"Next start: {mode}")
-    if manifest:
+    if manifest and from_cache(manifest):
+        print(f"Offline data: a new account from the game's cache, item catalogue {manifest['catalogue_version']}")
+    elif manifest:
         print(
             f"Offline data: from {data_source(manifest)}, recorded on game build {recorded_build or 'unknown'}; "
             f"the installed game is build {build_id or 'unknown'}"
@@ -731,6 +830,9 @@ def apply_choice(mods: Path, choice: str) -> str:
         return "FullSolo: this start plays offline."
     if not choice:
         if not offline_after_update(mods):
+            if load_order(mods)[:1] == ["FullSoloOffline"]:
+                # The import parts chosen at the main menu before the game quit (early.lua show_import).
+                apply_import_choice(mods)
             return ""
         online(mods)
         return (
@@ -865,14 +967,26 @@ def main() -> int:
     building.add_argument(
         "--new-save", action="store_true", help="start a new save; the old one moves to a dated folder"
     )
+    caching = commands.add_parser("cache", parents=[common], help="build a new account's data from the game's cache")
+    caching.add_argument("--cache", type=Path, help=f"the game's {cache_data.CACHE_NAME} (default: found from --game)")
+    caching.add_argument("--out", type=Path, help="only write the data to this folder under local/, for packaging")
     syncing = commands.add_parser("sync-operative", parents=[common], help="import one operative's online progress")
     syncing.add_argument("name", metavar="NAME", help="the operative's exact name in the capture")
     syncing.add_argument("--capture", type=Path, help="capture file (default: the newest in mods/FullSoloProbe)")
     args = parser.parse_args()
     try:
+        if args.command == "cache" and args.out:
+            # Packaging needs the game folder only to find the cache.
+            dataset = cache_data.build(args.cache or cache_data.cache_file(mods_dir(args.game)), args.out)
+            print(f"Next: make package-offline OFFLINE_DATA={dataset}")
+            return 0
         mods = mods_dir(getattr(args, "game", None))
         if args.command == "build":
             build(mods, args.capture, args.new_save)
+            print("Next: run offline (Play offline)")
+        elif args.command == "cache":
+            finalize_import(mods)
+            install_from_cache(mods, args.cache or cache_data.cache_file(mods))
             print("Next: run offline (Play offline)")
         elif args.command == "sync-operative":
             sync_operative(mods, args.name, args.capture)
@@ -884,7 +998,7 @@ def main() -> int:
             online(mods, args.capture)
         else:
             status(mods)
-    except (SetupError, CaptureError, OSError, ValueError, KeyError) as error:
+    except (SetupError, CaptureError, OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(f"fullsolo: {error}", file=sys.stderr)
         return 1
     return 0

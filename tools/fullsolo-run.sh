@@ -8,7 +8,8 @@
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
 #                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--board-circumstance]
-#                                 [--board-page PAGE] [--board-category common|maelstrom] [--havoc-mission]
+#                                 [--board-page PAGE] [--board-category common|maelstrom] [--board-campaign CAMPAIGN]
+#                                 [--havoc-mission] [--horde-mission] [--expedition-mission] [--havoc-reward] [--exchange-offers]
 #                                 [--soloplay-mode normal|expedition] [--kill-enemies] [--side-pickups]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR] [--user-mods]
 #   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
@@ -54,7 +55,7 @@ die() {
 }
 
 usage() {
-	sed -n '4,14s/^# \{0,1\}//p' "$0" >&2
+	sed -n '4,15s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 }
 
@@ -269,13 +270,14 @@ blocked_run() {
 			--save) save=${2:?--save needs a value}; shift 2 ;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-archetype | --buy-offer | \
 				--buy-kind | --create-operative | --missions | --craft | --contract-reroll | --soloplay-mode | --board-page | \
-				--board-category)
+				--board-category | --board-campaign)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				shift 2
 				;;
 			--invulnerable | --equip-bought | --buy-blessing | --talents | --claim-penances | --contracts | --buy-cosmetic | \
-				--board-mission | --board-circumstance | --havoc-mission | --kill-enemies | --side-pickups)
+				--board-mission | --board-circumstance | --havoc-mission | --kill-enemies | --side-pickups | \
+				--horde-mission | --expedition-mission | --havoc-reward | --exchange-offers)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
 				shift

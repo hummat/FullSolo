@@ -1,7 +1,8 @@
 -- Run from the repository root with busted on LuaJIT: busted tests/offline_havoc_spec.lua.
 -- Issue #12: Havoc offline through havoc.lua, the router and the local save: the terminal's requests, the
--- order's activation, FullSolo's rank rule at the mission end, the saved state across a restart, and the
--- Havoc requests that stay denied. Only synthetic data; no account exports or original transport are opened.
+-- order's activation, FullSolo's rank rule at the mission end, the saved state across a restart, the
+-- Havoc requests that stay denied, and (issue #34) the weekly reward of an ended week. Only synthetic data; no
+-- account exports or original transport are opened.
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Havoc = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/havoc.lua")
@@ -307,6 +308,20 @@ describe("offline havoc", function()
 		{ _embedded = { items = {} }, _links = {} }
 	)
 	data.havoc_settings = settings
+	-- The operative's captured wallets (wallet.lua:14-27), which the weekly reward credits. Synthetic amounts.
+	local wallets_path = "/data/" .. account_id .. "/wallets?characterId=" .. veteran_id .. "&types=a"
+	local wallet_start = { credits = 1000, plasteel = 20, diamantine = 30 }
+	entry("character_wallets." .. veteran_id, wallets_path, {
+		wallets = {
+			{
+				balance = { type = "credits", amount = wallet_start.credits },
+				lastTransactionId = 5,
+				owner = veteran_id,
+			},
+			{ balance = { type = "plasteel", amount = wallet_start.plasteel }, owner = veteran_id },
+			{ balance = { type = "diamantine", amount = wallet_start.diamantine }, owner = veteran_id },
+		},
+	})
 
 	local dir = "./../mods/FullSoloSave/"
 	local files = { [dir .. "FULLSOLO_SAVE"] = "fullsolo-local-save" }
@@ -544,7 +559,6 @@ describe("offline havoc", function()
 		-- Requests FullSolo cannot answer stay denied: synchronize, history, another week, personal mission reads,
 		-- other order types, unknown orders and missions.
 		local denied = {
-			{ "PUT", "havoc/synchronize" },
 			{ "GET", "havoc/status/2026W19/history?limit=2" },
 			{ "GET", "havoc/status/2026W18" },
 			{ "GET", "account/missions/" .. started.id },
@@ -584,6 +598,12 @@ describe("offline havoc", function()
 		assert.is_true(not tampered(function(h)
 			h.week_rank = h.highest + 1
 		end), "week rank above the highest accepted")
+		assert.is_true(not tampered(function(h)
+			h.ended = { week = h.week, rank = 1, paid = false }
+		end), "ended week not before the saved week accepted")
+		assert.is_true(not tampered(function(h)
+			h.ended = { week = "2026W18", rank = h.highest + 1, paid = false }
+		end), "ended week rank above the highest accepted")
 		assert.is_true(not Router.validate_state(data, store.state, nil, nil), "Havoc save accepted without havoc.lua")
 
 		-- Without havoc.lua's object every Havoc request is denied.
@@ -592,6 +612,147 @@ describe("offline havoc", function()
 			bare:title_request(prefix .. "havoc/eligible", { method = "GET" }).state == "rejected",
 			"Havoc served without havoc.lua"
 		)
+	end)
+
+	-- Issue #34: FullSolo's weekly reward, fitted to the one recorded payout (week rank 10).
+	local week_s = 604800
+	local function wallet()
+		local body = router:title_request(wallets_path, { method = "GET" }).value.body
+		local amounts = {}
+		for _, entry_wallet in ipairs(body.wallets) do
+			amounts[entry_wallet.balance.type] = entry_wallet.balance.amount
+		end
+		return amounts
+	end
+	local function same(rewards, credits, plasteel, diamantine)
+		return #rewards == 3
+			and rewards[1].type == "credits"
+			and rewards[1].amount == credits
+			and rewards[2].type == "plasteel"
+			and rewards[2].amount == plasteel
+			and rewards[3].type == "diamantine"
+			and rewards[3].amount == diamantine
+	end
+
+	it("scales the weekly reward linearly in the week rank", function()
+		assert.is_true(same(Havoc.week_rewards(10), 11400, 3800, 1450), "recorded payout not reproduced")
+		assert.is_true(same(Havoc.week_rewards(1), 1140, 380, 145), "rank 1 not a tenth of the recorded payout")
+		assert.is_true(same(Havoc.week_rewards(3), 3420, 1140, 435), "rank 3 not linear")
+		assert.is_true(#Havoc.week_rewards(0) == 0, "a week without a rank pays")
+		assert.is_true(select(1, Havoc.week_bounds("2026W19")) == 1777852800, "week bounds unlike Havoc.week")
+		assert.is_true(select(1, Havoc.week_bounds("2021W01")) == 1609718400, "week bounds across the new year")
+	end)
+
+	it("serves last week's rank ended and unpaid, and pays it once", function()
+		-- Last week reached rank 10; the clock moves into the next week.
+		assert.is_true(
+			store:commit(function(draft)
+				draft.havoc.highest, draft.havoc.week_rank = 14, 10
+			end),
+			"fixture state refused"
+		)
+		now = now + week_s * 1000
+		local latest = get("havoc/latest")
+		assert.is_true(
+			latest
+				and latest.havocStatus.id == "2026W19"
+				and latest.havocStatus.isActive == false
+				and latest.havocStatus.isRewarded == false
+				and tonumber(latest.havocStatus["end"]) == 1777852800 + week_s
+				and tonumber(latest.havocStatus["end"]) <= now / 1000
+				and latest.havocStats.rank.week == 10
+				and latest.havocStats.rank.allTime == 14
+				and same(latest.rewards, 11400, 3800, 1450),
+			"latest not the ended, unpaid week"
+		)
+		local status = get("havoc/status/2026W19")
+		assert.is_true(
+			status and status.havocStatus.isRewarded == false and status.havocStats.rank.week == 10,
+			"ended week's status"
+		)
+		local this_week = get("havoc/status/2026W20")
+		assert.is_true(
+			this_week and this_week.havocStatus.isActive and this_week.havocStats.rank.week == 0,
+			"current week's status"
+		)
+
+		local claim = call("PUT", "havoc/synchronize")
+		assert.is_true(
+			claim.state == "fulfilled"
+				and claim.value.body.highestRank == 14
+				and same(claim.value.body.rewards, 11400, 3800, 1450),
+			"claim did not pay the recorded payout"
+		)
+		latest = get("havoc/latest")
+		assert.is_true(
+			latest.havocStatus.id == "2026W20" and latest.havocStatus.isActive and #latest.rewards == 0,
+			"latest after the claim not the current week"
+		)
+		assert.is_true(get("havoc/status/2026W19").havocStatus.isRewarded == true, "ended week not rewarded")
+
+		-- The wallet holds the payout after a restart, and a second claim pays nothing.
+		store, router = open()
+		local paid = wallet()
+		assert.is_true(
+			paid.credits == wallet_start.credits + 11400
+				and paid.plasteel == wallet_start.plasteel + 3800
+				and paid.diamantine == wallet_start.diamantine + 1450,
+			"wallet lost the payout"
+		)
+		local again = call("PUT", "havoc/synchronize")
+		local after = wallet()
+		assert.is_true(
+			again.state == "fulfilled"
+				and #again.value.body.rewards == 0
+				and after.credits == paid.credits
+				and after.plasteel == paid.plasteel
+				and after.diamantine == paid.diamantine,
+			"second claim paid"
+		)
+	end)
+
+	it("pays nothing for a week without a rank", function()
+		-- 2026W20 reached no rank; the clock moves into 2026W21.
+		now = now + week_s * 1000
+		local before = wallet()
+		local latest = get("havoc/latest")
+		assert.is_true(latest.havocStatus.id == "2026W21" and latest.havocStatus.isActive, "unranked week served ended")
+		local claim = call("PUT", "havoc/synchronize")
+		local after = wallet()
+		assert.is_true(
+			claim.state == "fulfilled" and #claim.value.body.rewards == 0 and after.credits == before.credits,
+			"a week without a rank paid"
+		)
+	end)
+
+	it("keeps an unpaid week across a win in the next week and pays its rank", function()
+		-- 2026W21 reaches rank 3 with a win; the next week's win must not drop it before the claim.
+		local held = get("orders/type/havoc").orders[1]
+		local won = call("POST", "orders/" .. held.id .. "/activate", {}).value.body.mission
+		assert.is_true(
+			store:commit(function(draft)
+				draft.havoc.week, draft.havoc.week_rank = "2026W21", 3
+			end),
+			"fixture state refused"
+		)
+		now = now + week_s * 1000
+		assert.is_true(router.havoc_complete(won.id, "won") == true, "win not saved")
+		local saved = store.state.havoc
+		assert.is_true(
+			saved.week == "2026W22"
+				and saved.ended.week == "2026W21"
+				and saved.ended.rank == 3
+				and saved.ended.paid == false,
+			"ended week dropped by the win"
+		)
+		local before = wallet()
+		local claim = call("PUT", "havoc/synchronize")
+		assert.is_true(
+			claim.state == "fulfilled" and same(claim.value.body.rewards, 3420, 1140, 435),
+			"rank 3 not paid linearly"
+		)
+		assert.is_true(wallet().credits == before.credits + 3420, "rank 3 payout not credited")
+		now = 1777852800 * 1000 + 3600000
 	end)
 
 	it("logs no identities", function()

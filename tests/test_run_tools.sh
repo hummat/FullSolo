@@ -200,6 +200,19 @@ run_offline 0 offline-mods --user-mods || fail "offline --user-mods failed: $(ta
 want='FullSoloOffline,FullSoloProbe,autopilot,SoloPlay,Tertium4Or5,BetterBots,Lantern of the Omnissiah'
 [[ $(sed -n 2p "$tmp/args" 2>/dev/null) == "$want" ]] ||
 	fail "offline --user-mods loaded '$(sed -n 2p "$tmp/args" 2>/dev/null)', not '$want'"
+# The hub terminal starts and hub checks reach the runner as given; the usage names them.
+run_offline 0 offline-flags --horde-mission --expedition-mission --havoc-reward --board-campaign spillway \
+	--exchange-offers || fail "offline with the hub terminal flags failed: $(tail -n 3 "$tmp/run.out")"
+for flag in --horde-mission --expedition-mission --havoc-reward --board-campaign spillway --exchange-offers; do
+	grep -qx -- "$flag" "$tmp/args" || fail "offline did not pass $flag to the runner"
+done
+[[ $(grep -A1 -x -- --board-campaign "$tmp/args" | tail -n 1) == spillway ]] ||
+	fail "offline did not pass --board-campaign's value after it"
+run_mode play 0 play-horde --horde-mission && fail "play accepted --horde-mission"
+run_offline 0 bogus --bogus && fail "offline accepted an unknown option"
+for flag in --horde-mission --expedition-mission --havoc-reward --board-campaign --exchange-offers; do
+	grep -q -- "\[$flag" "$tmp/run.out" || fail "the usage does not name $flag"
+done
 
 # A player's save and offline data leave the run's way and come back unchanged, also after a
 # failing runner; the run's FullSoloOffline and probe capture do not stay behind.

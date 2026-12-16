@@ -352,7 +352,7 @@ describe("offline operative import", function()
 			return type(state) == "table" and state.mission_seq == 21
 		end,
 	}
-	local pending, state, markers, dataset
+	local pending, state, markers, dataset, choice
 
 	before_each(function()
 		reset({ [marker] = "fullsolo-local-save", [slot_a] = slot(7, { mission_seq = 22 }) })
@@ -363,15 +363,27 @@ describe("offline operative import", function()
 			base_generation = 7,
 			base_manifest_sha256 = base.manifest.manifest_sha256,
 			manifest_sha256 = staged.manifest.manifest_sha256,
-			operatives = { { name = "Fixture", archetype = "veteran", offline_level = 25, online_level = 20 } },
+			operatives = {
+				{
+					id = character_id,
+					name = "Fixture",
+					archetype = "veteran",
+					offline_level = 25,
+					online_level = 20,
+					offline_progress = true,
+				},
+			},
 		}
 		state = { mission_seq = 21 }
-		markers, dataset = { accept = import_id }, staged
+		markers, dataset, choice = { accept = import_id }, staged, nil
 	end)
 
 	local function start()
 		return Import.resolve(base, {
 			read_json = function(name)
+				if name == "choice.json" then
+					return choice
+				end
 				return name == "pending.json" and pending or state
 			end,
 			read = function(name)
@@ -395,16 +407,28 @@ describe("offline operative import", function()
 		assert.same({}, writes)
 	end
 
-	it("offers the import before consent and honours a decline", function()
+	it("offers the import before consent and keeps the save while a partial choice waits for the launcher", function()
 		markers.accept = nil
 		local selected, store, offer = start()
 		assert.equals(base, selected)
 		assert.equals(7, store.generation)
 		assert.equals(import_id, offer.id)
-		markers.decline = import_id
+		choice = { id = import_id, operatives = { [character_id] = false }, account = true }
 		local _, _, declined = start()
 		assert.is_nil(declined)
 		assert.same({}, writes)
+	end)
+
+	it("refuses an operative offer without an id or its offline progress, and a choice for another import", function()
+		pending.operatives[1].id = nil
+		assert_base()
+		assert.is_true(logged("offline data changed"))
+		pending.operatives[1].id, pending.operatives[1].offline_progress = character_id, nil
+		assert_base()
+		pending.operatives[1].offline_progress = false
+		markers.accept, choice = nil, { id = string.rep("e", 64), operatives = {} }
+		assert_base()
+		assert.is_true(logged("is incomplete"))
 	end)
 
 	it("commits an accepted import to the other slot and resumes without writing again", function()

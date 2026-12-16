@@ -52,12 +52,13 @@ GAME_DATA = {
     "account_traits",
     "track_states",
     "hub_circumstance",
+    "expedition_tracks",
 }
 # Game data a newer capture replaces only when it holds it; otherwise the base's entry stays. The hub
 # circumstance comes from the hub server's sync (mechanism_hub.lua:399-409), and the player tool's online
 # capture quits at the operative selection, before the hub. FullSoloProbe's record files hold no sticker
 # book.
-OPTIONAL_GAME_DATA = {"hub_circumstance", "account_traits"}
+OPTIONAL_GAME_DATA = {"hub_circumstance", "account_traits", "expedition_tracks"}
 HUB_CIRCUMSTANCE = "hub_circumstance.json"
 STOREFRONT = re.compile(r"storefront_[A-Za-z0-9_]+\.([0-9a-f-]{36})")
 ACCOUNT_PATH = re.compile(rf"/data/({UUID.pattern})/account")
@@ -86,7 +87,7 @@ def entry_name(filename: str) -> str:
 
 def is_game_data(filename: str) -> bool:
     name = entry_name(filename)
-    return name in GAME_DATA or name.startswith(("storefront_", "track_"))
+    return name in GAME_DATA or name.startswith(("storefront_", "track_", "global_stats_"))
 
 
 def read_json(path: Path) -> Any:
@@ -581,8 +582,24 @@ def account_changes(
     return summary, changed, copied
 
 
-def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, required: tuple[str, ...]) -> bool:
-    """Prepare a pending import without changing the installed dataset or save."""
+def stage_import(
+    base: Path,
+    capture: Path,
+    slot: dict,
+    destination: Path,
+    *,
+    required: tuple[str, ...],
+    declined: dict | None = None,
+) -> bool:
+    """Prepare a pending import without changing the installed dataset or save.
+
+    The popup offers each operative and the account changes as separate choices (early.lua show_import).
+    `declined` holds what the player declined before (fullsolo.py apply_import_choice): operatives by id with
+    the online experience they had then, and the account changes by the capture's digest. A declined part
+    stays out until a newer capture changes it: more online experience, or another capture for the account.
+    """
+    declined = declined or {}
+    declined_operatives = declined.get("operatives", {})
     manifest = read_json(base / "manifest.json")
     account = dataset_account(base, manifest)
     if account != slot["account_sub"].lower() or manifest["capture_sha256"] != slot["capture_sha256"]:
@@ -591,9 +608,10 @@ def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, re
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     if digest == manifest.get("offline_import_capture_sha256"):
         return False
-    token = hashlib.sha256(f"{manifest['manifest_sha256']}:{digest}:{slot['generation']}".encode()).hexdigest()
+    parts = json.dumps(declined, sort_keys=True, separators=(",", ":"))
+    token = hashlib.sha256(f"{manifest['manifest_sha256']}:{digest}:{slot['generation']}:{parts}".encode()).hexdigest()
     pending = destination / "pending.json"
-    if pending.is_file() and not (destination / "decline").exists():
+    if pending.is_file() and not (destination / "choice.json").exists():
         try:
             if read_json(pending).get("id") == token:
                 return True
@@ -626,16 +644,23 @@ def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, re
             old_xp, new_xp = local.get("currentXp", 0), level.get("currentXp")
             if online is None or type(new_xp) is not int or type(old_xp) is not int or new_xp <= old_xp:
                 continue
+            if declined_operatives.get(operative) == new_xp:
+                continue
             offline_level = local.get("currentLevel", 1)
+            # The save holds the operative's experience only once it earned some offline; an import clears it
+            # (reset_operative), so this is progress since the data's recording or the last import.
             saved_xp = state.get("progression", {}).get(operative, {}).get("currentXp")
             if saved_xp is not None and curve:
                 offline_level = max(offline_level, bisect_right(curve, saved_xp))
             summary.append(
                 {
+                    "id": operative,
                     "name": online["name"],
                     "archetype": online["archetype"],
                     "offline_level": offline_level,
                     "online_level": level["currentLevel"],
+                    "online_xp": new_xp,
+                    "offline_progress": type(saved_xp) is int and saved_xp > old_xp,
                 }
             )
             merged = merge_operative(
@@ -644,7 +669,10 @@ def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, re
             if dataset != base:
                 shutil.rmtree(dataset)
             dataset = merged
-        gains, changed, copied = account_changes(dataset, new, newer, account, state)
+        if declined.get("account") == digest:
+            gains, changed, copied = {}, {}, set()
+        else:
+            gains, changed, copied = account_changes(dataset, new, newer, account, state)
         if not summary and not gains:
             return False
         if gains:
@@ -679,6 +707,9 @@ def stage_import(base: Path, capture: Path, slot: dict, destination: Path, *, re
                 "base_generation": slot["generation"],
                 "operatives": summary,
                 "account": gains,
+                # The recording a partial choice is staged again from (fullsolo.py apply_import_choice).
+                "source_capture": capture.name,
+                "source_sha256": digest,
             }
             (staging / "state.json").write_text(json.dumps(state, allow_nan=False) + "\n", encoding="utf-8")
             (staging / "pending.json").write_text(json.dumps(metadata, allow_nan=False) + "\n", encoding="utf-8")

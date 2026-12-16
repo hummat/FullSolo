@@ -1236,11 +1236,19 @@ check(
 			~= havoc_order.id,
 	"havoc revoke not read"
 )
--- Requests FullSolo cannot answer stay denied.
+-- PUT synchronize with no ended week unpaid (issue #34, router havoc_routes.claim): the highest rank and no
+-- rewards (backend/havoc.lua:144-160), and the wallets stay as they were.
+local wallets_before = encode(store.state.wallets or {})
+local havoc_sync = resolved(havoc_client:sync(), "havoc synchronize") or {}
 check(
-	rejected(havoc_client:sync()) and rejected(havoc_client:fetch_paged_history(havoc_latest.id, 2)),
-	"havoc synchronize or history served"
+	havoc_sync.highest_rank == store.state.havoc.highest
+		and type(havoc_sync.rewards) == "table"
+		and #havoc_sync.rewards == 0,
+	"havoc synchronize with nothing due not read"
 )
+check(encode(store.state.wallets or {}) == wallets_before, "havoc synchronize with nothing due paid")
+-- Requests FullSolo cannot answer stay denied.
+check(rejected(havoc_client:fetch_paged_history(havoc_latest.id, 2)), "havoc history served")
 check(Router.validate_state(data, store.state, creation, havoc), "saved havoc state refused")
 
 if failures > 0 then

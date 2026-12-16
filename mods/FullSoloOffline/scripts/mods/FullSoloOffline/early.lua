@@ -276,7 +276,7 @@ end
 local function new_missions(data)
 	return Missions.new(require, Stores.generator, function()
 		return Managers.backend:get_server_time()
-	end, data.campaigns)
+	end, data.campaigns, data.expedition_tracks)
 end
 -- Havoc (issue #12): orders on the captured settings' rank system, each carrying the data string the game's
 -- own generator writes (utilities/havoc.lua:16-135), read while an order is made in the hub. The account's
@@ -432,88 +432,152 @@ if not router then
 	return
 end
 if pending then
-	local function mark_import(accept)
+	-- Each offered operative and the account changes are separate choices, one popup each (issue #38).
+	-- Importing all of them writes the accept marker the next start commits (import.lua); anything less
+	-- writes choice.json, which fullsolo.py apply_import_choice stages again with only the chosen parts and
+	-- accepts before the next start. A declined part isn't offered again until a newer capture changes it.
+	local steps = {}
+	for _, operative in ipairs(pending.operatives) do
+		steps[#steps + 1] = { operative = operative }
+	end
+	if pending.account and next(pending.account) ~= nil then
+		steps[#steps + 1] = { account = pending.account }
+	end
+	local answers, asked = {}, 0
+	local closing = "Darktide quits after your last choice if you import anything, and the next start brings it in."
+
+	local function finish()
 		if store.generation ~= pending.base_generation then
 			notify("FullSolo skipped the online import: the save generation changed.")
 			return
 		end
-		if not Save.write_verified(io, import_dir .. (accept and "accept" or "decline"), pending.id) then
+		local operatives, account, all, any = {}, nil, true, false
+		for index, step in ipairs(steps) do
+			if step.operative then
+				operatives[step.operative.id] = answers[index]
+			else
+				account = answers[index]
+			end
+			all = all and answers[index]
+			any = any or answers[index]
+		end
+		local name, content = "accept", pending.id
+		if not all then
+			name, content = "choice.json", json.encode({ id = pending.id, operatives = operatives, account = account })
+		end
+		if not Save.write_verified(io, import_dir .. name, content) then
 			notify("FullSolo could not save your import choice.")
-		elseif accept then
+		elseif any then
 			-- The main menu's Quit Game confirmation calls this (system_view_content_list.lua:209-230).
 			Application.quit()
 		end
 	end
-	show_import = function()
-		local ui = Managers.ui
-		-- Let the stock news view and any other popup finish first (main_menu_view.lua:605;
-		-- ui_manager.lua:687-689,1464-1507; constant_element_popup_handler.lua:516 accepts raw labels).
-		if not ui or not ui:view_active("main_menu_view") or ui:view_active("news_view") or ui:handling_popups() then
-			return
-		end
-		show_import = nil
-		if store.generation ~= pending.base_generation then
-			notify("FullSolo skipped the online import: the save generation changed.")
-			return
-		end
+
+	local function operative_text(operative)
 		local lines = {}
-		if #pending.operatives > 0 then
-			lines[1] = "Importing replaces offline progress for these operatives:"
-		end
-		for _, operative in ipairs(pending.operatives) do
-			lines[#lines + 1] = string.format(
-				"%s (%s): level %d offline, level %d online",
+		if operative.offline_progress then
+			lines[1] = string.format(
+				"%s (%s) progressed both online and offline: level %d offline, level %d online.",
 				operative.name,
 				operative.archetype,
 				operative.offline_level,
 				operative.online_level
 			)
+			lines[2] = "Importing replaces it with the online operative, and its offline progress is lost: "
+				.. "experience, talents, loadout, contracts, story and threat level, and offline changes to its online gear."
+		else
+			lines[1] = string.format(
+				"%s (%s) progressed online: level %d offline, level %d online.",
+				operative.name,
+				operative.archetype,
+				operative.offline_level,
+				operative.online_level
+			)
+			lines[2] = "Importing replaces its offline experience, talents, loadout, contracts, story, threat level "
+				.. "and gear with the online ones."
 		end
-		-- What the online account gained since the offline data's recording (import.lua valid_summary).
-		local account = pending.account or {}
-		if next(account) ~= nil then
-			lines[#lines + 1] = "Importing adds what your account gained or spent online:"
-			local WalletSettings = require("scripts/settings/wallet_settings")
-			local currencies = {}
-			for currency in pairs(account.currencies or {}) do
-				currencies[#currencies + 1] = currency
-			end
-			table.sort(currencies)
-			for _, currency in ipairs(currencies) do
-				local settings = WalletSettings[currency]
-				local name = settings and Localize(settings.display_name) or currency
-				lines[#lines + 1] = string.format("%s %+d", name, account.currencies[currency])
-			end
-			if account.items then
-				lines[#lines + 1] = string.format("%d new item(s)", account.items)
-			end
-			if account.penances then
-				lines[#lines + 1] = "Penance progress"
-			end
-			if account.havoc then
-				lines[#lines + 1] = "Havoc rank and orders"
-			end
+		lines[3] = "Keeping it offline leaves it as it is, and FullSolo won't offer this online progress again."
+		lines[4] = closing
+		return table.concat(lines, "\n")
+	end
+
+	-- What the online account gained since the offline data's recording (import.lua valid_summary).
+	local function account_text(account)
+		local lines = { "Importing adds what your account gained or spent online:" }
+		local WalletSettings = require("scripts/settings/wallet_settings")
+		local currencies = {}
+		for currency in pairs(account.currencies or {}) do
+			currencies[#currencies + 1] = currency
 		end
+		table.sort(currencies)
+		for _, currency in ipairs(currencies) do
+			local settings = WalletSettings[currency]
+			local name = settings and Localize(settings.display_name) or currency
+			lines[#lines + 1] = string.format("%s %+d", name, account.currencies[currency])
+		end
+		if account.items then
+			lines[#lines + 1] = string.format("%d new item(s)", account.items)
+		end
+		if account.penances then
+			lines[#lines + 1] = "Penance progress"
+		end
+		if account.havoc then
+			lines[#lines + 1] = "Havoc rank and orders"
+		end
+		lines[#lines + 1] = "Your offline balances keep what you earned offline. Keeping offline leaves the account "
+			.. "as it is, and FullSolo won't offer these changes again for this recording."
+		lines[#lines + 1] = closing
+		return table.concat(lines, "\n")
+	end
+
+	local function answer(index, import)
+		answers[index] = import
+		if index == #steps then
+			show_import = nil
+			finish()
+		end
+	end
+
+	show_import = function()
+		local ui = Managers.ui
+		-- Let the stock news view and any other popup, the previous choice's included, finish first
+		-- (main_menu_view.lua:605; ui_manager.lua:687-689,1464-1507; constant_element_popup_handler.lua:516
+		-- accepts raw labels; :366-376 runs a button's callback before it closes the popup).
+		if not ui or not ui:view_active("main_menu_view") or ui:view_active("news_view") or ui:handling_popups() then
+			return
+		end
+		if answers[asked] == nil and asked > 0 then
+			return
+		end
+		if store.generation ~= pending.base_generation then
+			show_import = nil
+			notify("FullSolo skipped the online import: the save generation changed.")
+			return
+		end
+		asked = asked + 1
+		local index, step = asked, steps[asked]
 		Managers.event:trigger("event_show_ui_popup", {
-			title_text_unlocalized = "Import online progress?",
-			description_text_unlocalized = table.concat(lines, "\n"),
+			title_text_unlocalized = step.operative and ("Import " .. step.operative.name .. "'s online progress?")
+				or "Import your account's online changes?",
+			description_text_unlocalized = step.operative and operative_text(step.operative)
+				or account_text(step.account),
 			type = "warning",
 			options = {
 				{
-					text = "Import and quit",
+					text = "Import",
 					no_localization = true,
 					close_on_pressed = true,
 					callback = function()
-						mark_import(true)
+						answer(index, true)
 					end,
 				},
 				{
-					text = "Keep offline progress",
+					text = "Keep offline",
 					no_localization = true,
 					close_on_pressed = true,
 					hotkey = "back",
 					callback = function()
-						mark_import(false)
+						answer(index, false)
 					end,
 				},
 			},
@@ -934,6 +998,8 @@ PartyImmateriumManager.are_all_members_in_hub = function(self)
 	local game_mode = Managers.state and Managers.state.game_mode
 	local view_active = Managers.ui:view_active("mission_board_view")
 		or Managers.ui:view_active("havoc_background_view")
+		or Managers.ui:view_active("horde_play_view")
+		or Managers.ui:view_active("expedition_view")
 	if self:num_other_members() == 0 and view_active and game_mode and game_mode:game_mode_name() == "hub" then
 		return true
 	end
@@ -941,17 +1007,40 @@ PartyImmateriumManager.are_all_members_in_hub = function(self)
 end
 log(
 	"HOOK PartyImmateriumManager.are_all_members_in_hub installed "
-		.. "(alone in the hub at the mission board or Havoc terminal)"
+		.. "(alone in the hub at the mission board, Havoc, Psykhanium or expedition terminal)"
 )
 -- Havoc (issue #12): the play view activates the order, then hands the mission id to the party's
 -- matchmaking (havoc_play_view.lua:495-523 -> party_immaterium_manager.lua:1275-1293), which ignores the
--- returned promise. The mission FullSolo activated (router.havoc_mission) is hosted locally instead; any
--- other id goes to the original.
+-- returned promise. The mission FullSolo activated (router.havoc_mission) is hosted locally instead. The
+-- Psykhanium terminal (horde_play_view.lua:244-250, issue #35) and the expedition terminal
+-- (expedition_view.lua:1053-1058, issue #36) hand over a board entry's id the same way; that entry is
+-- hosted locally as the board starts it. Any other id (the expedition terminal's quickplay code,
+-- :1039-1052) goes to the original.
 local wanted_mission_selected = PartyImmateriumManager.wanted_mission_selected
 PartyImmateriumManager.wanted_mission_selected = function(self, backend_mission_id, ...)
 	local context = type(backend_mission_id) == "string" and router.havoc_mission(backend_mission_id)
 	if not context then
-		return wanted_mission_selected(self, backend_mission_id, ...)
+		local entry = type(backend_mission_id) == "string" and missions.entry(backend_mission_id)
+		if not entry then
+			return wanted_mission_selected(self, backend_mission_id, ...)
+		end
+		log(
+			"BOARD start category="
+				.. entry.category
+				.. " map="
+				.. entry.map
+				.. " challenge="
+				.. entry.challenge
+				.. " resistance="
+				.. entry.resistance
+				.. " circumstance="
+				.. entry.circumstance
+		)
+		if not start_local_mission(Missions.context(entry), { entry = entry }) then
+			notify("FullSolo could not start this mission")
+			return Promise.rejected({ description = "FullSoloOffline local board start refused" })
+		end
+		return Promise.resolved(nil)
 	end
 	local parsed = Havoc.parse(context.havoc_data)
 	log(
@@ -972,7 +1061,10 @@ PartyImmateriumManager.wanted_mission_selected = function(self, backend_mission_
 	end
 	return Promise.resolved(nil)
 end
-log("HOOK PartyImmateriumManager.wanted_mission_selected installed (activated Havoc missions hosted locally)")
+log(
+	"HOOK PartyImmateriumManager.wanted_mission_selected installed "
+		.. "(activated Havoc missions and terminal board entries hosted locally)"
+)
 -- Havoc's Play button needs a party of the settings' minPrivateParticipants (havoc_play_view.lua:24,795-871;
 -- backend/havoc.lua:213-219 reads it into min_participants). Offline the strike team is the player and Solo
 -- Play's bots, so FullSolo's own rule lowers it to one; the served settings stay as captured.
@@ -992,6 +1084,30 @@ HavocBackend.refresh_settings = function(self)
 	end)
 end
 log("HOOK Havoc.refresh_settings installed (one participant offline)")
+-- After a mission's reward: the original end, then the reward's end-of-round cards. Online the hub
+-- refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that path is skipped, so drop
+-- the store service's cached wallets (store_service.lua:384-401,421-429). Progression and profiles have no
+-- client cache to drop: profiles_service.lua:27-88 refetches.
+local function settle_end(self, result, reason, original, rewarded)
+	local data_service = rewarded and Managers.data_service
+	if data_service and data_service.store then
+		data_service.store:invalidate_wallets_cache()
+	end
+	local value = original(self, result, reason)
+	if rewarded and rewarded.experience then
+		show_experience(rewarded.experience)
+	end
+	if rewarded and rewarded.drop then
+		show_drop(rewarded.drop)
+	end
+	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then
+		show_mastery(rewarded.mastery)
+	end
+	if rewarded then
+		retime_summary()
+	end
+	return value
+end
 -- The mission end's local settlement: the won board entry's reward (missions.reward) and the activated
 -- Havoc mission id, each nil for missions started elsewhere. The side mission counts as won when its
 -- objective reached full progression (mission_objective_side.lua:43-72; mission_objective_base.lua:458-460);
@@ -1039,29 +1155,54 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 	if havoc_mission then
 		router.havoc_complete(havoc_mission, result)
 	end
-	-- Online the hub refetches wallets after a mission (mechanism_hub.lua:120,137-140); offline that
-	-- path is skipped, so drop the store service's cached wallets (store_service.lua:384-401,421-429).
-	-- Progression and profiles have no client cache to drop: profiles_service.lua:27-88 refetches.
-	local data_service = rewarded and Managers.data_service
-	if data_service and data_service.store then
-		data_service.store:invalidate_wallets_cache()
-	end
-	local value = gamemode_complete(self, result, reason)
-	if rewarded and rewarded.experience then
-		show_experience(rewarded.experience)
-	end
-	if rewarded and rewarded.drop then
-		show_drop(rewarded.drop)
-	end
-	if rewarded and rewarded.mastery and #rewarded.mastery > 0 then
-		show_mastery(rewarded.mastery)
-	end
-	if rewarded then
-		retime_summary()
-	end
-	return value
+	return settle_end(self, result, reason, gamemode_complete, rewarded)
 end
 log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local reward; original preserved)")
+-- Mortis Trials (issue #35) and expeditions (issue #36) end in their own game modes, whose
+-- _gamemode_complete fetches the session report as the coop mode's does (game_mode_survival.lua:288-308;
+-- game_mode_expedition.lua:694-745), so SoloPlay's local report carries the cards here too. Both modes win
+-- by complete(): a trial's last wave (game_mode_survival.lua:422-425,240-242), an expedition's extraction
+-- (game_mode_expedition.lua:2028-2033,632-638). FullSolo's reward rule (docs/validation.md): a win pays the
+-- board entry's credits and xp (missions.reward), or the challenge medians for a mission started elsewhere
+-- (SoloPlay's menu); a loss pays nothing. No materials and no story, threat level or contract progress
+-- (played nil): online pay per wave, loot and those counts for these modes are unrecorded.
+local NO_MATERIALS = { plasteel = 0, diamantine = 0 }
+local function terminal_complete(original, before_reward)
+	return function(self, result, reason)
+		local board = local_result(result)
+		if before_reward then
+			before_reward(self, result)
+		end
+		local rewarded =
+			router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), NO_MATERIALS, board, nil)
+		return settle_end(self, result, reason, original, rewarded)
+	end
+end
+local GameModeSurvival = require("scripts/managers/game_mode/game_modes/game_mode_survival")
+GameModeSurvival._gamemode_complete = terminal_complete(GameModeSurvival._gamemode_complete)
+log("HOOK GameModeSurvival._gamemode_complete installed (local reward; original preserved)")
+-- A won expedition on a track node also counts for the node unlock guards (router.expedition_played): the
+-- loot is the figure the mission server receives (game_mode_expedition.lua:708-724), the danger its
+-- danger_settings.lua name (danger.lua:29).
+local GameModeExpedition = require("scripts/managers/game_mode/game_modes/game_mode_expedition")
+GameModeExpedition._gamemode_complete = terminal_complete(GameModeExpedition._gamemode_complete, function(self, result)
+	local node_id = result == "won" and Managers.mechanism:current_mechanism():mechanism_data().node_id
+	if not node_id then
+		return
+	end
+	local loot_handler = self._loot_handler
+	local loot = loot_handler
+			and loot_handler:highest_loot_held_this_run() + loot_handler:collected_team_loot_by_stash_method(false)
+		or 0
+	local danger = require("scripts/utilities/danger").danger_by_difficulty(
+		Managers.state.difficulty:get_challenge(),
+		Managers.state.difficulty:get_resistance()
+	)
+	loot = math.floor(loot)
+	local ok, problem = router.expedition_played(node_id, loot, danger and danger.name)
+	log(ok and "EXPEDITION node played loot=" .. loot or "EXPEDITION node not counted (" .. tostring(problem) .. ")")
+end)
+log("HOOK GameModeExpedition._gamemode_complete installed (local reward; original preserved)")
 -- state_mission_server_exit.lua:41-43 hot-joins the hub after a mission. Offline that boot fails
 -- (party_immaterium_hub_session_boot.lua:150-156, run 7a) and the client state has no other exit.
 -- Leave as the system menu's Exit to main menu does (system_view_content_list.lua:402-411). The

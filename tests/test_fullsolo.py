@@ -14,8 +14,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import cache_data
 import extract_local_data as extractor
 import fullsolo
+from test_cache_data import cache_rows, write_cache
 from test_resync import ACCOUNT, CREATED_ONLINE, FIRST, capture_lines, http
 
 HEADER = ["-- ####", "-- Enter user mod names below, separated by line.", "-- ####"]
@@ -405,7 +407,15 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertEqual(
             pending["operatives"],
             [
-                {"name": "Scum", "archetype": "broker", "offline_level": 3, "online_level": 2},
+                {
+                    "id": FIRST,
+                    "name": "Scum",
+                    "archetype": "broker",
+                    "offline_level": 3,
+                    "online_level": 2,
+                    "online_xp": 10,
+                    "offline_progress": True,
+                },
             ],
         )
         self.assertEqual(read(self.pending / "state.json"), {"progression": {}, "mission_seq": 9})
@@ -416,10 +426,6 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertEqual(target["inventory"], {"slot_primary": "online"})
         self.assertEqual(other["vocation"]["talents"], "base:Other")
 
-        decline = self.pending / "decline"
-        decline.write_text(pending["id"], encoding="utf-8")
-        fullsolo.offline(self.mods)
-        self.assertFalse(decline.exists(), "a declined import was not replaced")
         base["generation"] = 6
         slot.write_text(json.dumps(base), encoding="utf-8")
         fullsolo.offline(self.mods)
@@ -466,6 +472,88 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         fullsolo.offline(self.mods)
         self.assertFalse(self.pending.exists(), "the imported capture was offered again")
         self.assert_lua_loads_slot(generation=4)
+
+    def choose(self, operatives: dict[str, bool], account: bool | None) -> dict:
+        """Save the choice the import popup writes (early.lua show_import); returns the offer it answers."""
+        pending = read(self.pending / "pending.json")
+        choice = {"id": pending["id"], "operatives": operatives}
+        if account is not None:
+            choice["account"] = account
+        (self.pending / "choice.json").write_text(json.dumps(choice), encoding="utf-8")
+        return pending
+
+    def offer_both(self) -> dict:
+        """A save whose operative progressed offline, and an online capture where it and the account progressed."""
+        slot = self.operative_save()
+        self.operative_capture("online", credits=150, bought=True).rename(self.online_capture)
+        fullsolo.offline(self.mods)
+        return slot
+
+    def test_import_offers_each_operative_and_the_account_changes_as_separate_choices(self):
+        self.offer_both()
+        pending = read(self.pending / "pending.json")
+        (operative,) = pending["operatives"]
+        self.assertEqual(operative["id"], FIRST)
+        self.assertTrue(operative["offline_progress"], "offline progress since the last import went unmentioned")
+        # The operative's own new weapon comes with its replacement, so the account changes count the other item.
+        self.assertEqual(pending["account"], {"currencies": {"credits": 50}, "items": 1, "penances": True})
+
+    def test_import_of_the_account_changes_alone_keeps_the_offline_operative(self):
+        slot = self.offer_both()
+        saved = self.snapshot()
+        self.choose({FIRST: False}, True)
+        fullsolo.offline(self.mods)
+
+        pending = read(self.pending / "pending.json")
+        self.assertEqual(pending["operatives"], [])
+        self.assertEqual(pending["account"]["currencies"], {"credits": 50})
+        self.assertEqual((self.pending / "accept").read_text(encoding="utf-8"), pending["id"])
+        state = read(self.pending / "state.json")
+        self.assertEqual(state["characters"], slot["state"]["characters"], "the declined operative was replaced")
+        self.assertEqual(state["progression"], slot["state"]["progression"])
+        self.assertEqual(state["wallets"], {ACCOUNT: {"credits": {"amount": 250}}})
+        staged = read(self.pending / "data" / "characters.json")["characters"][0]
+        self.assertEqual(staged["inventory"], {"slot_primary": "old"})
+        for path in (self.save / "slot-a.json", self.save / "slot-b.json"):
+            self.assertEqual(path.read_bytes(), saved[path], "the launcher changed the save")
+
+    def test_import_of_an_operative_alone_keeps_the_offline_account(self):
+        slot = self.offer_both()
+        self.choose({FIRST: True}, False)
+        fullsolo.offline(self.mods)
+
+        pending = read(self.pending / "pending.json")
+        self.assertEqual([entry["id"] for entry in pending["operatives"]], [FIRST])
+        self.assertEqual(pending["account"], {})
+        self.assertEqual((self.pending / "accept").read_text(encoding="utf-8"), pending["id"])
+        state = read(self.pending / "state.json")
+        self.assertNotIn(FIRST, state["characters"])
+        self.assertEqual(state["wallets"], slot["state"]["wallets"], "declined account gains reached the save")
+        staged = self.pending / "data"
+        self.assertEqual(read(staged / "characters.json")["characters"][0]["inventory"], {"slot_primary": "online"})
+        self.assertEqual(read(staged / "account_wallets.json")["wallets"][0]["balance"]["amount"], 100)
+        self.assertNotIn(
+            "bought",
+            {item["uuid"] for page in staged.glob("gear_page_*.json") for item in read(page)["_embedded"]["items"]},
+        )
+
+    def test_declining_everything_keeps_the_save_and_offers_nothing_again_until_a_newer_capture(self):
+        self.offer_both()
+        self.choose({FIRST: False}, False)
+        saved = self.snapshot()
+        fullsolo.offline(self.mods)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.snapshot(), saved, "declining changed the data or the save")
+        fullsolo.offline(self.mods)
+        self.assertFalse(self.pending.exists(), "a declined part was offered again for the same capture")
+
+        # A newer capture with more online gains offers the account changes again, but not the operative,
+        # whose online experience didn't change.
+        self.operative_capture("online", credits=175, bought=True).rename(self.online_capture)
+        fullsolo.offline(self.mods)
+        pending = read(self.pending / "pending.json")
+        self.assertEqual(pending["operatives"], [])
+        self.assertEqual(pending["account"]["currencies"], {"credits": 75})
 
     def test_offline_picks_newest_capture_and_ignores_a_cut_off_snapshot(self):
         self.operative_save()
@@ -789,6 +877,27 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertFalse(self.data.exists())
         self.assertFalse(self.save.exists())
         self.assertEqual(mod_lines(self.order)[0], "FullSoloProbe")
+
+    def test_offline_without_any_recording_starts_a_new_account_from_the_game_cache(self):
+        cache = cache_data.cache_file(self.mods)
+        cache.parent.mkdir(parents=True)
+        write_cache(cache, cache_rows(7))
+        fullsolo.offline(self.mods)
+        manifest = fullsolo.installed_manifest(self.mods)
+        assert manifest is not None
+        self.assertEqual(manifest["origin"], cache_data.ORIGIN)
+        self.assertEqual(manifest["capture_sha256"], cache_data.CAPTURE_SHA256)
+        self.assertEqual(json.loads((self.data / "characters.json").read_text()), {"characters": []})
+        self.assertTrue((self.save / fullsolo.MARKER).is_file())
+        self.assertEqual(mod_lines(self.order)[0], "FullSoloOffline")
+        self.assertIn("new account", self.out.getvalue())
+        # A recording replaces cache data that holds no progress.
+        self.online()
+        self.write_capture("first")
+        fullsolo.offline(self.mods)
+        manifest = fullsolo.installed_manifest(self.mods)
+        assert manifest is not None
+        self.assertNotIn("origin", manifest)
 
     def test_refuses_saves_the_adapter_would_refuse(self):
         self.online()

@@ -2631,6 +2631,7 @@ describe("offline router", function()
 	local exit_to_main_menu_state
 	local completed
 	local game_mode_class
+	local terminal_classes, terminal_completed = {}, nil
 	local wallet_invalidations
 	local early_store
 	local save_opens, save_refused
@@ -2757,6 +2758,20 @@ describe("offline router", function()
 			end,
 		}
 		package.loaded["scripts/managers/game_mode/game_modes/game_mode_coop_complete_objective"] = game_mode_class
+		-- game_mode_survival.lua:288-308 and game_mode_expedition.lua:694-745: the Mortis Trial and expedition
+		-- ends (issues #35, #36), whose originals also still run after the reward.
+		terminal_completed = {}
+		for name, path in pairs({
+			survival = "scripts/managers/game_mode/game_modes/game_mode_survival",
+			expedition = "scripts/managers/game_mode/game_modes/game_mode_expedition",
+		}) do
+			terminal_classes[name] = {
+				_gamemode_complete = function(_, mission_result)
+					terminal_completed[#terminal_completed + 1] = name .. " " .. mission_result
+				end,
+			}
+			package.loaded[path] = terminal_classes[name]
+		end
 		-- Engine members the reward hook reads: difficulty_manager.lua:68-70; hud_element_tactical_overlay.lua:2035-2044
 		-- (extension:system, pickup_system.lua:1215 get_collected_materials, backend_manager.lua:611 session_setting);
 		-- mission_manager.lua:65 mission_name; circumstance_manager.lua:25 circumstance_name.
@@ -2995,6 +3010,39 @@ describe("offline router", function()
 				and left_reason == "exit_to_main_menu"
 				and producer_calls == 0,
 			"mission exit tried the hub"
+		)
+	end)
+
+	-- Mortis Trials and expeditions (issues #35, #36) end in their own game modes: a win started outside the
+	-- board pays the challenge medians without materials, a loss nothing, and each original still runs.
+	it("credits a won Mortis Trial and expedition and pays a lost one nothing", function()
+		Managers.mechanism = { -- luacheck: ignore 122
+			current_mechanism = function()
+				return {
+					mechanism_data = function()
+						return {}
+					end,
+				}
+			end,
+		}
+		local seq = early_store.state.mission_seq
+		local before = early_store.state.wallets[account_id].credits.amount
+		local invalidations = wallet_invalidations
+		terminal_classes.survival._gamemode_complete({}, "won", "completed")
+		terminal_classes.expedition._gamemode_complete({}, "won", "extracted")
+		terminal_classes.survival._gamemode_complete({}, "lost", nil)
+		terminal_classes.expedition._gamemode_complete({}, "lost", nil)
+		Managers.mechanism = nil -- luacheck: ignore 122
+		assert.is_true(
+			has_log("[FullSoloOffline] REWARD won challenge=2 credits=+4180 xp=+2000 plasteel=+0 diamantine=+0")
+				and early_store.state.mission_seq == seq + 2
+				and early_store.state.wallets[account_id].credits.amount == before + 2 * 4180
+				and wallet_invalidations == invalidations + 2,
+			"terminal game modes did not pay their wins once each, or paid a loss"
+		)
+		assert.is_true(
+			table.concat(terminal_completed, ",") == "survival won,expedition won,survival lost,expedition lost",
+			"terminal game modes skipped their originals"
 		)
 	end)
 

@@ -895,6 +895,20 @@ check(
 	fetched.character and fetched.character.inventory.slot_secondary == small_gear and listed,
 	"equipped gear not served"
 )
+-- inventory_background_view.lua:897-951 and items.lua:1211-1218 empty a slot through characters.lua:57-67.
+local function served_slot()
+	local character = profile(veteran_id).character
+	return character and character.inventory.slot_secondary
+end
+check(
+	resolved(characters:unequip_slots(veteran_id, { slot_secondary = true }), "unequip") ~= nil and served_slot() == nil,
+	"emptied slot still served"
+)
+check(
+	resolved(characters:equip_items_in_slots(veteran_id, { slot_secondary = small_gear }, {}), "equip again") ~= nil
+		and served_slot() == small_gear,
+	"emptied slot not filled again"
+)
 check(
 	fetched.character and fetched.character.vocation and fetched.character.vocation.talents == "talent_a,talent_b",
 	"talents not served"

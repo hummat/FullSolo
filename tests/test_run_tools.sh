@@ -95,8 +95,9 @@ as_root SUDO_USER="$user" "$installer" install >"$tmp/out" 2>&1 || fail "install
 cmp -s "$bin" tools/darktide-netblock.sh || fail "installed copy differs from tools/darktide-netblock.sh"
 [[ $(as_root stat -c '%u:%g %a' "$bin") == '0:0 755' ]] || fail "installed copy is not root:root 0755"
 [[ $(as_root stat -c '%u:%g %a' "$rule") == '0:0 440' ]] || fail "sudoers rule is not root:root 0440"
-want="$user ALL=(root) NOPASSWD: /usr/local/sbin/fullsolo-netblock block, /usr/local/sbin/fullsolo-netblock status, /usr/local/sbin/fullsolo-netblock unblock"
-[[ $(grep -v '^#' "$rule") == "$want" ]] || fail "sudoers rule allows more than block, status and unblock: $(grep -v '^#' "$rule")"
+want="$user ALL=(root) NOPASSWD: /usr/local/sbin/fullsolo-netblock block, /usr/local/sbin/fullsolo-netblock block-lan, /usr/local/sbin/fullsolo-netblock status, /usr/local/sbin/fullsolo-netblock unblock"
+[[ $(grep -v '^#' "$rule") == "$want" ]] ||
+	fail "sudoers rule allows other than block, block-lan, status and unblock: $(grep -v '^#' "$rule")"
 if ((visudo_ok)); then
 	as_root visudo -cf "$rule" >/dev/null 2>&1 || fail "visudo rejects the installed rule"
 fi
@@ -114,9 +115,10 @@ game_dir=$tmp/game
 save=$game_dir/mods/FullSoloSave
 mkdir -p "$repo/tools" "$repo/build" "$tmp/darktide-devkit/tools" "$game_dir/mods" "$stubs"
 cp tools/{fullsolo-run.sh,run_import.py,fullsolo.py,resync.py,extract_local_data.py,cache_data.py} "$repo/tools/"
-touch "$repo/build/FullSoloOffline.zip" "$repo/build/FullSoloProbe.zip"
+touch "$repo/build/FullSoloOffline.zip" "$repo/build/FullSoloProbe.zip" "$repo/build/FullSoloSync.zip"
+# The stub netblock records each action, one per line, in $STUB_NETBLOCK_CALLS.
 # shellcheck disable=SC2016 # "$1" belongs to the stub
-printf '#!/bin/sh\n[ "$1" != status ] || echo "verdict: blocked"\n' >"$stubs/netblock"
+printf '#!/bin/sh\necho "$*" >>"$STUB_NETBLOCK_CALLS"\n[ "$1" != status ] || echo "verdict: blocked"\n' >"$stubs/netblock"
 cp "$stubs/netblock" "$repo/tools/darktide-netblock.sh"
 # shellcheck disable=SC2016 # "$@" belongs to the stub
 printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' >"$stubs/sudo"
@@ -176,8 +178,9 @@ day=$(date +%F)
 run_mode() {
 	local mode=$1 status=$2 label=$3
 	shift 3
-	rm -rf "$tmp/seen" "$tmp/seen.offline" "$tmp/seen.probe" "$tmp/args"
+	rm -rf "$tmp/seen" "$tmp/seen.offline" "$tmp/seen.probe" "$tmp/args" "$tmp/netblock-calls"
 	env PATH="$stubs:$PATH" FULLSOLO_NETBLOCK_BIN="$stubs/netblock" DARKTIDE_DIR="$game_dir" \
+		STUB_NETBLOCK_CALLS="$tmp/netblock-calls" \
 		STUB_SEEN="$tmp/seen" STUB_ARGS="$tmp/args" STUB_STATUS="$status" STUB_BREAK="${STUB_BREAK:-}" \
 		STUB_IMPORT_DATA="${STUB_IMPORT_DATA:-}" STUB_IMPORT_OUTCOME="${STUB_IMPORT_OUTCOME:-}" \
 		"$repo/tools/fullsolo-run.sh" "$mode" --label "$label" "$@" >"$tmp/run.out" 2>&1
@@ -189,6 +192,21 @@ run_offline 0 fresh || fail "fresh run failed: $(tail -n 3 "$tmp/run.out")"
 	fail "fresh run did not start with only the marker"
 [[ $(cat "$repo/evidence/$day-fresh/save/slot-b.json" 2>/dev/null) == game ]] || fail "fresh run save not kept as evidence"
 [[ ! -e $save ]] || fail "fresh run left its save directory"
+[[ $(cat "$tmp/netblock-calls" 2>/dev/null) == $'block\nstatus\nstatus\nunblock' ]] ||
+	fail "offline did not block, check, and unblock: $(cat "$tmp/netblock-calls" 2>/dev/null)"
+
+# --allow-lan blocks with block-lan instead, for offline and play only.
+for mode in offline play; do
+	run_mode "$mode" 0 "$mode-lan" --allow-lan || fail "$mode --allow-lan failed: $(tail -n 3 "$tmp/run.out")"
+	[[ $(cat "$tmp/netblock-calls" 2>/dev/null) == $'block-lan\nstatus\nstatus\nunblock' ]] ||
+		fail "$mode --allow-lan did not block with block-lan: $(cat "$tmp/netblock-calls" 2>/dev/null)"
+done
+run_mode play 0 play-plain || fail "plain play run failed: $(tail -n 3 "$tmp/run.out")"
+[[ $(head -n 1 "$tmp/netblock-calls" 2>/dev/null) == block ]] || fail "plain play did not block with block"
+run_mode capture 0 capture-lan --allow-lan && fail "capture accepted --allow-lan"
+[[ ! -e $tmp/netblock-calls && ! -e $tmp/args && ! -e $repo/evidence/$day-capture-lan ]] ||
+	fail "capture with --allow-lan blocked, launched or kept evidence"
+grep -q -- '--allow-lan' "$tmp/run.out" || fail "the capture refusal does not name --allow-lan"
 
 run_offline 3 failed && fail "failing runner reported success"
 [[ -f $repo/evidence/$day-failed/save/slot-b.json ]] || fail "failed run save not kept as evidence"

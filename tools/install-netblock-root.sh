@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a root-owned copy of tools/darktide-netblock.sh and a sudoers rule that
-# lets the invoking user run exactly its block, status and unblock without a
+# lets the invoking user run exactly its block, block-lan, status and unblock without a
 # password, so tools/fullsolo-run.sh can run blocked launches unattended.
 #
 #   sudo tools/install-netblock-root.sh install|uninstall
@@ -44,7 +44,7 @@ install_root() {
 	# Sudoers matches these command lines exactly: no other arguments are allowed.
 	stage rule "$PREFIX$SUDOERS" <<EOF
 # Installed by FullSolo tools/install-netblock-root.sh; remove with its uninstall action.
-$user ALL=(root) NOPASSWD: $BIN block, $BIN status, $BIN unblock
+$user ALL=(root) NOPASSWD: $BIN block, $BIN block-lan, $BIN status, $BIN unblock
 EOF
 	visudo -cf "$rule" >&2 || die "visudo rejected the generated rule; nothing was installed"
 	stage bin "$PREFIX$BIN" <"$SOURCE"

@@ -12,8 +12,8 @@
 #                                 [--havoc-mission] [--horde-mission] [--horde-first-wave] [--expedition-mission] [--havoc-reward] [--exchange-offers]
 #                                 [--import-choices import,keep,... --import-capture PATH --save EVIDENCE_DIR]
 #                                 [--soloplay-mode normal|expedition] [--kill-enemies] [--side-pickups]
-#                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR] [--user-mods]
-#   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods]
+#                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR] [--user-mods] [--allow-lan]
+#   tools/fullsolo-run.sh play [--label L] [--save fresh|EVIDENCE_DIR] [--user-mods] [--allow-lan]
 #
 # capture runs online to the main menu with the probe and keeps its capture. It also loads
 # FullSoloSync, as the player tool's online does, so the run logs the build sync's plan for the
@@ -23,8 +23,11 @@
 # prefix) for one blocked launch, and checks that the game landed in the block's
 # slice. play does the same for a session a person plays: the runner's --manual
 # mode loads no autopilot, sets no timeout and waits until the player quits. In both, --user-mods
-# adds the player's own load order after FullSolo's mods, the autopilot and SoloPlay. All
-# keep the console log and move the new probe capture into evidence/<date>-<label>/.
+# adds the player's own load order after FullSolo's mods, the autopilot and SoloPlay, and
+# --allow-lan blocks with the netblock's block-lan instead of block: packets to and from LAN
+# addresses pass, for co-op with a second machine on the same network. capture does not block
+# and refuses --allow-lan. All keep the console log and move the new probe capture into
+# evidence/<date>-<label>/.
 # Setup and restoration: docs/validation.md.
 #
 # offline and play keep a player's own state out of the run: they move mods/FullSoloSave and
@@ -124,6 +127,7 @@ capture() {
 	while (($#)); do
 		case $1 in
 			--label) label=${2:?--label needs a value}; shift 2 ;;
+			--allow-lan) die "--allow-lan applies only to offline and play: capture runs online, without a block" ;;
 			*) usage ;;
 		esac
 	done
@@ -275,6 +279,7 @@ blocked_run() {
 	local mode=$1 label=$1 save=fresh args=() pre on_start user_mods=0 mods extra
 	local import_choices='' import_capture='' stop_at='' mods_path probe_to_park=()
 	local board_map='' board_campaign='' horde_first_wave=0 horde_mission=0 mission_end=quit
+	local block_action=block
 	shift
 	while (($#)); do
 		case $1 in
@@ -312,6 +317,10 @@ blocked_run() {
 				;;
 			--user-mods)
 				user_mods=1
+				shift
+				;;
+			--allow-lan)
+				block_action=block-lan
 				shift
 				;;
 			*) usage ;;
@@ -376,8 +385,9 @@ blocked_run() {
 	# From here on finish_offline unblocks, even when block fails halfway.
 	blocked=1
 	# shellcheck disable=SC2024 # the user, not root, writes the evidence files
-	sudo -n "$NETBLOCK" block >"$evidence/netblock-block.txt" 2>&1 ||
-		die "block failed: $(tail -n 3 "$evidence/netblock-block.txt")"
+	sudo -n "$NETBLOCK" "$block_action" >"$evidence/netblock-block.txt" 2>&1 ||
+		die "$block_action failed: $(tail -n 3 "$evidence/netblock-block.txt")"
+	[[ $block_action != block-lan ]] || echo "allow-lan: packets to and from LAN addresses pass the block"
 	# shellcheck disable=SC2024 # the user, not root, writes the evidence files
 	sudo -n "$NETBLOCK" status >"$evidence/netblock-status-before.txt" 2>&1 || true
 	grep -qx 'verdict: blocked' "$evidence/netblock-status-before.txt" ||

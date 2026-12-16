@@ -6114,6 +6114,75 @@ function Router.new(
 		return true
 	end
 
+	-- DLC licences (issue #15). A Realms joiner on a DLC archetype checks its licence before the host takes
+	-- it: LocalDLCVerificationState skips an archetype without requires_dlc and otherwise calls
+	-- DLCLicense.licensed_products_get (local_dlc_verification_state.lua:20-33), GET /store/<account>/licenses
+	-- with the query platform and archetypes=<name> in pairs order (dlc_license.lua:14-26;
+	-- backend_utilities.lua:207-231; the records show archetypes=<name>&platform=steam). A rejection
+	-- disconnects with failed_dlc_license_check_backend (dlc_license.lua:30-37; local_dlc_verification_state.lua:
+	-- 49-56). Each product whose status is not in CLIENT_GET_DLC_STATUS_WHITELIST ("licensed", dlc_license.lua:
+	-- 7-9) is posted with its fulfillingIds and challenge (local_dlc_verification_state.lua:72-90), and that
+	-- POST stays denied. FullSolo answers licensed only for its own account and an archetype whose requires_dlc
+	-- the account owns by creation.owns_dlc, the class selection's check (early.lua owns_dlc;
+	-- dlc_utils.lua:50-75). The body has the recorded product shape (fulfillingIds, status, platform,
+	-- discriminator, type); fulfillingIds stays empty, as the client reads it only for an unlicensed product.
+	local licence_routes = {}
+	-- The body of a licence GET, or nil and a reason; nil without a reason for a path that is not a licence's.
+	function licence_routes.get(path)
+		local owner, rest
+		if type(path) == "string" then
+			owner, rest = path:match("^/store/([^/?]+)/licenses(.*)$")
+		end
+		if not owner then
+			return nil
+		end
+		if owner ~= account then
+			return nil, "another account"
+		end
+		if rest:sub(1, 1) ~= "?" then
+			return nil, "query"
+		end
+		local params, count = {}, 0
+		for pair in (rest:sub(2) .. "&"):gmatch("([^&]*)&") do
+			local key, value = pair:match("^([^=]+)=([^=]+)$")
+			if not key or params[key] then
+				return nil, "query"
+			end
+			params[key], count = value, count + 1
+		end
+		-- One archetype name: the client lists one (dlc_license.lua:19-21); "|" would join several.
+		local name = params.archetypes
+		if count ~= 2 or not params.platform or not name or not name:match("^[%w_]+$") then
+			return nil, "query"
+		end
+		if not (creation and creation.owns_dlc and game_require) then
+			return nil, "DLC ownership unknown"
+		end
+		local ok, archetypes = pcall(game_require, "scripts/settings/archetype/archetypes")
+		local archetype = ok and type(archetypes) == "table" and archetypes[name]
+		if type(archetype) ~= "table" then
+			return nil, "unknown archetype"
+		end
+		-- *_archetype.lua:39-46: requires_dlc names the DLC, nil for a base archetype.
+		if archetype.requires_dlc == nil then
+			return nil, "no DLC archetype"
+		end
+		if not creation.owns_dlc(archetype.requires_dlc) then
+			return nil, "DLC not owned"
+		end
+		return {
+			products = {
+				{
+					fulfillingIds = {},
+					status = "licensed",
+					platform = params.platform,
+					discriminator = name,
+					type = "archetype",
+				},
+			},
+		}
+	end
+
 	-- Operatives whose missing progression entry has been logged. The true_level mod asks again on every
 	-- hub panel update while the entry is missing (issue #39), so the 404 is logged once per operative.
 	local unprogressed = {}
@@ -6129,7 +6198,7 @@ function Router.new(
 		gear = gear_prefix,
 		progression = manifest.files["progression.json"].request_path .. "/character/",
 	}
-	local feature_routes = { havoc = havoc_routes, expedition = expedition_routes }
+	local feature_routes = { havoc = havoc_routes, expedition = expedition_routes, licences = licence_routes }
 	local function request(path, options, url)
 		local method = options and options.method
 		if method == nil then
@@ -6486,6 +6555,16 @@ function Router.new(
 					deactivatedBuffs = { deactivatedBuffsEnabled = false, deactivatedBuffsList = {} },
 				} or { data = {} },
 			})
+		end
+		-- DLC licences (issue #15): see licence_routes.get.
+		if not url then
+			local body, problem = feature_routes.licences.get(path)
+			if body then
+				log("REQUEST GET " .. Router.display_path(path) .. " served state=" .. select(1, caller_state()))
+				return Promise.resolved({ status = 200, body = body })
+			elseif problem then
+				return denied(method, path, problem)
+			end
 		end
 		-- Havoc (issue #12): see havoc_routes.get.
 		if not url then

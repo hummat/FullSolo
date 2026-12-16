@@ -523,7 +523,9 @@ end
 local game_tables = {
 	["scripts/settings/archetype/archetypes"] = {
 		veteran = { breed = "human", name_limits = { max_length = 8 }, body_builds = { "standard" } },
-		dauntless = { body_builds = { "standard", "muscular" } },
+		-- requires_dlc as dauntless_archetype.lua:46 and adamant_archetype.lua:41 set it.
+		dauntless = { body_builds = { "standard", "muscular" }, requires_dlc = "dauntless" },
+		adamant = { requires_dlc = "adamant" },
 	},
 	["scripts/settings/weapon_unlock/weapon_unlock_settings"] = unlocks,
 	["scripts/settings/equipment/weapon_templates/weapon_templates"] = templates,
@@ -1250,6 +1252,45 @@ check(encode(store.state.wallets or {}) == wallets_before, "havoc synchronize wi
 -- Requests FullSolo cannot answer stay denied.
 check(rejected(havoc_client:fetch_paged_history(havoc_latest.id, 2)), "havoc history served")
 check(Router.validate_state(data, store.state, creation, havoc), "saved havoc state refused")
+-- DLC licences (issue #15): a Realms joiner on a DLC archetype runs local_dlc_verification_state.lua:20-33, which
+-- passes only when every product of DLCLicense.licensed_products_get has a whitelisted status (:72-86). The
+-- account owns dauntless, as early.lua's owns_dlc would answer, and not adamant.
+local DLCLicense = require("scripts/backend/dlc_license")
+router = assert(
+	Router.new(
+		data,
+		manifest,
+		Promise,
+		log,
+		caller_state,
+		store,
+		Creation.new(game_require, new_id, function(dlc_id)
+			return dlc_id == "dauntless"
+		end),
+		stores,
+		game_require
+	)
+)
+Router.install(backend, router)
+local function licence(owner, archetype)
+	return DLCLicense.licensed_products_get(owner, { archetype = { name = archetype } }, "steam")
+end
+local licensed = resolved(licence(account_id, "dauntless"), "owned DLC licence") or {}
+local whitelisted = type(licensed.products) == "table" and #licensed.products > 0
+for _, product in ipairs(licensed.products or {}) do
+	local listed_status = false
+	for _, status in ipairs(DLCLicense.CLIENT_GET_DLC_STATUS_WHITELIST) do
+		listed_status = listed_status or product.status == status
+	end
+	whitelisted = whitelisted and listed_status
+end
+check(whitelisted, "owned DLC archetype not licensed")
+local _, unowned = settle(licence(account_id, "adamant"))
+check(
+	type(unowned) == "table" and unowned.error_code == "failed_dlc_license_check_backend",
+	"unowned DLC archetype not refused as the backend's failure"
+)
+check(rejected(licence(id(98), "dauntless")), "another account's licence served")
 
 if failures > 0 then
 	for _, line in ipairs(engine_logs) do

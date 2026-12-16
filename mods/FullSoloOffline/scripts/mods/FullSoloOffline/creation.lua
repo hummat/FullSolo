@@ -332,8 +332,9 @@ end
 -- require: the game's require. new_id: returns a fresh UUID string (early.lua passes Application.guid,
 -- which the client itself uses for newCharacter.id). owns_dlc(dlc_id): whether the account owns a DLC,
 -- as the game's class selection decides it (early.lua); without it every DLC archetype is refused.
+-- creation.owns_dlc exposes it for the router's DLC licence answer.
 function Creation.new(require, new_id, owns_dlc)
-	local creation = { check = Creation.check, decode_name = Creation.decode_name }
+	local creation = { check = Creation.check, decode_name = Creation.decode_name, owns_dlc = owns_dlc }
 
 	-- Settings of one archetype, or nil and a reason. archetypes.lua:6-21 keys archetypes by name;
 	-- each has breed and name_limits.max_length (broker_archetype.lua:26,109-112 at 53cc427f, which

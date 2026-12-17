@@ -158,6 +158,7 @@ describe("offline stores", function()
 	local catalogue = {
 		insignia = { slots = { "slot_insignia" } },
 		face = { slots = { "slot_body_face" }, always_owned = true },
+		frame = { slots = { "slot_portrait_frame" }, always_owned = true },
 	}
 	local templates, unlock_level = {}, { shivs = 1, autogun = 1, axe = 2, lasgun = 5, chainsword = 12 }
 	for short, id in pairs(weapons) do
@@ -362,10 +363,11 @@ describe("offline stores", function()
 	local function game_require(path)
 		return assert(game_tables[path], path)
 	end
+	-- Version 4 ids, as the router mints gear with (router_writes.lua master_equip).
 	local issued = 0
 	local function new_id()
 		issued = issued + 1
-		return string.format("00000000-0000-0000-0000-%012x", 0x100 + issued)
+		return string.format("00000000-0000-4000-8000-%012x", 0x100 + issued)
 	end
 	local hour = 3600000
 	local now = 1796400000000 + 1234 -- inside an hour
@@ -957,6 +959,76 @@ describe("offline stores", function()
 		assert.is_true(
 			not Router.validate_state(data, forged, creation) and not Router.validate_state(data, misnamed, creation),
 			"unsold cosmetic accepted by validation"
+		)
+	end)
+
+	-- The inventory equips an always-owned item by master id (inventory_background_view.lua:905-916,936-938): the
+	-- account's gear of that master, else gear added once and shared from then on.
+	it("equips always-owned items by master id and keeps them after a restart", function()
+		local function equip(id, slot, master)
+			return request(
+				character_path .. id .. "/inventory/",
+				{ method = "PUT", body = { { masterId = master, slotId = slot } } }
+			)
+		end
+		local function inventory(of, id)
+			local fetched =
+				of:title_request(character_path .. id .. "?includeInventoryDetails=true&includeProgressionDetails=true")
+			return fetched.state == "fulfilled" and fetched.value.body.character.inventory or {}
+		end
+		local face = inventory(router, created_id).slot_body_face
+		assert.is_true(
+			face ~= nil
+				and equip(veteran_id, "slot_body_face", "face") ~= nil
+				and inventory(router, veteran_id).slot_body_face == face
+				and store.state.master_gear == nil,
+			"the account's gear of an always-owned item not reused"
+		)
+		assert.is_true(equip(veteran_id, "slot_portrait_frame", "frame") ~= nil, "always-owned frame not equipped")
+		local frame = inventory(router, veteran_id).slot_portrait_frame
+		local added = served_gear(frame)
+		assert.is_true(
+			store.state.master_gear[frame] == "frame"
+				and added
+				and added.characterId == nil
+				and added.masterDataInstance.id == "frame"
+				and added.slots[1] == "slot_portrait_frame",
+			"always-owned frame not added as account gear"
+		)
+		assert.is_true(
+			equip(created_id, "slot_portrait_frame", "frame") ~= nil
+				and inventory(router, created_id).slot_portrait_frame == frame
+				and next(store.state.master_gear, next(store.state.master_gear)) == nil,
+			"added frame not shared"
+		)
+		assert.is_true(
+			not equip(veteran_id, "slot_insignia", "insignia") and denied_with("not an always-owned item"),
+			"item that is not always owned equipped by master id"
+		)
+		assert.is_true(
+			not equip(veteran_id, "slot_insignia", "frame") and denied_with("item does not fit the slot"),
+			"frame equipped outside its slots"
+		)
+		local cold = assert(
+			Router.new(
+				data,
+				manifest,
+				Promise,
+				log,
+				caller_state,
+				mock_store(Router.copy(store.state)),
+				creation,
+				stores
+			)
+		)
+		assert.is_true(inventory(cold, veteran_id).slot_portrait_frame == frame, "added frame lost on restart")
+		local unowned = Router.copy(store.state)
+		unowned.master_gear["00000000-0000-4000-8000-0000000000fe"] = "insignia"
+		local taken = Router.copy(store.state)
+		taken.master_gear[outfit.head.gear_id] = "frame"
+		assert.is_true(
+			not Router.validate_state(data, unowned, creation) and not Router.validate_state(data, taken, creation),
+			"save adding gear for an item that is not always owned, or under a taken id, accepted"
 		)
 	end)
 

@@ -284,7 +284,7 @@ local function reset_live(profiles)
 			["gear-curio-b"] = gear("content/items/curio_any", OPERATIVE),
 			["gear-emote"] = gear("content/items/emote", nil),
 			["gear-pose"] = gear("content/items/pose", nil),
-			["gear-frame"] = gear("content/items/frame", nil),
+			["gear-frame"] = gear("content/items/frame", nil, { "slot_portrait_frame" }),
 			["gear-skin-gold"] = gear(GOLD, nil, { "slot_weapon_skin" }),
 			["gear-skin-camo"] = gear(CAMO, nil, { "slot_weapon_skin" }),
 			["gear-skin-red"] = gear(RED, nil, { "slot_weapon_skin" }),
@@ -366,6 +366,26 @@ describe("FullSoloSync plan", function()
 		assert.are.same({}, entry.gear)
 		assert.are.same({ slot_gear_head = "emptied offline; FullSoloSync doesn't empty slots online" }, skips(entry))
 		assert.is_false(Plan.has_changes(plan))
+	end)
+
+	it("equips the online gear of an always-owned item in place of the gear the offline router added", function()
+		local plan = Plan.build({
+			master_gear = {
+				["gear-added-frame"] = "content/items/frame",
+				["gear-added-pose"] = "content/items/pose_not_held_online",
+			},
+			characters = {
+				[OPERATIVE] = {
+					inventory = {
+						slot_portrait_frame = "gear-added-frame",
+						slot_animation_end_of_round = "gear-added-pose",
+					},
+				},
+			},
+		}, live)
+		local entry = plan.operatives[1]
+		assert.are.same({ slot_portrait_frame = "gear-frame" }, entry.gear)
+		assert.are.same({ slot_animation_end_of_round = "not in your online inventory" }, skips(entry))
 	end)
 
 	it("skips gear whose master item names another breed", function()

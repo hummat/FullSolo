@@ -48,6 +48,7 @@ local state_fields = {
 	contracts = true,
 	penances = true,
 	cosmetics = true,
+	master_gear = true,
 	legal = true,
 	account_core = true,
 	weapon_skins = true,
@@ -188,6 +189,44 @@ function Router.validate_state(data, state, creation, havoc)
 		end)
 		if not ok then
 			return false, "cosmetics " .. problem
+		end
+	end
+	-- Gear minted for an always-owned item equipped by master id (router_writes.lua master_equip):
+	-- { [gear id] = master id }, version 4 ids naming nothing else. The item must be always owned while the
+	-- catalogue holds it (issue #4).
+	local master_items = {}
+	if state.master_gear ~= nil then
+		local ok, problem = check_map(state.master_gear, function(uuid, master_id)
+			if type(master_id) ~= "string" then
+				return false, "wrong-type"
+			end
+			if not uuid:match(V4) then
+				return false, "wrong-id"
+			end
+			if
+				uuid == account
+				or operatives[uuid]
+				or created[uuid]
+				or gear[uuid]
+				or added[uuid]
+				or created_gear[uuid]
+				or penance_items[uuid]
+				or cosmetic_items[uuid]
+				or offer_by_gear[uuid]
+				or offered[uuid]
+				or cosmetic_offers[uuid]
+			then
+				return false, "taken-gear"
+			end
+			local master = data.master_items_download[master_id]
+			if type(master) == "table" and master.always_owned ~= true then
+				return false, "not-always-owned"
+			end
+			master_items[uuid] = cosmetic_item(data.master_items_download, master_id)
+			return true
+		end)
+		if not ok then
+			return false, "master_gear " .. problem
 		end
 	end
 	-- Weapon cosmetics applied offline (issue #14). weapon_skins is { [weapon gear id] = skin master id,
@@ -352,6 +391,7 @@ function Router.validate_state(data, state, creation, havoc)
 							or created_gear[gear_id]
 							or penance_items[gear_id]
 							or cosmetic_items[gear_id]
+							or master_items[gear_id]
 						if not item then
 							return false, "unknown-gear"
 						end

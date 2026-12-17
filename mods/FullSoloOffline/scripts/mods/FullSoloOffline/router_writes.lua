@@ -5,34 +5,118 @@ local lib = ...
 -- Registers this part's routes over the shared context; later parts read the helpers it adds to ctx.
 return function(ctx)
 	local UUID = lib.UUID
+	local V4 = lib.V4
 	local copy = lib.copy
 	local core_flags = lib.core_flags
+	local has_slot = lib.has_slot
 	local indexes = lib.indexes
 	local inventories = lib.inventories
 	local legal_acceptance = lib.legal_acceptance
 	local only_fields = lib.only_fields
+	local penance_gear = lib.penance_gear
 	local section = lib.section
 	local valid_height = lib.valid_height
 	local character_prefix = ctx.character_prefix
 	local created = ctx.created
+	local created_entries = ctx.created_entries
 	local creation = ctx.creation
 	local data = ctx.data
+	local gear = ctx.gear
+	local gear_item = ctx.gear_item
+	local last_gear_page = ctx.last_gear_page
 	local manifest = ctx.manifest
 	local operative = ctx.operative
 	local served_gear = ctx.served_gear
 	local store = ctx.store
+	local stores = ctx.stores
+
+	-- The lowest served gear id (pairs order varies) of `master_id` that is account gear or `id`'s own, or nil.
+	local function account_instance(id, master_id)
+		local state, found = store.state, nil
+		local function consider(uuid)
+			if found and found <= uuid then
+				return
+			end
+			local item = gear_item(uuid)
+			local instance = type(item) == "table" and item.masterDataInstance
+			if type(instance) ~= "table" or instance.id ~= master_id then
+				return
+			end
+			-- Served gear only: removed gear is hidden. cjson decodes a JSON null characterId to a userdata.
+			local served = served_gear(uuid)
+			if served and (type(served.characterId) ~= "string" or served.characterId == id) then
+				found = uuid
+			end
+		end
+		for _, map in ipairs({ gear, state.gear_added or {}, state.cosmetics or {}, state.master_gear or {} }) do
+			for uuid in pairs(map) do
+				consider(uuid)
+			end
+		end
+		for _, entry in pairs(created_entries()) do
+			for uuid in pairs(entry.gear) do
+				consider(uuid)
+			end
+		end
+		for uuid in pairs(penance_gear(data.master_items_download, state.penances)) do
+			consider(uuid)
+		end
+		return found
+	end
+	-- The gear a {masterId,slotId} entry equips, or nil and a reason without ids. Every recording holds the
+	-- always-owned items operatives wear as account gear, mostly one instance per master that several
+	-- operatives share and that stays after unequip (2026-12-17 dataset: 110 of 608 gear items). FullSolo's
+	-- rule, as the server's is unknown: an always-owned master goes in as the account's served gear of that
+	-- master, else as account gear minted once for it (save field master_gear) and shared from then on.
+	-- Other masters are denied. `minted` and `picked` hold this request's new gear and picks by master.
+	local function master_equip(id, master_id, slot, minted, picked)
+		local master = type(master_id) == "string" and data.master_items_download[master_id]
+		if type(master) ~= "table" or master.always_owned ~= true then
+			return nil, "not an always-owned item"
+		end
+		if not has_slot(master, slot) then
+			return nil, "item does not fit the slot"
+		end
+		local uuid = picked[master_id] or account_instance(id, master_id)
+		if not uuid then
+			if not stores or not last_gear_page then
+				return nil, "no gear list to add to"
+			end
+			-- router_purchases adds ctx.taken after this part loads.
+			uuid = stores.new_id()
+			if type(uuid) ~= "string" or not uuid:match(V4) or ctx.taken(uuid) or minted[uuid] then
+				return nil, "id unavailable"
+			end
+			minted[uuid] = master_id
+		end
+		picked[master_id] = uuid
+		return uuid
+	end
+
+	-- The gear an {instanceId,slotId} entry equips: served gear that is account gear or `id`'s own and lists
+	-- the slot, or nil.
+	local function owned_instance(id, gear_id, slot)
+		local item = type(gear_id) == "string" and served_gear(gear_id)
+		-- cjson decodes a JSON null characterId to a userdata, so only a string names an owner.
+		if not item or (type(item.characterId) == "string" and item.characterId ~= id) or not has_slot(item, slot) then
+			return nil
+		end
+		return gear_id
+	end
 
 	-- Write side (local-save-design §3). Each handler checks the request and returns the delta to
-	-- commit, or nil to deny it.
-	-- characters.lua:32-55 PUT <characters>/<char>/inventory/ [{instanceId,slotId}] or [{masterId,slotId}].
-	-- How the server stores master-only slots is unknown, so masterId entries are denied. The item's
-	-- slots name where it may go; the slot need not be filled yet (a created operative has no curio or
-	-- clothing slots until one is equipped, inventory_background_view.lua:887-943 equips into empty ones).
+	-- commit, or nil (and a reason without ids) to deny it.
+	-- characters.lua:22-83 PUT <characters>/<char>/inventory/ [{instanceId,slotId}] and [{masterId,slotId}].
+	-- The inventory equips an always-owned item without gear by master id (inventory_background_view.lua:
+	-- 905-916,936-938; items.lua:1357-1414), as the Barber does changed appearance (character_appearance_view.lua:
+	-- 2995-3000); master_equip picks the gear. The item's slots name where it may go; the slot need not be
+	-- filled yet (a created operative has no curio or clothing slots until one is equipped,
+	-- inventory_background_view.lua:887-943 equips into empty ones).
 	local function equip(id, body)
 		if type(body) ~= "table" or #body == 0 then
 			return nil
 		end
-		local changes, count = {}, 0
+		local changes, count, minted, picked = {}, 0, {}, {}
 		for _ in pairs(body) do
 			count = count + 1
 		end
@@ -40,36 +124,31 @@ return function(ctx)
 			return nil
 		end
 		for _, entry in ipairs(body) do
-			if
-				type(entry) ~= "table"
-				or entry.masterId ~= nil
-				or type(entry.instanceId) ~= "string"
-				or type(entry.slotId) ~= "string"
-			then
+			if type(entry) ~= "table" or type(entry.slotId) ~= "string" then
 				return nil
 			end
-			local item = served_gear(entry.instanceId)
-			if not item or type(item.slots) ~= "table" then
-				return nil
+			local uuid, problem
+			if entry.masterId == nil then
+				uuid = owned_instance(id, entry.instanceId, entry.slotId)
+			elseif entry.instanceId == nil then
+				uuid, problem = master_equip(id, entry.masterId, entry.slotId, minted, picked)
 			end
-			-- cjson decodes a JSON null characterId to a userdata, so only a string names an owner.
-			if type(item.characterId) == "string" and item.characterId ~= id then
-				return nil
+			if not uuid then
+				return nil, problem
 			end
-			local fits = false
-			for _, slot in ipairs(item.slots) do
-				fits = fits or slot == entry.slotId
-			end
-			if not fits then
-				return nil
-			end
-			changes[entry.slotId] = entry.instanceId
+			changes[entry.slotId] = uuid
 		end
 		return function(draft)
 			local saved = section(draft, "characters", id)
 			saved.inventory = saved.inventory or {}
 			for slot, gear_id in pairs(changes) do
 				saved.inventory[slot] = gear_id
+			end
+			if next(minted) then
+				draft.master_gear = draft.master_gear or {}
+				for uuid, master_id in pairs(minted) do
+					draft.master_gear[uuid] = master_id
+				end
 			end
 		end
 	end

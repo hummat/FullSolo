@@ -296,9 +296,12 @@ return function(ctx)
 					})
 				end
 			end
-			local mutate = not url and store.enabled and write(method, path, options.body)
+			local mutate, problem
+			if not url and store.enabled then
+				mutate, problem = write(method, path, options.body)
+			end
 			if not mutate then
-				return denied(method, path)
+				return denied(method, path, problem)
 			end
 			return save("REQUEST " .. method .. " " .. Router.display_path(path), mutate, { status = 200, body = {} })
 		end

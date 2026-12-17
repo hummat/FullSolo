@@ -173,9 +173,12 @@ return function(ctx)
 				end
 			end
 		elseif name:match("^gear_page_%x+$") then
-			if name == last_gear_page and (state.gear_added or state.created or state.penances or state.cosmetics) then
-				-- Created gear, penance rewards and bought cosmetics join purchased gear, as the record's pages served it
-				-- after creation.
+			if
+				name == last_gear_page
+				and (state.gear_added or state.created or state.penances or state.cosmetics or state.master_gear)
+			then
+				-- Created gear, penance rewards, bought cosmetics and always-owned items equipped by master id join
+				-- purchased gear, as the record's pages served it after creation.
 				local items, uuids = {}, {}
 				for uuid, item in pairs(state.gear_added or {}) do
 					items[uuid] = item
@@ -188,8 +191,10 @@ return function(ctx)
 				for uuid, item in pairs(penance_gear(data.master_items_download, state.penances)) do
 					items[uuid] = item
 				end
-				for uuid, master_id in pairs(state.cosmetics or {}) do
-					items[uuid] = cosmetic_item(data.master_items_download, master_id)
+				for _, map in ipairs({ state.cosmetics or {}, state.master_gear or {} }) do
+					for uuid, master_id in pairs(map) do
+						items[uuid] = cosmetic_item(data.master_items_download, master_id)
+					end
 				end
 				for uuid in pairs(items) do
 					uuids[#uuids + 1] = uuid

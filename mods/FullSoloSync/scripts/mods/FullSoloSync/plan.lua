@@ -94,7 +94,8 @@ local CHARACTER_FIELDS = {
 
 -- The state fields the plan reads, with the offline loader's rules (save.lua:92-94 through
 -- Router.validate_state: characters :2150-2202, created :1916-1953, weapon_skins and weapon_trinkets
--- :2034-2084, deleted :2084-2097). A slot that breaks them is damaged, as the offline game treats it.
+-- :2034-2084, deleted :2084-2097, master_gear router_state.lua). A slot that breaks them is damaged, as the
+-- offline game treats it.
 local function valid_state(state)
 	return (
 		state.characters == nil
@@ -111,6 +112,7 @@ local function valid_state(state)
 			return value == true
 		end))
 		and (state.weapon_skins == nil or check_map(state.weapon_skins, is_string))
+		and (state.master_gear == nil or check_map(state.master_gear, is_string))
 		and (
 			state.weapon_trinkets == nil
 			or check_map(state.weapon_trinkets, function(_, trinkets)
@@ -312,9 +314,9 @@ end
 
 -- Saved inventory slots the live account can equip, with the client's own checks
 -- (items.lua:1252-1267, 1301-1355) plus ownership as the gear service lists it (gear_service.lua:259-296).
--- The offline router denies masterId equips (router_writes.lua:27-50), so saved slots hold gear ids only;
--- one that is not in the live gear list exists only offline. A slot emptied offline stays as it is online:
--- the plan only equips.
+-- Saved slots hold gear ids; Plan.build has already put live gear in place of gear minted offline for an
+-- always-owned item (live_inventory). A gear id not in the live gear list exists only offline. A slot
+-- emptied offline stays as it is online: the plan only equips.
 local function plan_gear(entry, inventory, profile, live)
 	local loadout = type(profile.loadout_item_ids) == "table" and profile.loadout_item_ids or {}
 	local breed = profile.archetype.breed
@@ -546,6 +548,19 @@ local function owned_cosmetic(live, index, master, slot, owner)
 	return nil
 end
 
+-- The saved inventory with each slot holding gear minted offline for an always-owned item (save field
+-- master_gear, router_writes.lua master_equip) moved to the live gear of that master the operative holds.
+-- The online game equips by gear id only, so a master the live account holds no gear of stays offline-only.
+local function live_inventory(inventory, minted, live, index, owner)
+	local mapped = {}
+	for slot, gear_id in pairs(inventory) do
+		local master = minted[gear_id]
+		mapped[slot] = master and live.gear[gear_id] == nil and owned_cosmetic(live, index, master, slot, owner)
+			or gear_id
+	end
+	return mapped
+end
+
 local function add_cosmetic(entry, weapon, kind, attach_point, gear_id, master)
 	entry.cosmetics[#entry.cosmetics + 1] = {
 		kind = kind,
@@ -702,6 +717,8 @@ function Plan.build(state, live)
 	local characters = state.characters or {}
 	local created = state.created or {}
 	local deleted = state.deleted or {}
+	local minted = state.master_gear or {}
+	local index = next(minted) and gear_by_master(live.gear)
 	local entries, owners = {}, {}
 	for _, profile in ipairs(live.profiles) do
 		local id = profile.character_id
@@ -709,7 +726,8 @@ function Plan.build(state, live)
 			local entry = new_entry(id, profile.name)
 			local saved = characters[id] or {}
 			if saved.inventory then
-				plan_gear(entry, saved.inventory, profile, live)
+				local inventory = index and live_inventory(saved.inventory, minted, live, index, id) or saved.inventory
+				plan_gear(entry, inventory, profile, live)
 			end
 			if saved.vocation then
 				plan_talents(entry, saved.vocation, profile, live)

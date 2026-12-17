@@ -124,6 +124,10 @@ return function(ctx)
 		if cosmetics and cosmetics[uuid] then
 			return cosmetic_item(data.master_items_download, cosmetics[uuid])
 		end
+		local minted = store.state.master_gear
+		if minted and minted[uuid] then
+			return cosmetic_item(data.master_items_download, minted[uuid])
+		end
 		return store.state.penances and penance_gear(data.master_items_download, store.state.penances)[uuid]
 	end
 	-- FullSolo's creation template: the server-filled cosmetics of the first captured operative without a

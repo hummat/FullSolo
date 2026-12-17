@@ -343,6 +343,9 @@ describe("offline router", function()
 						or path:match("/import$") and dofile(
 							"mods/FullSoloOffline/scripts/mods/FullSoloOffline/import.lua"
 						)
+						or path:match("/round_summary$") and dofile(
+							"mods/FullSoloOffline/scripts/mods/FullSoloOffline/round_summary.lua"
+						)
 						or Router
 				end,
 			},

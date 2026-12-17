@@ -14,8 +14,10 @@ You need:
 - [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8), with mods switched on
 - [Solo Play](https://www.nexusmods.com/warhammer40kdarktide/mods/176)
 - on Linux, [Python](https://www.python.org/downloads/) 3.11 or newer (the Windows download brings its own)
+- [BetterBots](https://www.nexusmods.com/warhammer40kdarktide/mods/745), strongly recommended, so the bots use their abilities
+- [Tertium 5](https://www.nexusmods.com/warhammer40kdarktide/mods/183) (26.10.12 or newer), recommended, for a fourth bot or your own operatives as bots
 
-Download the [latest release](https://github.com/hummat/FullSolo/releases/latest): `FullSolo-vX.Y.Z-windows.zip` on Windows, the source code archive on Linux. Unpack it somewhere permanent, such as your Documents folder, and keep that folder, since it holds your offline data. Unpack later releases into the same folder.
+Download `FullSolo-vX.Y.Z-windows.zip` from the [latest release](https://github.com/hummat/FullSolo/releases/latest) or from [Nexus](https://www.nexusmods.com/warhammer40kdarktide/mods/1835). The zip also works on Linux, as does the release's source code archive. Unpack it somewhere permanent, such as your Documents folder, and keep that folder, since it holds your offline data. Unpack later releases into the same folder.
 
 1. Run `Play online.bat`. On Linux, run `python3 tools/fullsolo.py online` in a terminal in the FullSolo folder.
 2. Start Darktide from Steam. Once the operative selection has loaded, wait a few seconds and quit through the game's menu. FullSolo has now recorded your account.

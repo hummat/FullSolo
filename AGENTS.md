@@ -38,6 +38,8 @@ The probe and adapter mods are Lua; the tests and tools around them are Lua and 
 
 Mock only engine members verified in the decompiled source or a runtime dump. Bug fixes in maintained code need a regression that fails before the fix and passes afterward. Account isolation and destructive operations require boundary tests even during early development.
 
+Aim for source and test files under 1,000 lines. Split a file that approaches 2,000 lines, unless every split would be brittle, painful or arbitrary. Between the two, split only where a clean seam exists, such as a feature, a data table or a group of specs with their own fixtures. LuaJIT caps a function at 200 locals and 60 upvalues, and a file's top level counts as one function; a large module can hit these limits first.
+
 Tests alone cannot establish offline support. Follow `docs/validation.md`: cold launch, scoped connectivity evidence, mission completion and local-state inspection. Record failures and missing prerequisites. Do not treat hot reload, online startup followed by disconnection, or a successful tool launch as offline cold-boot proof.
 
 ## Writing for readers

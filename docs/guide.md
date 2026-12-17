@@ -111,6 +111,8 @@ The log is in `%APPDATA%\Fatshark\Darktide\console_logs` on Windows. On Linux it
 
 ## Is this allowed?
 
-Fatshark's [modding policy](https://forums.fatsharkgames.com/t/darktide-modding-policy/75407) allows mods that leave other players, the servers and paid content alone, and FullSolo does. Darktide's [EULA](https://store.steampowered.com/eula/1361210_eula_0) also forbids programs that "intercept, emulate, or redirect" the game's communication with Fatshark's services, which FullSolo does for your own game. Fatshark hasn't commented on FullSolo, so use it at your own risk.
+Fatshark's [modding policy](https://forums.fatsharkgames.com/t/darktide-modding-policy/75407) allows mods that leave other players, the servers and paid content alone, and FullSolo does. Darktide's [EULA](https://store.steampowered.com/eula/1361210_eula_0) also forbids programs that "intercept, emulate, or redirect" the game's communication with Fatshark's services, which FullSolo does for your own game. If you break the EULA, its section 21 lets Fatshark suspend or end your access to Darktide and everything you bought in it.
+
+We think it unlikely that Fatshark will do this. Offline, the game doesn't contact Fatshark's servers. Only its crash reporter still uploads crash reports, which carry your Steam ID and mark the game as modded, as they do for every player with mods; [blocking the game's network](#blocking-the-games-network) stops those too. Online, FullSolo's recording only reads what the game fetches anyway, and the build sync sends the game's own requests for items you own. The modding policy threatens bans only for mods that affect other players, the servers or paid content. Fatshark hasn't commented on FullSolo, though, so use it at your own risk.
 
 FullSolo needs your own copy of the game and your own account. It unlocks no premium content, and the download contains no game files or account data.

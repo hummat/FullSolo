@@ -3,13 +3,14 @@
 #
 #   tools/fullsolo-run.sh capture [--label L]
 #   tools/fullsolo-run.sh offline [--label L] [--stop-at main_menu|mission|hub|hub_mission] [--duration S]
-#                                 [--mission-end quit|complete|run_through|opening] [--after-end quit|main_menu|hub]
+#                                 [--mission-end quit|complete|run_through|opening|lose] [--after-end quit|main_menu|hub]
 #                                 [--select-archetype ARCHETYPE[:K]] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
 #                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--board-circumstance]
 #                                 [--board-page PAGE] [--board-category common|maelstrom] [--board-campaign CAMPAIGN] [--board-map MAP]
-#                                 [--havoc-mission] [--horde-mission] [--horde-first-wave] [--expedition-mission] [--havoc-reward] [--exchange-offers]
+#                                 [--havoc-mission] [--horde-mission] [--horde-first-wave] [--horde-waves N] [--expedition-mission]
+#                                 [--expedition-loot] [--havoc-reward] [--exchange-offers]
 #                                 [--import-choices import,keep,... --import-capture PATH --save EVIDENCE_DIR]
 #                                 [--soloplay-mode normal|expedition] [--kill-enemies] [--side-pickups]
 #                                 [--invulnerable] [--timeout S] [--save fresh|EVIDENCE_DIR] [--user-mods] [--allow-lan]
@@ -278,7 +279,7 @@ user_load_order() {
 blocked_run() {
 	local mode=$1 label=$1 save=fresh args=() pre on_start user_mods=0 mods extra
 	local import_choices='' import_capture='' stop_at='' mods_path probe_to_park=()
-	local board_map='' board_campaign='' horde_first_wave=0 horde_mission=0 mission_end=quit
+	local board_map='' board_campaign='' horde_first_wave=0 horde_waves='' horde_mission=0 mission_end=quit
 	local block_action=block
 	shift
 	while (($#)); do
@@ -292,11 +293,12 @@ blocked_run() {
 				;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-archetype | --buy-offer | \
 				--buy-kind | --create-operative | --missions | --craft | --contract-reroll | --soloplay-mode | --board-page | \
-				--board-category | --board-campaign | --board-map | --import-choices)
+				--board-category | --board-campaign | --board-map | --import-choices | --horde-waves)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")
 				case $1 in
 					--stop-at) stop_at=$2 ;;
+					--horde-waves) horde_waves=$2 ;;
 					--mission-end) mission_end=$2 ;;
 					--board-campaign) board_campaign=$2 ;;
 					--board-map) board_map=$2 ;;
@@ -306,7 +308,8 @@ blocked_run() {
 				;;
 			--invulnerable | --equip-bought | --buy-blessing | --talents | --claim-penances | --contracts | --buy-cosmetic | \
 				--board-mission | --board-circumstance | --havoc-mission | --kill-enemies | --side-pickups | \
-				--horde-mission | --horde-first-wave | --expedition-mission | --havoc-reward | --exchange-offers)
+				--horde-mission | --horde-first-wave | --expedition-mission | --expedition-loot | --havoc-reward | \
+				--exchange-offers)
 				[[ $mode == offline ]] || usage
 				args+=("$1")
 				case $1 in
@@ -333,6 +336,10 @@ blocked_run() {
 	if ((horde_first_wave)); then
 		[[ $horde_mission == 1 && $mission_end == quit ]] ||
 			die "--horde-first-wave needs --horde-mission and --mission-end quit"
+	fi
+	if [[ -n $horde_waves ]]; then
+		[[ $horde_waves =~ ^[1-9][0-9]*$ && $horde_mission == 1 && $mission_end == quit && $horde_first_wave == 0 ]] ||
+			die "--horde-waves takes a wave count and needs --horde-mission and --mission-end quit, without --horde-first-wave"
 	fi
 	if [[ -n $import_choices || -n $import_capture ]]; then
 		[[ -n $import_choices && -n $import_capture && $save != fresh ]] ||

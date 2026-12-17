@@ -244,9 +244,11 @@ want='FullSoloOffline,FullSoloProbe,autopilot,SoloPlay,Tertium4Or5,BetterBots,La
 [[ $(sed -n 2p "$tmp/args" 2>/dev/null) == "$want" ]] ||
 	fail "offline --user-mods loaded '$(sed -n 2p "$tmp/args" 2>/dev/null)', not '$want'"
 # The hub terminal starts and hub checks reach the runner as given; the usage names them.
-run_offline 0 offline-flags --horde-mission --expedition-mission --havoc-reward --board-campaign spillway \
-	--exchange-offers || fail "offline with the hub terminal flags failed: $(tail -n 3 "$tmp/run.out")"
-for flag in --horde-mission --expedition-mission --havoc-reward --board-campaign spillway --exchange-offers; do
+run_offline 0 offline-flags --horde-mission --expedition-mission --expedition-loot --havoc-reward \
+	--board-campaign spillway --exchange-offers ||
+	fail "offline with the hub terminal flags failed: $(tail -n 3 "$tmp/run.out")"
+for flag in --horde-mission --expedition-mission --expedition-loot --havoc-reward --board-campaign spillway \
+	--exchange-offers; do
 	grep -qx -- "$flag" "$tmp/args" || fail "offline did not pass $flag to the runner"
 done
 [[ $(grep -A1 -x -- --board-campaign "$tmp/args" | tail -n 1) == spillway ]] ||
@@ -254,7 +256,7 @@ done
 run_mode play 0 play-horde --horde-mission && fail "play accepted --horde-mission"
 run_offline 0 bogus --bogus && fail "offline accepted an unknown option"
 for flag in --horde-mission --expedition-mission --havoc-reward --board-campaign --exchange-offers \
-	--board-map --horde-first-wave --import-choices; do
+	--board-map --horde-first-wave --horde-waves --expedition-loot --import-choices; do
 	grep -q -- "\[$flag" "$tmp/run.out" || fail "the usage does not name $flag"
 done
 
@@ -270,6 +272,13 @@ grep -qx -- --horde-first-wave "$tmp/args" || fail "first-wave Mortis run did no
 run_offline 0 wrong-end --horde-mission --mission-end complete --horde-first-wave &&
 	fail "--horde-first-wave with combat completion was not refused"
 [[ ! -e $tmp/seen ]] || fail "incompatible --horde-first-wave launched"
+run_offline 0 waves --stop-at hub_mission --horde-mission --horde-waves 3 || fail "three-wave Mortis run was refused"
+[[ $(grep -A1 -x -- --horde-waves "$tmp/args" | tail -n 1) == 3 ]] || fail "three-wave Mortis run did not forward its count"
+for bad in "--horde-waves 0 --horde-mission" "--horde-waves 3" "--horde-waves 3 --horde-mission --horde-first-wave"; do
+	# shellcheck disable=SC2086 # each case is a word list on purpose
+	run_offline 0 bad-waves $bad && fail "--horde-waves accepted: $bad"
+	[[ ! -e $tmp/seen ]] || fail "invalid --horde-waves launched: $bad"
+done
 
 # A player's save and offline data leave the run's way and come back unchanged, also after a
 # failing runner; the run's FullSoloOffline and probe capture do not stay behind.

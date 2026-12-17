@@ -8,7 +8,7 @@ This guide covers what you may want beyond the [README](../README.md). Commands 
 
 As of FullSolo 1.0, offline you get:
 
-- missions from Solo Play and from the Mourningstar's mission board, including Maelstrom missions at Heresy and Auric, that pay experience, credits, materials and sometimes a weapon
+- missions from Solo Play and from the Mourningstar's mission board, picked or by Quick Play, including Maelstrom missions at Heresy and Auric, that pay experience, credits, materials and sometimes a weapon
 - levels up to 30 and weapon mastery
 - threat levels: a win at an operative's current threat level or above unlocks the next one (Solo Play's own menu offers every difficulty regardless)
 - the Battle for Tertium campaign, which a new operative starts at its first mission, with the Mourningstar's facilities opening as you win its story missions; you can skip the campaign when the Mourningstar first asks

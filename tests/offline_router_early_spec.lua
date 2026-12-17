@@ -38,6 +38,7 @@ describe("offline router", function()
 	local play_presses
 	local main_menu_view_class
 	local terminal_views
+	local board_logic_class
 	local exit_to_main_menu_state
 	local completed
 	local game_mode_class
@@ -164,6 +165,25 @@ describe("offline router", function()
 		package.loaded["scripts/ui/views/mission_board_view/mission_board_view"] = terminal_views.board
 		package.loaded["scripts/ui/views/horde_play_view/horde_play_view"] = terminal_views.horde
 		package.loaded["scripts/ui/views/expedition_view/expedition_view"] = terminal_views.expedition
+		-- The board's quickplay and its page (mission_board_view_logic.lua:220-222,515-541,690-705): the
+		-- original sends a QPCode to online matchmaking, an entry starts through start_mission_matchmaking.
+		board_logic_class = {
+			start_quickplay_matchmaking = original_transport,
+			_get_quickplay_categories = function(_, categories)
+				return categories or { "common", "event" }
+			end,
+			get_current_page = function(self)
+				return self.page
+			end,
+			get_filtered_missions = function(self)
+				return self.filtered
+			end,
+			start_mission_matchmaking = function(self, _, id)
+				self.started = id
+				return true
+			end,
+		}
+		package.loaded["scripts/ui/views/mission_board_view/mission_board_view_logic"] = board_logic_class
 		-- game_states/game/state_exit_to_main_menu.lua: the state a left session's timeout returns.
 		exit_to_main_menu_state = {}
 		package.loaded["scripts/game_states/game/state_exit_to_main_menu"] = exit_to_main_menu_state
@@ -674,6 +694,47 @@ describe("offline router", function()
 		assert.is_true(play_presses == presses + 1, "the main menu did not press Play for the Mourningstar")
 		Managers.mechanism = nil -- luacheck: ignore 122
 		assert.is_true(original_calls == 0, "early hooks called original transport")
+	end)
+
+	-- In the local hub, quickplay starts a random mission of the open board page whose category it asks for;
+	-- with none there it starts nothing and says so.
+	it("starts quickplay as a random mission of the board page", function()
+		local function board(filtered)
+			return setmetatable(
+				{ page = { qp = { challenge = 2, resistance = 2 } }, filtered = filtered },
+				{ __index = board_logic_class }
+			)
+		end
+		local picked = {}
+		for seed = 1, 20 do
+			_G.Application = {
+				guid = function()
+					return "seed-" .. seed
+				end,
+			}
+			local logic =
+				board({ a = { category = "common" }, b = { category = "story" }, c = { category = "maelstrom" } })
+			assert.is_true(
+				board_logic_class.start_quickplay_matchmaking(logic, {}, { "common", "story" }) == true,
+				"quickplay did not start a mission of the page"
+			)
+			picked[logic.started] = true
+		end
+		assert.is_true(
+			picked.a and picked.b and not picked.c,
+			"quickplay picked a Maelstrom mission or always the same one"
+		)
+		local empty = board({ c = { category = "maelstrom" } })
+		assert.is_true(
+			board_logic_class.start_quickplay_matchmaking(empty, {}, { "common", "story" }) == false
+				and empty.started == nil
+				and has_log(
+					"[FullSoloOffline] NOTICE FullSolo found no mission for quickplay on this page of the board"
+				),
+			"quickplay without a mission on the page started one or told the player nothing"
+		)
+		_G.Application = nil
+		assert.is_true(original_calls == 0, "quickplay called online matchmaking")
 	end)
 
 	-- A refused local save (binding mismatch, both slots damaged) stops startup like a damaged dataset.

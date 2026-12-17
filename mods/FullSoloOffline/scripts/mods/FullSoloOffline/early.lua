@@ -700,9 +700,10 @@ local MissionBoardService = require("scripts/managers/data_service/services/miss
 MissionBoardService.start_mission = function(_, _, mission_id)
 	local entry = type(mission_id) == "string" and missions.entry(mission_id)
 	if not entry then
-		-- Quickplay sends a QPCode instead of an id (mission_board_view_logic.lua:523-541).
+		-- An entry of an older board, or a QPCode (mission_board_view_logic.lua:523-541) that the board's
+		-- quickplay sends unless start_quickplay_locally below has turned it into an entry.
 		log("BOARD start refused (not on the local board) state=" .. select(1, caller_state()))
-		notify("FullSolo starts only missions picked on its mission board; quickplay is unavailable offline")
+		notify("FullSolo starts only missions on its mission board")
 		return
 	end
 	log(
@@ -781,6 +782,48 @@ local function skip_private_start_check()
 		self._current_match_visibility = visibility
 	end
 	log("HOOK mission board, Psykhanium and expedition terminal start checks installed (Private alone allowed)")
+end
+-- The board's quickplay (mission_board_view.lua:1871-1879 -> mission_board_view_logic.lua:523-541) sends the
+-- party's matchmaking a QPCode with the page's challenge and resistance and the categories common and story,
+-- and the server picks the mission by a rule that is unknown. FullSolo's rule: a random mission among those
+-- the open page shows (get_filtered_missions, mission_board_view_logic.lua:220-222,378-509: the page's
+-- danger, the operative's unlocks and its next story missions) whose category the code lists, started as
+-- if picked. The records held a quickplay bonus on GET /mission-board/rewards in 2 of 23 answers; FullSolo
+-- pays none, as for picked missions. Installed with the views at the Mourningstar's start.
+local quickplay_installed = false
+local function start_quickplay_locally()
+	if quickplay_installed then
+		return
+	end
+	quickplay_installed = true
+	local MissionBoardViewLogic = require("scripts/ui/views/mission_board_view/mission_board_view_logic")
+	MissionBoardViewLogic.start_quickplay_matchmaking = function(self, party_manager, categories)
+		local page = self:get_current_page()
+		if not (page and page.qp) then
+			return false
+		end
+		local listed = {}
+		for _, category in ipairs(self:_get_quickplay_categories(categories)) do
+			listed[category] = true
+		end
+		local ids = {}
+		for id, mission in pairs(self:get_filtered_missions()) do
+			if listed[mission.category] then
+				ids[#ids + 1] = id
+			end
+		end
+		if #ids == 0 then
+			log("BOARD quickplay refused (no mission on the page) state=" .. select(1, caller_state()))
+			notify("FullSolo found no mission for quickplay on this page of the board")
+			return false
+		end
+		-- pairs has no stable order; sorted, the pick depends only on the seed.
+		table.sort(ids)
+		local id = ids[Stores.generator("quickplay|" .. Application.guid()).integer(1, #ids)]
+		log("BOARD quickplay picked one of " .. #ids .. " missions on the page")
+		return self:start_mission_matchmaking(party_manager, id)
+	end
+	log("HOOK MissionBoardViewLogic.start_quickplay_matchmaking installed (a random mission of the board page)")
 end
 -- Havoc (issue #12): the play view activates the order, then hands the mission id to the party's
 -- matchmaking (havoc_play_view.lua:495-523 -> party_immaterium_manager.lua:1275-1293), which ignores the
@@ -1099,6 +1142,7 @@ SessionManager.find_available_session = function(self)
 	end
 	log("HUB starting the Mourningstar locally state=" .. select(1, caller_state()))
 	skip_private_start_check()
+	start_quickplay_locally()
 	return_to_hub = false
 	local_hub_pending = true
 	self:boot_singleplayer_session()

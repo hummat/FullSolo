@@ -1,5 +1,9 @@
 # FullSolo
 
+[![CI](https://github.com/hummat/FullSolo/actions/workflows/ci.yml/badge.svg)](https://github.com/hummat/FullSolo/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Nexus Mods](https://img.shields.io/badge/Nexus-FullSolo-orange)](https://www.nexusmods.com/warhammer40kdarktide/mods/1835)
+
 [Solo Play](https://www.nexusmods.com/warhammer40kdarktide/mods/176) lets you play any [Darktide](https://store.steampowered.com/app/1361210/) mission alone with bots, but those missions pay nothing. FullSolo makes them pay experience, credits, materials and loot. Your operatives level up to 30, and you spend what they earn at the Mourningstar's vendors, much as Vermintide 2 let you progress in solo play.
 
 FullSolo keeps this progress in a local save on your PC and never sends it to your [Fatshark](https://www.fatsharkgames.com/) account, which keeps its own. Since FullSolo answers the game's server requests itself, Darktide also stays playable while Fatshark's servers are down, and after they shut down for good.

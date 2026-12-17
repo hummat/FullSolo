@@ -8,7 +8,7 @@ import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import SplitResult, parse_qs, urlsplit
+from urllib.parse import SplitResult, parse_qs, parse_qsl, urlsplit
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCAL = REPOSITORY / "local"
@@ -215,6 +215,34 @@ def overlay_progression(aggregate: dict, by_owner: dict, account: str) -> None:
             entries[index] = newer["value"]
 
 
+def gear_chain(pages: dict[str, dict], files: dict, account: str) -> list[str]:
+    # Gear.fetch starts at limit=500 and follows HAL links (gear.lua:10-28,42-52).
+    def key(request: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        url = urlsplit(request)
+        return url.path.lower(), tuple(sorted(parse_qsl(url.query, keep_blank_values=True)))
+
+    requests = {key(files[name]["request_path"]): name for name in pages}
+    route = f"/v2/data/{account}/account/gear"
+    target = route, (("limit", "500"),)
+    seen = set()
+    chain = []
+    while True:
+        name = requests.get(target)
+        if target[0] != route or name is None or name in seen:
+            raise ValueError("the capture lacks a complete account gear listing")
+        chain.append(name)
+        seen.add(name)
+        links = pages[name].get("_links")
+        if not isinstance(links, dict):
+            raise ValueError("the capture lacks gear pagination links")
+        if "next" not in links:
+            return chain
+        following = links["next"]
+        if not isinstance(following, dict) or not isinstance(following.get("href"), str):
+            raise ValueError("the capture has an invalid next gear page")
+        target = key(following["href"])
+
+
 def redacted_paths(value: object, entry: str, path: str = "") -> list[str]:
     """Return JSON pointers while refusing credential-like string values."""
     if isinstance(value, str):
@@ -295,6 +323,12 @@ def extract(capture: Path, out: Path) -> None:
     )
     if "progression" in selected:
         overlay_progression(selected["progression"], by_owner, account)
+    # A recording that listed the gear twice keeps the first listing's later pages under their own
+    # cursors. Only the newest listing's chain stays, so the router finds its one last page.
+    pages = {entry: source["value"] for entry, source in selected.items() if entry.startswith("gear_page_")}
+    if pages:
+        for entry in pages.keys() - set(gear_chain(pages, selected, account)):
+            del selected[entry]
     status = selected.get("version_status")
     game_version = parse_qs(urlsplit(status["request_path"]).query).get("gameVersion", [None])[0] if status else None
     profile = selected.get("local_player_profile")

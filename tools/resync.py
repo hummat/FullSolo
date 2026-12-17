@@ -20,9 +20,9 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
-from extract_local_data import LOCAL, REPOSITORY, UUID, extract, local_path, redacted_paths
+from extract_local_data import LOCAL, REPOSITORY, UUID, extract, gear_chain, local_path, redacted_paths
 
 # Entries the server owns and a newer capture replaces: store rotations, the item catalogue, crafting
 # costs and settings, game and session settings, game version status, currencies, campaigns, Havoc
@@ -266,34 +266,6 @@ def gear_pages(dataset: Path, files: dict) -> dict[str, dict]:
 
 def gear_items(page: dict) -> list[dict]:
     return list_field(page.get("_embedded", {}), "items")
-
-
-def gear_chain(pages: dict[str, dict], files: dict, account: str) -> list[str]:
-    # Gear.fetch starts at limit=500 and follows HAL links (gear.lua:10-28,42-52).
-    def key(request: str) -> tuple[str, tuple[tuple[str, str], ...]]:
-        url = urlsplit(request)
-        return url.path.lower(), tuple(sorted(parse_qsl(url.query, keep_blank_values=True)))
-
-    requests = {key(files[name]["request_path"]): name for name in pages}
-    route = f"/v2/data/{account}/account/gear"
-    target = route, (("limit", "500"),)
-    seen = set()
-    chain = []
-    while True:
-        name = requests.get(target)
-        if target[0] != route or name is None or name in seen:
-            raise ValueError("the capture lacks a complete account gear listing")
-        chain.append(name)
-        seen.add(name)
-        links = pages[name].get("_links")
-        if not isinstance(links, dict):
-            raise ValueError("the capture lacks gear pagination links")
-        if "next" not in links:
-            return chain
-        following = links["next"]
-        if not isinstance(following, dict) or not isinstance(following.get("href"), str):
-            raise ValueError("the capture has an invalid next gear page")
-        target = key(following["href"])
 
 
 def equipped(character: dict) -> set[str]:

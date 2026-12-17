@@ -134,6 +134,32 @@ class ExtractorBoundary(unittest.TestCase):
         self.assertEqual(set(files), {"characters.json"})
         self.assertEqual(json.loads((folder / "characters.json").read_text()), roster)
 
+    def test_keeps_only_the_newest_gear_listing(self):
+        first = f"/v2/data/{ACCOUNT}/account/gear?limit=500"
+
+        def page(seq: int, cursor: str, items: list[str], following: str | None) -> str:
+            links = {"next": {"href": f"{first}&last={following}"}} if following else {}
+            path = f"{first}&last={cursor}" if cursor else first
+            body = {"_embedded": {"items": [{"uuid": uuid} for uuid in items]}, "_links": links}
+            return http_record(seq, path, body)
+
+        def name(cursor: str) -> str:
+            path = f"{first}&last={cursor}" if cursor else first
+            return "gear_page_" + hashlib.sha256(path.encode()).hexdigest()[:12] + ".json"
+
+        folder, files = self.extract_records(
+            page(1, "", ["old-1"], "old"),
+            page(2, "old", ["old-2"], None),
+            page(3, "", ["new-1"], "new"),
+            page(4, "new", ["new-2"], None),
+        )
+        self.assertEqual(set(files), {name(""), name("new")}, "the first listing's stale last page stayed")
+        last = json.loads((folder / name("new")).read_text())
+        self.assertEqual(last["_embedded"]["items"], [{"uuid": "new-2"}])
+
+        with self.assertRaisesRegex(ValueError, "complete account gear listing"):
+            self.extract_records(page(5, "", ["new-1"], "lost"))
+
     def test_overlays_only_progression_replies_newer_than_the_aggregate(self):
         prefix = f"/data/{ACCOUNT}/progression"
         first = {"id": FIRST, "type": "character", "currentXp": 35, "currentLevel": 3}

@@ -24,8 +24,8 @@ globals = { "CLASSES" }
 -- busted's globals in the specs.
 files["tests/**"] = { std = "+busted" }
 
--- The router test replaces cjson.decode with a fake.
-files["tests/offline_router_spec.lua"] = {
+-- The early.lua test replaces cjson.decode with a fake.
+files["tests/offline_router_early_spec.lua"] = {
 	std = "+busted",
 	globals = { "cjson" },
 }

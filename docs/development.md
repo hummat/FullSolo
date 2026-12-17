@@ -27,7 +27,7 @@ The sibling checkout layout is `~/git/FullSolo` next to `~/git/Darktide-Source-C
 
 The Nexus Mods upload is manual. Upload the Windows zip from the GitHub release as the main file and add the version as `X.Y.Z` without the `v`, with one short change per changelog row. The summary (at most 350 characters) describes the mod as a whole and stays the same between releases; the file description (at most 255 characters) says what this release brings, since install steps live in the README. The page description is [`nexus-description.bbcode`](nexus-description.bbcode); update it when a release changes what works or the known limits, and commit it before pasting.
 
-**Nexus quarantines the Windows zip on upload.** Its `python.exe`, the Python DLLs and the `.bat` launchers fail Nexus's automatic checks, which hold the file for a moderator (1.1.0, 2026-12-17). Email support@nexusmods.com with the mod page, the GitHub source and the build command (`make package-windows`), and leave the quarantined file in place until they have reviewed it.
+**Nexus quarantined the first 1.1.0 upload.** That zip held the embeddable Python's standard library as `python/python313.zip`, and Nexus quarantines uploads that contain another archive. The rebuilt zip with `python/Lib` passed Nexus's automatic checks on 2026-12-17, `python.exe`, the Python DLLs and the `.bat` launchers included.
 
 ## Policy and distribution
 

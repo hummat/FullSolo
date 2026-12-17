@@ -210,6 +210,8 @@ If you press Ctrl-C while `offline` or `play` waits for the slice to empty, the 
 
 **Without `--duration` the player stands at the mission start for ten minutes.** The autopilot plan's `duration_s` defaults to 600, and every `--mission-end` waits for it before it acts, so pass `--duration 30` (runs 32d and 32e).
 
+**Another session's GPU job can start right after the capacity check.** On the tower (2026-12-17), a digital-minis job took 8.7 of 12 GB of VRAM and all of the GPU half a minute after the check, while the game was loading, which ended run bots-horde1. Those jobs take `flock /tmp/minigen-gpu.lock`. Hold the lock for the whole run: start `flock /tmp/minigen-gpu.lock -c 'sleep 1800' &`, which waits for the current job to end, confirm that `nvidia-smi --query-compute-apps=pid,process_name --format=csv` lists no python or blender process, launch, and kill the sleep when the game has exited.
+
 **A console log that stops growing during a mission does not mean the game hung.** The game writes the log in buffered chunks, so in a quiet stretch it lags minutes behind and can end in a half-written line (runs 32d and 32e). Check the game's CPU use or take a screenshot before killing it.
 
 ### Adapter run (run 6)

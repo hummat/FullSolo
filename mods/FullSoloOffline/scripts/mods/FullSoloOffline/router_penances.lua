@@ -255,3 +255,5 @@ lib.penance_xp = penance_xp
 lib.stat_value = stat_value
 lib.penance_problem = penance_problem
 lib.penance_gear = penance_gear
+
+return lib

@@ -360,6 +360,17 @@ return function(assert)
 	local function reward(target, challenge)
 		return target.mission_complete({}, "won", challenge, { plasteel = 0, diamantine = 0 })
 	end
+	-- No log line so far names the captured account or one of its operatives.
+	local function ids_unlogged()
+		for _, line in ipairs(logs) do
+			assert.is_true(
+				not line:find(account_id, 1, true)
+					and not line:find(character_id, 1, true)
+					and not line:find(other_id, 1, true),
+				"identity leaked into log"
+			)
+		end
+	end
 	return {
 		Router = Router,
 		Creation = Creation,
@@ -399,5 +410,6 @@ return function(assert)
 		progression_entry = progression_entry,
 		leveled = leveled,
 		reward = reward,
+		ids_unlogged = ids_unlogged,
 	}
 end

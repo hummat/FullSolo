@@ -511,35 +511,37 @@ local DIRECTORY = "FullSoloOffline/scripts/mods/FullSoloOffline/"
 -- What the parts share: each part's helpers that another part reads, added as the part loads.
 local lib = { Router = Router, UUID = UUID, V4 = V4, copy = copy }
 -- DML's Mods.file.dofile (binaries/mod_loader:80-102,104-176,198-201) runs mods/<path>.lua with `lib` as its
--- `...` and returns false when the file is missing or raises; a missing part fails the router's own load.
-local function part(name)
+-- `...`, returns false when the file is missing or raises, and nil when its chunk returns nothing. A part
+-- that does not return its kind (`lib` for a helper part, a function for a route part or the builder) fails
+-- the router's own load, so no router is built without its dispatcher or any other part.
+local function part(name, kind)
 	local loaded = Mods.file.dofile(DIRECTORY .. name, lib)
-	if loaded == false then
+	if type(loaded) ~= kind then
 		error("FullSoloOffline router part " .. name .. " failed to load")
 	end
 	return loaded
 end
-part("router_progress")
-part("router_offers")
-part("router_story")
-local register_contracts = part("router_contracts")
-part("router_penances")
-local register_expedition = part("router_expedition")
-part("router_state")
+part("router_progress", "table")
+part("router_offers", "table")
+part("router_story", "table")
+local register_contracts = part("router_contracts", "function")
+part("router_penances", "table")
+local register_expedition = part("router_expedition", "function")
+part("router_state", "table")
 local registers = {
-	part("router_core"),
-	part("router_reads"),
-	part("router_writes"),
-	part("router_purchases"),
+	part("router_core", "function"),
+	part("router_reads", "function"),
+	part("router_writes", "function"),
+	part("router_purchases", "function"),
 	register_contracts,
-	part("router_crafting"),
-	part("router_claims"),
-	part("router_operatives"),
-	part("router_havoc"),
+	part("router_crafting", "function"),
+	part("router_claims", "function"),
+	part("router_operatives", "function"),
+	part("router_havoc", "function"),
 	register_expedition,
-	part("router_dispatch"),
+	part("router_dispatch", "function"),
 }
-local build = part("router_api")
+local build = part("router_api", "function")
 
 -- store: the save.lua contract (enabled, state, commit). A disabled store denies every write except
 -- the in-memory selection. creation: creation.lua's object, or nil to deny operative creation.

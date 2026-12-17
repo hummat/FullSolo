@@ -785,3 +785,5 @@ local function section(state, name, id)
 end
 
 lib.section = section
+
+return lib

@@ -350,3 +350,5 @@ lib.CRAFTED = CRAFTED
 lib.valid_list = valid_list
 lib.only_fields = only_fields
 lib.valid_height = valid_height
+
+return lib

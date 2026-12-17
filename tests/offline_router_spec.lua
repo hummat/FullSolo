@@ -1080,4 +1080,71 @@ describe("offline router", function()
 			"validation did not collect all damaged fields in one pass"
 		)
 	end)
+
+	-- Every part must return its kind through DML's Mods.file.dofile (tests/dml.lua): nil (a chunk returning
+	-- nothing) or the wrong kind fails router.lua's own load, so no router serves without its dispatcher.
+	it("fails the router's load when a part returns nothing or the wrong kind", function()
+		local mods = _G.Mods
+		finally(function()
+			_G.Mods = mods
+		end)
+		local directory = "FullSoloOffline/scripts/mods/FullSoloOffline/"
+		local parts = {
+			"router_progress",
+			"router_offers",
+			"router_story",
+			"router_contracts",
+			"router_penances",
+			"router_expedition",
+			"router_state",
+			"router_core",
+			"router_reads",
+			"router_writes",
+			"router_purchases",
+			"router_crafting",
+			"router_claims",
+			"router_operatives",
+			"router_havoc",
+			"router_dispatch",
+			"router_api",
+		}
+		local answers = {
+			function() end,
+			function(loaded)
+				return type(loaded) == "function" and {} or function() end
+			end,
+		}
+		for _, broken in ipairs(parts) do
+			for _, answer in ipairs(answers) do
+				_G.Mods = {
+					file = {
+						dofile = function(path, args)
+							local loaded = mods.file.dofile(path, args)
+							if path == directory .. broken then
+								return answer(loaded)
+							end
+							return loaded
+						end,
+					},
+				}
+				local ok, problem = pcall(dofile, "mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
+				assert.is_true(
+					not ok
+						and tostring(problem):find(
+								"FullSoloOffline router part " .. broken .. " failed to load",
+								1,
+								true
+							)
+							~= nil,
+					"router loaded without part " .. broken
+				)
+			end
+		end
+	end)
+
+	-- The base routes above never reached the original transport or logged the account's ids.
+	it("never calls the original transport or logs account ids", function()
+		assert.is_true(original_calls == 0, "original transport called")
+		fixture.ids_unlogged()
+	end)
 end)

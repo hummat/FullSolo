@@ -381,3 +381,5 @@ lib.trinket_slots = trinket_slots
 lib.trinket_slot_of = trinket_slot_of
 lib.live_trinket_path = live_trinket_path
 lib.dress_weapon = dress_weapon
+
+return lib

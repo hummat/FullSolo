@@ -954,5 +954,6 @@ describe("offline router", function()
 				assert.is_true(not line:find(id, 1, true), "created id leaked into log")
 			end
 		end
+		fixture.ids_unlogged()
 	end)
 end)

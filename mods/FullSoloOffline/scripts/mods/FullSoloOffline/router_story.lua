@@ -415,3 +415,5 @@ lib.threat_valid = threat_valid
 lib.threat_log = threat_log
 lib.legal_acceptance = legal_acceptance
 lib.core_flags = core_flags
+
+return lib

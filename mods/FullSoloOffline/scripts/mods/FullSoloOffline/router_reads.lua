@@ -389,11 +389,16 @@ return function(ctx)
 	-- capture holds each store once. That the server serves the same public offers to every operative is
 	-- FullSolo's assumption. The body is served as captured: capture 14 lists cosmetics its gear already
 	-- holds as active too, and the client marks them owned from the gear list (cosmetics_vendor_view.lua:
-	-- 697-743; vendor_view_base.lua:580-631).
+	-- 697-743; vendor_view_base.lua:580-631). The client asks for the cryptic and dauntless stores with
+	-- personal=true and for the others without (store.lua:72-101).
 	local function cosmetics_storefront(id, name, path)
 		local self_href = "/store/storefront/" .. name .. "?accountId=" .. account .. "&characterId=" .. id
-		if Router.normalize(path, false) ~= Router.normalize(self_href, false) then
-			return nil, "malformed store request"
+		local requested = Router.normalize(path, false)
+		if requested ~= Router.normalize(self_href, false) then
+			self_href = self_href .. "&personal=true"
+			if requested ~= Router.normalize(self_href, false) then
+				return nil, "malformed store request"
+			end
 		end
 		local source = cosmetics_stores[name]
 		if not source then

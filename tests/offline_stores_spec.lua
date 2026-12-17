@@ -842,6 +842,14 @@ describe("offline stores", function()
 				and (request(store_path(cosmetics, veteran_id, false)) or {}).name == cosmetics,
 			"cosmetics store not served"
 		)
+		-- The cryptic and dauntless tabs come with personal=true (store.lua:92-97).
+		local personal_cosmetics = request(store_path(cosmetics, veteran_id, true))
+		assert.is_true(
+			personal_cosmetics
+				and #personal_cosmetics.public == 3
+				and personal_cosmetics._links.self.href == store_path(cosmetics, veteran_id, true),
+			"cosmetics store asked with personal=true not served"
+		)
 		assert.is_true(
 			not request(store_path("credits_weapon_cosmetics_store_veteran", veteran_id, false))
 				and denied_with("uncaptured store"),

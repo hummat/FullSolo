@@ -269,10 +269,13 @@ def gear_items(page: dict) -> list[dict]:
 
 
 def equipped(character: dict) -> set[str]:
+    """The gear an inventory holds. The save keeps a slot the player emptied as false (router_writes.lua:76-90)."""
     inventory = character.get("inventory", {})
-    if not isinstance(inventory, dict) or not all(isinstance(uuid, str) for uuid in inventory.values()):
+    if not isinstance(inventory, dict) or not all(
+        isinstance(uuid, str) or uuid is False for uuid in inventory.values()
+    ):
         raise ValueError("the capture has an invalid operative inventory")
-    return set(inventory.values())
+    return {uuid for uuid in inventory.values() if uuid is not False}
 
 
 def reset_operative(state: dict, operative: str, refreshed: dict[str, dict], dropped: set[str]) -> None:

@@ -649,14 +649,23 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertEqual(read(self.save / "slot-b.json"), result)
 
     def test_sync_adds_a_new_online_operative_without_deleting_the_offline_one(self):
-        self.operative_save()
+        slot = self.operative_save()
+        # The save keeps a slot the player emptied offline as false.
+        slot["state"]["characters"][FIRST]["inventory"]["slot_attachment_2"] = False
+        (self.save / "slot-a.json").write_text(json.dumps(slot), encoding="utf-8")
         source = self.operative_capture("online", id=FOREIGN)
         fullsolo.sync_operative(self.mods, "Scum", source)
         self.assertEqual(
             [entry["id"] for entry in read(self.data / "characters.json")["characters"]],
             [FIRST, CREATED_ONLINE, FOREIGN],
         )
-        self.assertEqual(read(self.save / "slot-b.json")["state"]["progression"][FIRST], {"currentXp": 9})
+        state = read(self.save / "slot-b.json")["state"]
+        self.assertEqual(state["progression"][FIRST], {"currentXp": 9})
+        self.assertEqual(
+            state["characters"][FIRST]["inventory"],
+            {"slot_primary": "offline", "slot_attachment_2": False},
+            "the other operative's emptied slot was lost",
+        )
         self.assert_lua_loads_slot()
 
     def test_sync_refuses_unusable_inputs_without_touching_data_or_save(self):

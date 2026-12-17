@@ -28,6 +28,11 @@ PYTHON_SHA256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb3
 # script's folder, and fullsolo.py imports extract_local_data and resync from tools/.
 PTH = re.compile(r"python3\d+\._pth")
 PTH_TOOLS = "..\\tools"
+# Nexus Mods quarantines uploads that hold another archive, so the standard library zip the embeddable Python
+# ships goes in unpacked, into python/Lib, which the ._pth file lists in its place.
+STDLIB = re.compile(r"python3\d+\.zip")
+STDLIB_DIR = "Lib"
+ARCHIVE = re.compile(r"\.(zip|7z|rar|tar|gz|bz2|xz)$", re.IGNORECASE)
 LAUNCHERS = {"Play online.bat": "online", "Play offline.bat": "offline"}
 # Account data and local state; .gitignore keeps them untracked, and this refuses them if that ever slips.
 PRIVATE = re.compile(r"(^|/)(local|evidence|saves|build)/|(^|/)(capture|record)-[^/]*\.jsonl$|(^|/)\.env")
@@ -92,6 +97,7 @@ def main() -> int:
     out = build / f"FullSolo-{version}-windows.zip"
     staged = out.with_suffix(".tmp")
     pth = []
+    stdlib = []
     with (
         zipfile.ZipFile(io.BytesIO(embeddable_python(build / "cache"))) as python,
         zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle,
@@ -100,15 +106,30 @@ def main() -> int:
             bundle.writestr(name, content)
         for info in python.infolist():
             content = python.read(info)
+            if STDLIB.fullmatch(info.filename):
+                stdlib.append(info.filename)
+                with zipfile.ZipFile(io.BytesIO(content)) as library:
+                    for member in library.infolist():
+                        if not member.is_dir():
+                            bundle.writestr(f"python/{STDLIB_DIR}/{member.filename}", library.read(member))
+                continue
             if PTH.fullmatch(info.filename):
-                pth.append(info.filename)
-                content = content.rstrip(b"\r\n") + f"\r\n{PTH_TOOLS}\r\n".encode("ascii")
+                lines = content.decode("ascii").splitlines()
+                pth.append((info.filename, sum(1 for line in lines if STDLIB.fullmatch(line))))
+                lines = [STDLIB_DIR if STDLIB.fullmatch(line) else line for line in lines]
+                content = "\r\n".join([*lines, PTH_TOOLS, ""]).encode("ascii")
             bundle.writestr("python/" + info.filename, content)
         for name, command in LAUNCHERS.items():
             bundle.writestr(name, launcher(command))
-    if len(pth) != 1:
+        nested = [name for name in bundle.namelist() if ARCHIVE.search(name)]
+    problem = None
+    if len(pth) != 1 or len(stdlib) != 1 or pth[0][1] != 1:
+        problem = f"expected one ._pth file listing one standard library zip, found {pth} and {stdlib}"
+    elif nested:
+        problem = "refusing to package archives inside the zip: " + ", ".join(nested)
+    if problem:
         staged.unlink()
-        sys.exit(f"expected one ._pth file in the embeddable Python, found {pth}")
+        sys.exit(problem)
     staged.replace(out)
     print(
         f"Wrote {out.relative_to(REPOSITORY)} ({out.stat().st_size // 1024} KiB): {len(files)} FullSolo files, "

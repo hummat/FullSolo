@@ -3,6 +3,7 @@
 -- holding now, its layout, its empty and claimed state, node claims and FullSolo's statistics rule, across a
 -- restart, and the expedition requests that stay denied. Only synthetic data; no account exports or original
 -- transport are opened.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 

@@ -1,6 +1,7 @@
 -- Run from the repository root with busted on LuaJIT: busted tests/offline_crafting_spec.lua.
 -- Issues #8 and #9: crafting at Hadron and weapon mastery over the local save. Only synthetic data;
 -- no account exports or original transport are opened.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Stores = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/stores.lua")

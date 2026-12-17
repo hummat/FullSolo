@@ -184,7 +184,7 @@ local BROKER = {
 }
 
 -- Gear list entries as the account gear endpoint returns them (masterDataInstance.id and .overrides,
--- characterId, slots; router.lua:1039-1046 serves the same shape offline).
+-- characterId, slots; router_core.lua:439-445 serves the same shape offline).
 local function gear(master, owner, slots, overrides)
 	return { masterDataInstance = { id = master, overrides = overrides }, characterId = owner, slots = slots }
 end

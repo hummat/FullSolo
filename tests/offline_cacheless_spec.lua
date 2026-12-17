@@ -2,6 +2,7 @@
 -- Issue #27: data without a capture, as tools/cache_data.py builds it from the game's HTTP cache. A new
 -- account without operatives starts to the creator, creates one, saves the account-core flags the client
 -- writes and plays its first mission. Only synthetic data; no account exports or original transport.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")
@@ -84,7 +85,7 @@ end
 entry("experience_table_character", "/data/experience-table/character", { levelCurve = curve })
 
 -- FullSolo's campaigns list in the recorded shape (cache_data.py CAMPAIGNS), cut to a linear journey that holds
--- every player-journey mission the access rule names (router.lua ACCESS_CATEGORIES, ACCESS_UNLOCKS).
+-- every player-journey mission the access rule names (router_story.lua ACCESS_CATEGORIES, ACCESS_UNLOCKS).
 local journey = { "km_station", "dm_stockpile", "km_enforcer", "cm_habs", "dm_propaganda", "fm_cargo" }
 journey[#journey + 1] = "fm_armoury"
 journey[#journey + 1] = "km_heresy"

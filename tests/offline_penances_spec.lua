@@ -1,6 +1,7 @@
 -- Run from the repository root with busted on LuaJIT: busted tests/offline_penances_spec.lua.
 -- Issue #11: penance progress saved from PATCH /commendations and served back after a restart, penance
 -- reward claims and penance track tier claims, through the router and the local save. Only synthetic data.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")

@@ -3,6 +3,7 @@
 -- order's activation, FullSolo's rank rule at the mission end, the saved state across a restart, the
 -- Havoc requests that stay denied, and (issue #34) the weekly reward of an ended week. Only synthetic data; no
 -- account exports or original transport are opened.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Havoc = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/havoc.lua")

@@ -42,7 +42,7 @@ local function is_generation(value)
 	return type(value) == "number" and value >= 1 and value == math.floor(value) and value < 2 ^ 53
 end
 
--- router.lua:608-622: a table with string keys whose every entry passes check.
+-- router_progress.lua:132-146: a table with string keys whose every entry passes check.
 local function check_map(map, check)
 	if type(map) ~= "table" then
 		return false
@@ -63,17 +63,17 @@ end
 local TRINKET_SLOTS = { "slot_trinket_1", "slot_trinket_2" }
 local UNUSED_TRINKET = "content/items/weapons/player/trinkets/unused_trinket"
 
--- The slot id a saved trinket path ends in, nil for any other path (router.lua:1105-1110).
+-- The slot id a saved trinket path ends in, nil for any other path (router_offers.lua:304-308).
 local function trinket_slot_of(path)
 	local slot_id = type(path) == "string" and path:match("([^.]+)$")
 	return (slot_id == TRINKET_SLOTS[1] or slot_id == TRINKET_SLOTS[2]) and slot_id or nil
 end
 
--- A saved operative's fields as Router.validate_state checks them (router.lua:2150-2202). The online game
+-- A saved operative's fields as Router.validate_state checks them (router_state.lua:337-392). The online game
 -- lacks the captured data, so the gear ids and operative ids themselves stay unchecked here.
 local CHARACTER_FIELDS = {
 	inventory = function(value)
-		-- false: a slot emptied offline (router.lua unequip)
+		-- false: a slot emptied offline (router_writes.lua unequip)
 		return check_map(value, function(_, gear_id)
 			return gear_id == false or type(gear_id) == "string"
 		end)
@@ -82,7 +82,7 @@ local CHARACTER_FIELDS = {
 		return type(value) == "string"
 	end,
 	character_height = function(value)
-		-- router.lua:808-810
+		-- router_progress.lua:330-334
 		return type(value) == "number" and value == value and value > 0 and value ~= math.huge
 	end,
 	vocation = function(value)
@@ -312,7 +312,7 @@ end
 
 -- Saved inventory slots the live account can equip, with the client's own checks
 -- (items.lua:1252-1267, 1301-1355) plus ownership as the gear service lists it (gear_service.lua:259-296).
--- The offline router denies masterId equips (router.lua:3431-3453), so saved slots hold gear ids only;
+-- The offline router denies masterId equips (router_writes.lua:27-50), so saved slots hold gear ids only;
 -- one that is not in the live gear list exists only offline. A slot emptied offline stays as it is online:
 -- the plan only equips.
 local function plan_gear(entry, inventory, profile, live)
@@ -476,7 +476,7 @@ end
 
 -- The trinket slots below an item's attachments, { [slot id] = { path = dotted path, node } }, as the
 -- client finds them (items.lua:457-499). It does not descend into keys of ItemSlotSettings, which are
--- all slot_* names, so neither does this (as router.lua:1081-1103).
+-- all slot_* names, so neither does this (as router_offers.lua:279-302).
 local function trinket_slots(attachments)
 	local slots = {}
 	local function walk(node, prefix)
@@ -534,7 +534,8 @@ end
 
 -- Live gear of `master` that lists `slot` and that the weapon's owner holds: account gear or the owner's,
 -- as the gear service lists it to the operative (gear_service.lua:250-262) and the offline router
--- attaches it (router.lua:3974-3981). The gear entry's slots name where it goes (router.lua:1049-1056).
+-- attaches it (router_purchases.lua:389-396). The gear entry's slots name where it goes
+-- (router_offers.lua:248-255).
 local function owned_cosmetic(live, index, master, slot, owner)
 	for _, gear_id in ipairs(index[master] or {}) do
 		local gear = live.gear[gear_id]
@@ -562,10 +563,11 @@ local function skip_cosmetic(entry, kind, weapon_id, weapon_master, reason)
 		{ what = kind, weapon = weapon_id, weapon_item = weapon_master, reason = reason }
 end
 
--- A saved weapon skin: a master id, or "" to drop the override (router.lua:2012-2057,3941-4006). The
--- weapon shows its override, else its catalogue skin (master_items.lua:122-137). A skin goes on when the
--- owner holds it and it fits the weapon's template, as the cosmetics screen lists skins
--- (inventory_weapon_cosmetics_view.lua:684-686,868-877). Returns the skin the weapon shows after the plan.
+-- A saved weapon skin: a master id, or "" to drop the override (router_state.lua:193-238,
+-- router_purchases.lua:356-421). The weapon shows its override, else its catalogue skin
+-- (master_items.lua:122-137). A skin goes on when the owner holds it and it fits the weapon's template, as the
+-- cosmetics screen lists skins (inventory_weapon_cosmetics_view.lua:684-686,868-877). Returns the skin the
+-- weapon shows after the plan.
 local function plan_skin(entry, weapon, saved, live, index)
 	local override = weapon.overrides.slot_weapon_skin
 	override = type(override) == "string" and override or nil
@@ -597,7 +599,7 @@ local function plan_skin(entry, weapon, saved, live, index)
 end
 
 -- A saved trinket at a dotted path below the weapon's attachments: a master id, or "" to drop the
--- override (router.lua:2058-2084). The path must be the one the client attaches at for the skin the
+-- override (router_state.lua:239-265). The path must be the one the client attaches at for the skin the
 -- weapon shows after the plan (live_trinket_path), and the owner must hold the trinket in that slot.
 local function plan_trinket(entry, weapon, path, saved, skin, live, index)
 	local override = attachment_item(node_at(weapon.overrides.attachments, path))

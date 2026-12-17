@@ -2,6 +2,7 @@
 -- luajit /usr/lib/luarocks/rocks-5.1/busted/2.3.0-1/bin/busted tests/offline_router_spec.lua.
 -- Only synthetic data. No account exports or original transport are opened.
 describe("offline router", function()
+	dofile("tests/dml.lua")
 	local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 	local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")
 	-- Verified Promise constructors and settled fields: Darktide ba6c148f,

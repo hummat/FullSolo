@@ -70,7 +70,7 @@ GEAR_PAGE = re.compile(r"gear_page_[0-9a-f]+\.json")
 # money; their recorded balance stays.
 EARNED_CURRENCIES = ("credits", "marks", "plasteel", "diamantine")
 # The account's penance stats and completions. The save's own penance stats replace the captured ones
-# (router.lua penances overlay), so a stat that also advanced offline keeps its offline count.
+# (router_reads.lua penances overlay), so a stat that also advanced offline keeps its offline count.
 PENANCE_FILES = ("stats.json", "commendations.json")
 # The account's online Havoc state, which seeds the save's first Havoc order (havoc.lua Havoc.seed).
 HAVOC_FILES = ("havoc_latest.json", "havoc_summary.json", "havoc_status.json", "havoc_orders.json")
@@ -734,7 +734,7 @@ def unavailable_items(dataset: Path, states: Iterable[Any] = ()) -> dict[str, in
     """Master ids the dataset's catalogue lacks that its captured gear or a saved state's gear uses (purchased,
     created, penance reward and bought cosmetic gear; sacrificed gear aside), with their gear counts. A game
     patch removed or renamed these items; the adapter keeps the gear in the save and does not serve it until a
-    catalogue holds the item again (router.lua catalogued, issue #4). A saved weapon skin or trinket
+    catalogue holds the item again (router_progress.lua catalogued, issue #4). A saved weapon skin or trinket
     (weapon_skins, weapon_trinkets) names the master of gear the account holds, which is counted as that gear."""
     catalogue = read_json(dataset / "master_items_download.json")
     gear: dict[str, str | None] = {}

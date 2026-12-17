@@ -50,7 +50,7 @@ CACHED_REQUIRED = (
     "crafting_trait_costs",
     "crafting_mastery_settings",
 )
-# Not taken from the cache: the version answer the router serves for every client version (router.lua
+# Not taken from the cache: the version answer the router serves for every client version (router_claims.lua
 # derived_route), and the catalogue metadata, which names the cached catalogue.
 NOT_CACHED = {"version_status", "master_items_metadata", "immaterium_connection_info"}
 
@@ -79,7 +79,7 @@ HAVOC_SETTINGS = {
 # GET /data/campaigns for caches without it: the story campaigns of the online record of 2026-12-12
 # (capture-120, seq 633), each mission as (mission, circumstance, mission giver, parents). A parent names a
 # mission of the same campaign, or (campaign, mission) of another. The router derives story progress and the
-# created operative's access list from this list (router.lua index_story, rule_access) and missions.lua
+# created operative's access list from this list (router_story.lua index_story, rule_access) and missions.lua
 # the board's story entries. Later patches may add campaigns; a cache holding the list replaces this one.
 CAMPAIGNS = {
     "player-journey": [

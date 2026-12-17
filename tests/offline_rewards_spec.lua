@@ -2,6 +2,7 @@
 -- Issues #7 and #9: mission item rewards, Melk's contracts and the marks store of an operative created
 -- offline, through the router and the local save. Only synthetic data; no account exports or original
 -- transport are opened.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")

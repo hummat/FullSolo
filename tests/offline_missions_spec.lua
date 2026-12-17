@@ -2,6 +2,7 @@
 -- Issue #12: the generated mission board and the reward of a mission started from it, through
 -- missions.lua, the router and the local save. Only synthetic data; no account exports or original
 -- transport are opened.
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Stores = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/stores.lua")
@@ -887,7 +888,7 @@ describe("offline missions", function()
 	end)
 
 	it("keeps the challenge medians for any other mission", function()
-		-- Any other mission keeps the challenge medians (router.lua REWARD_CREDITS/REWARD_XP at challenge 5).
+		-- Any other mission keeps the challenge medians (router_api.lua REWARD_CREDITS/REWARD_XP at challenge 5).
 		local before_credits, before_xp = credits(), xp()
 		router.mission_complete({}, "won", 5, materials)
 		assert.is_true(credits() == before_credits + 19950 and xp() == before_xp + 5450, "median reward changed")

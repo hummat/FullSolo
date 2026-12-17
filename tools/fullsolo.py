@@ -76,7 +76,7 @@ RECORDING_STEP = (
     "Wait a few seconds once the operative selection has loaded, choose Offline as the next start in FullSolo's "
     "mod options, then quit through the game menu."
 )
-# Router.required (FullSoloOffline router.lua:10-16): the adapter refuses to start without these entries.
+# Router.required (FullSoloOffline router.lua:26-48): the adapter refuses to start without these entries.
 REQUIRED = (
     "authentication",
     "selected_character",

@@ -323,6 +323,7 @@ class GameFolder(unittest.TestCase):
         files.update({name: read(self.save / name) for name in fullsolo.SLOTS})
         router = "mods/FullSoloOffline/scripts/mods/FullSoloOffline/"
         lua = f'''local files = {literal(files)}
+dofile("tests/dml.lua")
 local Router = dofile("{router}router.lua")
 local Save = dofile("{router}save.lua")
 local data, manifest = Router.load(function(name) return files[name] end)

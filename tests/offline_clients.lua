@@ -4,6 +4,7 @@
 -- and the engine globals the loaded modules touch are stood in. A Darktide patch that changes a path,
 -- method, body or response field the clients use fails here. Only synthetic data; no account exports or
 -- original transport are opened. DARKTIDE_SOURCE names the decompiled checkout (default ../Darktide-Source-Code).
+dofile("tests/dml.lua")
 local Router = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/router.lua")
 local Save = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/save.lua")
 local Creation = dofile("mods/FullSoloOffline/scripts/mods/FullSoloOffline/creation.lua")

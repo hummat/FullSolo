@@ -10,6 +10,8 @@ FullSolo keeps this progress in a local save on your PC and never sends it to yo
 
 The only change FullSolo makes to your online account is an optional build sync: after you confirm it, your online operatives get the builds you set up offline, made from gear, cosmetics and talent points the account already has.
 
+If you agree in a popup, FullSolo also saves what your online missions pay you, so that its offline rewards can follow online play. The reports stay on your PC until you paste them into a web form yourself ([details](docs/guide.md#sharing-mission-reports)).
+
 > [!WARNING]
 > Darktide's [EULA](https://store.steampowered.com/eula/1361210_eula_0) forbids programs that intercept or redirect the game's traffic to Fatshark's servers, and FullSolo does that for your own game. If you break the EULA, Fatshark may suspend or end your access to Darktide and everything you bought in it. We think it unlikely that they will: offline, the game doesn't contact Fatshark's servers apart from crash reports, and Fatshark's modding policy threatens bans only for mods that affect other players, its servers or paid content. Fatshark hasn't commented on FullSolo, though, so use it at your own risk ([details](docs/guide.md#is-this-allowed)).
 

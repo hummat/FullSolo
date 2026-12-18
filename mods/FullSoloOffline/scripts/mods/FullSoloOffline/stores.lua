@@ -88,10 +88,12 @@ local MARKS_OFFERS = 10
 -- geometric between (both observed rarities within 0.3%). Rounded to 5 as every captured price.
 local MARKS_WEAPON_PRICE = 1.118
 local MARKS_GADGET_PRICE, MARKS_GADGET_STEP = 3.25, (9.41 / 3.25) ^ (1 / 3)
--- Mission item rewards (FullSolo's rule; no session report of the record holds a drop): a won mission
--- gives one weapon with chance DROP_CHANCE[challenge], rolled as a credits store weapon of the operative's
--- level (pool, base stats, rarity odds, perks and blessings).
-local DROP_CHANCE = { 0.2, 0.25, 0.3, 0.35, 0.4 }
+-- Mission item rewards (FullSolo's rule): a won mission gives one weapon with chance DROP_CHANCE[challenge],
+-- rolled as a credits store weapon of the operative's level (pool, base stats, rarity odds, perks and
+-- blessings). Every recorded online win paid one weapon card: each player of the four won missions at
+-- challenge 3 in the record of 2026-12-09, and the op_train win at challenge 2 of a report shared on
+-- 2026-12-18. So the chance is 1 until more reports show otherwise; challenges 4 and 5 are unobserved.
+local DROP_CHANCE = { 1, 1, 1, 1, 1 }
 -- Melk's contracts (issue #30). Each row is a task the record's 12 contracts (60 tasks) hold: its type, its
 -- resource, its complexity, count and marks, and how many recorded tasks had them (`weight`). A
 -- KillMinions task takes one of the record's enemy and weapon pairs; a CollectPickup task counts grimoires

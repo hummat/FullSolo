@@ -558,18 +558,12 @@ describe("offline rewards", function()
 		)
 	end)
 
-	it("saves and serves a mission drop as the operative's gear", function()
-		-- Missions until a weapon dropped (stores.mission_drop at challenge 5).
-		for _ = 1, 40 do
-			local result = won()
-			drop = result and result.drop
-			if drop then
-				break
-			end
-		end
-
+	it("saves and serves a won mission's weapon as the operative's gear", function()
+		-- Every won mission drops one weapon (stores.mission_drop), as every recorded online win did.
+		local result = won()
+		drop = result and result.drop
+		assert.is_true(drop and logged("REWARD drop rarity="), "a won mission dropped no weapon")
 		-- The drop: saved as gear of the operative, served on the gear page with the reported overrides.
-		assert.is_true(drop and logged("REWARD drop rarity="), "no mission drop")
 		drop = drop or {}
 		local item = drop.gear_id and served_gear(drop.gear_id)
 		assert.is_true(
@@ -818,7 +812,8 @@ describe("offline rewards", function()
 			saved.tasks[1].criteria.value = saved.tasks[1].criteria.count + 1
 		end, "progress over count accepted")
 		tampered(function(_, saved)
-			saved.tasks[1].criteria.taskType = "KillBosses"
+			-- A type FullSolo never generates, whatever the drawn contract's first task is.
+			saved.tasks[1].criteria.taskType = "CompleteHavoc"
 		end, "unobserved task type accepted")
 		tampered(function(_, saved)
 			saved.tasks[1].fulfilled = true

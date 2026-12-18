@@ -11,11 +11,12 @@ local CHARACTER = "0a1b2c3d-0000-4000-8000-000000000002"
 local OTHER_ACCOUNT = "0a1b2c3d-0000-4000-8000-000000000003"
 local GEAR = "0a1b2c3d-0000-4000-8000-0000000000bb"
 local SESSION = "0a1b2c3d-0000-4000-8000-0000000000cc"
--- The mechanism manager's name and data for the mission the report is about.
+-- The mechanism manager's name and data for the mission the report is about, and the connection's session. On a
+-- client the data has no session_id yet when the report arrives.
 local MECHANISM = {
 	name = "adventure",
+	session_id = SESSION,
 	data = {
-		session_id = SESSION,
 		mission_name = "spillway",
 		circumstance_name = "hunting_grounds_01",
 		side_mission = "side_mission_grimoire",
@@ -232,8 +233,10 @@ describe("mission reports", function()
 	end
 
 	it("take the circumstance only from the mechanism data of the report's own session", function()
-		local later = { name = "adventure", data = { session_id = "later", circumstance_name = "darkness_01" } }
-		for _, mechanism in ipairs({ later, { name = "adventure" }, false }) do
+		local later = { name = "adventure", session_id = "later", data = { circumstance_name = "darkness_01" } }
+		-- The data's own session_id: set on a client only after the report, so it decides nothing.
+		local unconnected = { name = "adventure", data = { session_id = SESSION, circumstance_name = "darkness_01" } }
+		for _, mechanism in ipairs({ later, unconnected, { name = "adventure", session_id = SESSION }, false }) do
 			local report = assert(Reports.build(eor({ participant(ACCOUNT, "Own Name", 1) }), ACCOUNT, "1", mechanism))
 			assert.are.same({}, { report.mechanism, report.circumstance, report.side_mission })
 		end

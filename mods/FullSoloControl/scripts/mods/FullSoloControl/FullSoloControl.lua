@@ -231,12 +231,15 @@ local function set_consent(consent)
 end
 
 -- The mechanism manager's mechanism name and data (mechanism_manager.lua:158-160,398-400; the data holds the
--- circumstance and side mission, mechanism_adventure.lua:155-185), or nil without a mechanism.
+-- circumstance and side mission, mechanism_adventure.lua:155-185) and the session the client is connected to
+-- (connection_manager.lua:336-342), or nil without them.
 local function mechanism()
-	local ok, name, data = pcall(function()
-		return Managers.mechanism:mechanism_name(), Managers.mechanism:mechanism_data()
+	local ok, name, data, session_id = pcall(function()
+		return Managers.mechanism:mechanism_name(),
+			Managers.mechanism:mechanism_data(),
+			Managers.connection:session_id()
 	end)
-	return ok and { name = name, data = data } or nil
+	return ok and { name = name, data = data, session_id = session_id } or nil
 end
 
 -- The session of the last report saved at this start, so a report the game parses twice is saved once.

@@ -174,12 +174,15 @@ function Reports.report_id(guid)
 	return guid:gsub("%-", ""):sub(1, 16):lower()
 end
 
--- The mission's mechanism, circumstance and side mission, only when the mechanism's data is about the report's
--- session: data.session_id is the session the game fetched the report for (mechanism_adventure.lua:210-212,
--- state_victory_defeat.lua:14-17), so the data of a later mission doesn't land in an earlier mission's report.
+-- The mission's mechanism, circumstance and side mission, only while the client is still connected to the
+-- report's session: it fetches the report with the connection's session id
+-- (game_mode_coop_complete_objective.lua:176-185), and its mechanism data then is what that session's server
+-- synced (mechanism_adventure.lua:155-185). So the data of a later mission doesn't land in an earlier mission's
+-- report. The data's own session_id is no use on a client: the server's game mode end sets it, and in the
+-- online session of 2026-12-18 that came after the report, as nil.
 local function mission_context(mechanism, session_id)
 	local data = type(mechanism) == "table" and mechanism.data
-	if type(data) ~= "table" or session_id == nil or data.session_id ~= session_id then
+	if type(data) ~= "table" or session_id == nil or mechanism.session_id ~= session_id then
 		return {}
 	end
 	return { mechanism = mechanism.name, circumstance = data.circumstance_name, side_mission = data.side_mission }
@@ -187,8 +190,9 @@ end
 
 -- eor: the end-of-round report; account_id: the local player's (ProgressionManager._parse_report picks the
 -- participant the same way); game_version: APPLICATION_SETTINGS.game_version; mechanism: the mechanism manager's
--- { name, data } (mechanism_manager.lua:158-160,398-400); id: Reports.report_id's. Returns the report, or nil and
--- the reason.
+-- name and data (mechanism_manager.lua:158-160,398-400) and the connection's session_id
+-- (connection_manager.lua:336-342) as { name, data, session_id }; id: Reports.report_id's. Returns the report,
+-- or nil and the reason.
 function Reports.build(eor, account_id, game_version, mechanism, id)
 	local mission = type(eor) == "table" and eor.mission
 	local participants = type(eor) == "table" and type(eor.team) == "table" and eor.team.participants

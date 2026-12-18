@@ -77,6 +77,8 @@ local MISSION = {
 	appliedEvent = true,
 	resources = { diamantine = LARGE_SMALL, plasteel = LARGE_SMALL },
 	sideMissions = { each = { missionName = true, count = true, win = true } },
+	-- Havoc: the rank played, but not the order's owner (progression_manager.lua:359-361).
+	gameModeDetails = { type = true, rankPlayed = true },
 }
 local MODIFIERS = {
 	credits = true,
@@ -86,7 +88,8 @@ local MODIFIERS = {
 	sideMissionXp = true,
 	xp = true,
 }
--- A card's target is checked apart: only "character" or "account" stays.
+-- A card's target is checked apart: only "character" or "account" stays, and the level only on a character's
+-- card, since an account level-up card holds the account's level (dummy_session_report.lua:174-184).
 local REWARD_CARD = {
 	kind = true,
 	level = true,
@@ -130,6 +133,7 @@ local function reward_cards(cards)
 		local kept = pick(card, REWARD_CARD)
 		if kept then
 			kept.target = CARD_TARGETS[card.target] and card.target or nil
+			kept.level = kept.target == "character" and kept.level or nil
 			copy[#copy + 1] = kept
 		end
 	end
@@ -170,11 +174,22 @@ function Reports.report_id(guid)
 	return guid:gsub("%-", ""):sub(1, 16):lower()
 end
 
+-- The mission's mechanism, circumstance and side mission, only when the mechanism's data is about the report's
+-- session: data.session_id is the session the game fetched the report for (mechanism_adventure.lua:210-212,
+-- state_victory_defeat.lua:14-17), so the data of a later mission doesn't land in an earlier mission's report.
+local function mission_context(mechanism, session_id)
+	local data = type(mechanism) == "table" and mechanism.data
+	if type(data) ~= "table" or session_id == nil or data.session_id ~= session_id then
+		return {}
+	end
+	return { mechanism = mechanism.name, circumstance = data.circumstance_name, side_mission = data.side_mission }
+end
+
 -- eor: the end-of-round report; account_id: the local player's (ProgressionManager._parse_report picks the
--- participant the same way); game_version: APPLICATION_SETTINGS.game_version; context: the mission's
--- mechanism, circumstance and side mission, as the mechanism manager knows them; id: Reports.report_id's. Returns
--- the report, or nil and the reason.
-function Reports.build(eor, account_id, game_version, context, id)
+-- participant the same way); game_version: APPLICATION_SETTINGS.game_version; mechanism: the mechanism manager's
+-- { name, data } (mechanism_manager.lua:158-160,398-400); id: Reports.report_id's. Returns the report, or nil and
+-- the reason.
+function Reports.build(eor, account_id, game_version, mechanism, id)
 	local mission = type(eor) == "table" and eor.mission
 	local participants = type(eor) == "table" and type(eor.team) == "table" and eor.team.participants
 	if type(mission) ~= "table" or type(participants) ~= "table" then
@@ -199,6 +214,7 @@ function Reports.build(eor, account_id, game_version, context, id)
 	local modifiers = type(mission.rewardModifiers) == "table" and mission.rewardModifiers or {}
 	local details = type(participant.characterDetails) == "table" and participant.characterDetails or {}
 	local seconds = mission.playTimeSeconds
+	local context = mission_context(mechanism, eor.sessionId)
 	return {
 		format = Reports.FORMAT,
 		-- Not a plain value: 16 hex digits can hold a run of 10 decimal digits.
@@ -218,16 +234,15 @@ function Reports.build(eor, account_id, game_version, context, id)
 end
 
 -- The reports file holds one report per line. Returns the reports after the first `shared` ones as whole lines
--- of at most max_bytes in total (a longer single report goes alone), how many it took and how many it left.
+-- of at most max_bytes in total, how many it took and how many it left. A report longer than max_bytes, which
+-- only an edited file holds, is never taken.
 function Reports.batch(text, shared, max_bytes)
-	local lines, size, index, left = {}, 0, 0, 0
+	-- size: the lines taken and the newlines between them; -1 since the first line needs none.
+	local lines, size, index, left = {}, -1, 0, 0
 	for line in text:gmatch("[^\n]+") do
 		index = index + 1
 		if index > shared then
-			if #lines == 0 then
-				lines[1] = line
-				size = #line
-			elseif left == 0 and size + 1 + #line <= max_bytes then
+			if left == 0 and size + 1 + #line <= max_bytes then
 				lines[#lines + 1] = line
 				size = size + 1 + #line
 			else
@@ -243,14 +258,16 @@ function Reports.count(text)
 	return count
 end
 
--- The state file: consent=yes or no (absent until the player answers), shared=reports already copied for
--- sharing, offered=reports there were when FullSolo last offered to share them.
+-- The state file: consent=yes or no (absent until the player answers), account=the account that answered,
+-- shared=reports already copied for sharing, offered=reports there were when FullSolo last offered to share them.
 function Reports.parse_state(text)
 	local state = { shared = 0, offered = 0 }
 	for key, value in (text or ""):gmatch("(%a+)=([^\r\n]*)") do
 		local number = tonumber(value)
 		if key == "consent" and (value == "yes" or value == "no") then
 			state.consent = value
+		elseif key == "account" and value ~= "" then
+			state.account = value
 		elseif (key == "shared" or key == "offered") and number then
 			state[key] = math.max(0, math.floor(number))
 		end
@@ -259,7 +276,13 @@ function Reports.parse_state(text)
 end
 
 function Reports.format_state(state)
-	return string.format("consent=%s\nshared=%d\noffered=%d\n", state.consent or "", state.shared, state.offered)
+	return string.format(
+		"consent=%s\naccount=%s\nshared=%d\noffered=%d\n",
+		state.consent or "",
+		state.account or "",
+		state.shared,
+		state.offered
+	)
 end
 
 return Reports

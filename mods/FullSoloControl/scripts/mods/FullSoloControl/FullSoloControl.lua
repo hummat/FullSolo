@@ -162,8 +162,26 @@ local function choose(choice)
 	end
 end
 
+-- The mod options show the saved answer until the operative selection shows the signed-in account's (show_popup).
 local reports = Reports.parse_state(read_file(REPORTS_STATE))
 mod:set("reward_reports", reports.consent == "yes")
+
+-- The signed-in account, as ProgressionManager._parse_report finds it (progression_manager.lua:205-208), or nil
+-- before sign-in, when the player manager holds "no_account_id" (player_manager.lua:11).
+local function signed_in_account()
+	local ok, account_id = pcall(function()
+		return Managers.player:player(Network.peer_id(), 1):account_id()
+	end)
+	if ok and type(account_id) == "string" and account_id ~= "" and account_id ~= "no_account_id" then
+		return account_id
+	end
+	return nil
+end
+
+-- The answer counts only for the account that gave it, so another account on the same game is asked again.
+local function consent_of(account_id)
+	return account_id ~= nil and reports.account == account_id and reports.consent or nil
+end
 
 local function plural(count, noun)
 	return count .. " " .. noun .. (count == 1 and "" or "s")
@@ -183,11 +201,18 @@ end
 -- Saving starts only once the answer is saved, so a start that cannot save it never saves reports unasked.
 -- Stopping takes effect at once. Returns whether the answer was saved.
 local function set_consent(consent)
-	local previous = reports.consent
-	reports.consent = consent
+	local account_id = signed_in_account()
+	if consent == "yes" and not account_id then
+		notify("FullSolo can save mission reports only once you are signed in.", true)
+		mod:set("reward_reports", false)
+		return false
+	end
+	local previous, previous_account = reports.consent, reports.account
+	-- Without an account, stopping applies to the account that answered last.
+	reports.consent, reports.account = consent, account_id or reports.account
 	local saved = write_file(REPORTS_STATE, Reports.format_state(reports))
 	if not saved and consent == "yes" then
-		reports.consent = previous
+		reports.consent, reports.account = previous, previous_account
 		notify(
 			"FullSolo doesn't save mission reports: it cannot write " .. REPORTS_STATE .. " to keep your answer.",
 			true
@@ -205,41 +230,25 @@ local function set_consent(consent)
 	return saved
 end
 
--- The mission's mechanism, circumstance and side mission (mechanism_manager.lua:158-160,398-400;
--- mechanism_adventure.lua:155-185), or none when the mechanism is gone or holds another mission.
-local function mission_context(mission_name)
-	local mechanism = Managers.mechanism
-	local ok, data = pcall(function()
-		return mechanism:mechanism_data()
+-- The mechanism manager's mechanism name and data (mechanism_manager.lua:158-160,398-400; the data holds the
+-- circumstance and side mission, mechanism_adventure.lua:155-185), or nil without a mechanism.
+local function mechanism()
+	local ok, name, data = pcall(function()
+		return Managers.mechanism:mechanism_name(), Managers.mechanism:mechanism_data()
 	end)
-	if not (mission_name ~= nil and ok and type(data) == "table" and data.mission_name == mission_name) then
-		return {}
-	end
-	return {
-		mechanism = mechanism:mechanism_name(),
-		circumstance = data.circumstance_name,
-		side_mission = data.side_mission,
-	}
+	return ok and { name = name, data = data } or nil
 end
 
 -- The session of the last report saved at this start, so a report the game parses twice is saved once.
 local last_session_id = nil
 
-local function save_report(eor)
-	-- The local player's account, as ProgressionManager._parse_report finds it (progression_manager.lua:205-208).
-	local account_id = Managers.player:player(Network.peer_id(), 1):account_id()
-	local mission_name = type(eor) == "table" and type(eor.mission) == "table" and eor.mission.missionName or nil
+local function save_report(eor, account_id)
 	-- A new GUID for the report's id, as the game makes one for each backend request (state_game.lua:207).
 	local made, guid = pcall(function()
 		return Application.guid()
 	end)
-	local built, reason = Reports.build(
-		eor,
-		account_id,
-		APPLICATION_SETTINGS.game_version,
-		mission_context(mission_name),
-		Reports.report_id(made and guid)
-	)
+	local built, reason =
+		Reports.build(eor, account_id, APPLICATION_SETTINGS.game_version, mechanism(), Reports.report_id(made and guid))
 	if not built then
 		log("REPORT skipped: " .. reason)
 		return
@@ -263,27 +272,24 @@ end
 -- SoloPlay and other local sessions get (:168-192, :1262-1394), and offline starts hold FullSolo's or the game's
 -- own numbers, not what Fatshark's servers paid.
 mod:hook_safe("ProgressionManager", "_parse_report", function(self, eor)
-	if reports.consent ~= "yes" or rawget(_G, "FULLSOLO_OFFLINE") or self._session_report_is_dummy then
+	if rawget(_G, "FULLSOLO_OFFLINE") or self._session_report_is_dummy then
 		return
 	end
-	local ok, err = pcall(save_report, eor)
+	local account_id = signed_in_account()
+	if consent_of(account_id) ~= "yes" then
+		return
+	end
+	local ok, err = pcall(save_report, eor, account_id)
 	if not ok then
 		log("REPORT error " .. tostring(err))
 	end
 end)
 
 -- At most one popup per online start, at the operative selection: the question whether to save reports until
--- the player answers it, then an offer to share once OFFER_EVERY reports have come since the last offer. Sharing
--- adds a popup that asks whether the player submitted the form.
-local popup, popup_id = nil, nil
-if not rawget(_G, "FULLSOLO_OFFLINE") and installed_mode() ~= "offline" then
-	local total = Reports.count(read_file(REPORTS) or "")
-	if reports.consent == nil then
-		popup = "ask"
-	elseif reports.consent == "yes" and total > reports.shared and total - reports.offered >= OFFER_EVERY then
-		popup = "share"
-	end
-end
+-- the signed-in account answers it, then an offer to share once OFFER_EVERY reports have come since the last
+-- offer. Sharing adds a popup that asks whether the player submitted the form.
+local popup_due = not rawget(_G, "FULLSOLO_OFFLINE") and installed_mode() ~= "offline"
+local popup_id = nil
 
 local function open_popup(kind, context)
 	-- ui_manager.lua:1472-1512 queues the popup and hands its id to the callback.
@@ -330,6 +336,11 @@ end
 -- Copies the reports not shared yet, as many as fit into one form, and opens the form. The player pastes the
 -- reports and submits the form; FullSolo sends them nowhere.
 local function share()
+	-- A second share would replace the copied reports while the first one's confirmation still waits.
+	if popup_id then
+		notify("Answer FullSolo's open popup first.")
+		return
+	end
 	local text = read_file(REPORTS) or ""
 	local total = Reports.count(text)
 	if reports.shared > total then
@@ -337,7 +348,17 @@ local function share()
 		reports.shared = 0
 	end
 	local batch, count, left = Reports.batch(text, reports.shared, SHARE_MAX_BYTES)
-	if count == 0 then
+	if count == 0 and left > 0 then
+		notify(
+			"FullSolo cannot share line "
+				.. reports.shared + 1
+				.. " of "
+				.. REPORTS_SHOWN
+				.. ": it is too long for the form. Delete that line to share the reports after it.",
+			true
+		)
+		return
+	elseif count == 0 then
 		notify("FullSolo has no new mission reports to share.")
 		return
 	end
@@ -418,7 +439,7 @@ end
 local function show_popup()
 	local ui = Managers.ui
 	if
-		not popup
+		not popup_due
 		or not ui
 		or ui:handling_popups()
 		or not ui:view_active("main_menu_view")
@@ -427,13 +448,19 @@ local function show_popup()
 	then
 		return
 	end
-	local kind = popup
-	popup = nil
-	-- The player may have answered in the mod options before the popup came up.
-	if kind == "ask" and reports.consent ~= nil then
+	popup_due = false
+	local account_id = signed_in_account()
+	if not account_id then
 		return
 	end
-	open_popup(kind, popup_context(kind))
+	local consent = consent_of(account_id)
+	mod:set("reward_reports", consent == "yes")
+	local total = Reports.count(read_file(REPORTS) or "")
+	if consent == nil then
+		open_popup("ask", popup_context("ask"))
+	elseif consent == "yes" and total > reports.shared and total - reports.offered >= OFFER_EVERY then
+		open_popup("share", popup_context("share"))
+	end
 end
 
 -- A popup left open outlives the main menu (state_main_menu.lua:610-635; ui_manager.lua:1522-1526). Unanswered,
@@ -457,7 +484,7 @@ mod.on_setting_changed = function(setting_id)
 		choose(mod:get("next_start"))
 	elseif setting_id == "reward_reports" then
 		local consent = mod:get("reward_reports") and "yes" or "no"
-		if consent ~= reports.consent and set_consent(consent) then
+		if consent ~= consent_of(signed_in_account()) and set_consent(consent) then
 			notify(
 				consent == "yes" and "FullSolo saves what your online missions pay you."
 					or "FullSolo stopped saving mission reports. The saved ones stay in " .. REPORTS_SHOWN .. "."

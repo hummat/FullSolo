@@ -10,7 +10,17 @@ local ACCOUNT = "0a1b2c3d-0000-4000-8000-000000000001"
 local CHARACTER = "0a1b2c3d-0000-4000-8000-000000000002"
 local OTHER_ACCOUNT = "0a1b2c3d-0000-4000-8000-000000000003"
 local GEAR = "0a1b2c3d-0000-4000-8000-0000000000bb"
-local CONTEXT = { mechanism = "adventure", circumstance = "hunting_grounds_01", side_mission = "side_mission_grimoire" }
+local SESSION = "0a1b2c3d-0000-4000-8000-0000000000cc"
+-- The mechanism manager's name and data for the mission the report is about.
+local MECHANISM = {
+	name = "adventure",
+	data = {
+		session_id = SESSION,
+		mission_name = "spillway",
+		circumstance_name = "hunting_grounds_01",
+		side_mission = "side_mission_grimoire",
+	},
+}
 
 -- Every path a report may hold; [] stands for a list entry.
 local ALLOWED = {}
@@ -19,6 +29,7 @@ for path in
 format id game_version mechanism circumstance side_mission team_size archetype minutes
 mission mission.missionName mission.challenge mission.resistance mission.win mission.endReason
 mission.percentageComplete mission.missionSize mission.appliedEvent mission.resources
+mission.gameModeDetails mission.gameModeDetails.type mission.gameModeDetails.rankPlayed
 mission.resources.diamantine mission.resources.diamantine.large mission.resources.diamantine.small
 mission.resources.plasteel mission.resources.plasteel.large mission.resources.plasteel.small
 mission.sideMissions mission.sideMissions[] mission.sideMissions[].missionName mission.sideMissions[].count
@@ -116,6 +127,8 @@ local function participant(account, name, xp)
 					},
 				},
 			},
+			{ kind = "levelUp", level = 7, target = "character", rewards = {} },
+			{ kind = "levelUp", level = 3301, target = "account", rewards = {} },
 		},
 		sessionStatistics = { { typePath = "team_kills", sessionValue = { none = 1472 } } },
 	}
@@ -123,7 +136,7 @@ end
 
 local function eor(participants)
 	return {
-		sessionId = "0a1b2c3d-0000-4000-8000-0000000000cc",
+		sessionId = SESSION,
 		serverDetails = { properties = { ip = "203.0.113.7" } },
 		mission = {
 			missionName = "spillway",
@@ -133,6 +146,7 @@ local function eor(participants)
 			playTimeSeconds = 1310,
 			startTime = "1796843252199",
 			[GEAR] = "uuid-key-junk",
+			gameModeDetails = { type = "havoc", ownerId = ACCOUNT, rankPlayed = 12 },
 			rewardModifiers = { [OTHER_ACCOUNT] = { xp = 0 }, [ACCOUNT] = { xp = 0.1, credits = 0 } },
 		},
 		team = { participants = participants },
@@ -146,7 +160,7 @@ describe("mission reports", function()
 				eor({ participant(OTHER_ACCOUNT, "Teammate Name", 999), participant(ACCOUNT, "Own Name", 4000) }),
 				ACCOUNT,
 				"1.14.3",
-				CONTEXT,
+				MECHANISM,
 				Reports.report_id("9F0E1D2C-3B4A-4958-A766-554433221100")
 			)
 		)
@@ -172,12 +186,15 @@ describe("mission reports", function()
 			"40422",
 			"50533",
 			"1472",
+			"3301",
 		}) do
 			assert.is_nil(text:find(leak, 1, true), leak .. " leaked: " .. text)
 		end
 
 		assert.are.equal("9f0e1d2c3b4a4958", report.id, "the report's id: the GUID's first 16 hex digits")
 		assert.are.equal("hunting_grounds_01", report.circumstance)
+		assert.are.same({ type = "havoc", rankPlayed = 12 }, report.mission.gameModeDetails)
+		assert.are.equal(7, report.reward_cards[5].level, "an operative's level-up")
 		assert.are.equal(22, report.minutes)
 		assert.are.same({ xp = 0.1, credits = 0 }, report.modifiers, "the local participant's reward modifiers")
 		assert.are.same({
@@ -208,11 +225,19 @@ describe("mission reports", function()
 		},
 	}) do
 		it("save nothing " .. case[1], function()
-			local report, reason = Reports.build(eor(case[3]), case[2], "1.14.3", CONTEXT)
+			local report, reason = Reports.build(eor(case[3]), case[2], "1.14.3", MECHANISM)
 			assert.is_nil(report)
 			assert.is_string(reason)
 		end)
 	end
+
+	it("take the circumstance only from the mechanism data of the report's own session", function()
+		local later = { name = "adventure", data = { session_id = "later", circumstance_name = "darkness_01" } }
+		for _, mechanism in ipairs({ later, { name = "adventure" }, false }) do
+			local report = assert(Reports.build(eor({ participant(ACCOUNT, "Own Name", 1) }), ACCOUNT, "1", mechanism))
+			assert.are.same({}, { report.mechanism, report.circumstance, report.side_mission })
+		end
+	end)
 
 	it("take a report's id only from a random GUID", function()
 		assert.are.equal("0a1b2c3d00004000", Reports.report_id(ACCOUNT))
@@ -226,13 +251,14 @@ describe("mission reports", function()
 		local text = "aaaa\nbbbb\ncccc\ndddd\n"
 		assert.are.same({ "bbbb\ncccc", 2, 1 }, { Reports.batch(text, 1, 9) })
 		assert.are.same({ "", 0, 0 }, { Reports.batch(text, 4, 9) })
-		assert.are.same({ "aaaa", 1, 3 }, { Reports.batch(text, 0, 2) }, "a report longer than the limit goes alone")
+		assert.are.same({ "", 0, 4 }, { Reports.batch(text, 0, 3) }, "a report longer than the limit was taken")
+		assert.are.same({ "aaaa", 1, 3 }, { Reports.batch(text, 0, 4) })
 		assert.are.equal(4, Reports.count(text))
 	end)
 
 	it("read the player's answer only as yes or no", function()
-		local state = Reports.parse_state("consent=yes\nshared=3\noffered=5\n")
-		assert.are.same({ consent = "yes", shared = 3, offered = 5 }, state)
+		local state = Reports.parse_state("consent=yes\naccount=me\nshared=3\noffered=5\n")
+		assert.are.same({ consent = "yes", account = "me", shared = 3, offered = 5 }, state)
 		assert.are.same(state, Reports.parse_state(Reports.format_state(state)))
 		assert.are.same({ shared = 0, offered = 0 }, Reports.parse_state(nil))
 		assert.are.same({ shared = 0, offered = 0 }, Reports.parse_state("consent=\nshared=x\n"))

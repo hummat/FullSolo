@@ -1126,10 +1126,12 @@ for _, line in ipairs(shown) do print(line) end
         clipboard = self.mods.parent / "binaries" / "clipboard"
         browser = self.mods.parent / "binaries" / "browser"
         # The engine members save_report and share use, with a report's mission name standing in for its JSON and
-        # for its session. The clipboard and the browser write what they got to files.
+        # for its session. The clipboard and the browser write what they got to files. ACCOUNT signs in another
+        # account.
         game = """
+local account = rawget(_G, "ACCOUNT") or "me"
 Network = { peer_id = function() return "peer" end }
-Managers.player = { player = function() return { account_id = function() return "me" end } end }
+Managers.player = { player = function() return { account_id = function() return account end } end }
 APPLICATION_SETTINGS = { game_version = "1.14.3" }
 cjson = { encode = function(report) return report.mission.missionName end }
 local function keep(path, text) local file = io.open(path, "wb"); file:write(text); file:close() end
@@ -1137,7 +1139,7 @@ Clipboard = { put = function(text) keep("clipboard", text) return true end }
 package.loaded["scripts/utilities/web_browser/web_browser"] = { open = function(url) keep("browser", url) end }
 local function play(name, manager)
     local eor = { sessionId = name, mission = { missionName = name } }
-    eor.team = { participants = { { accountId = "me" } } }
+    eor.team = { participants = { { accountId = account } } }
     hooks._parse_report(manager or {}, eor)
 end
 local function press(text)
@@ -1163,7 +1165,7 @@ end
             + 'rawset(_G, "FULLSOLO_OFFLINE", true); play("offline")'
         )
         self.assertEqual(reports.read_text(encoding="utf-8"), "a\nb\n", "only online missions after consent, once")
-        unshared = "consent=yes\nshared=0\noffered=0\n"
+        unshared = "consent=yes\naccount=me\nshared=0\noffered=0\n"
 
         # Copied reports count as shared only once the player says the form was submitted.
         _, shown = self.run_control(game + 'commands.fullsolo("share")')
@@ -1171,14 +1173,18 @@ end
         self.assertIn(browser.read_text(encoding="utf-8"), shown[-1][1], "the notice doesn't name the form")
         self.assertEqual(clipboard.read_text(encoding="utf-8"), "a\nb")
         self.assertEqual(state.read_text(encoding="utf-8"), unshared, "sharing counted before the form was sent")
+        _, shown = self.run_control(game + 'commands.fullsolo("share"); commands.fullsolo("share")')
+        self.assertIn("open popup", shown[-1][1], "a second share replaced the reports the first one copied")
         self.run_control(game + 'commands.fullsolo("share"); press("Not yet")')
         self.assertEqual(state.read_text(encoding="utf-8"), unshared)
         self.run_control(game + 'commands.fullsolo("share"); press("Submitted")')
-        self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\nshared=2\noffered=2\n")
+        self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\naccount=me\nshared=2\noffered=2\n")
         _, shown = self.run_control(game + 'play("c"); commands.fullsolo("share"); press("Submitted")')
         self.assertIn("copied 1 mission report.", shown[-1][1], "a share repeated reports shared at an earlier start")
         self.assertEqual(clipboard.read_text(encoding="utf-8"), "c")
-        self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\nshared=3\noffered=3\n")
+        self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\naccount=me\nshared=3\noffered=3\n")
+        self.run_control('ACCOUNT = "you"\n' + game + 'play("e")')
+        self.assertEqual(reports.read_text(encoding="utf-8"), "a\nb\nc\n", "an account that never agreed saved one")
 
         self.run_control(game + 'settings.reward_reports = false; mod.on_setting_changed("reward_reports"); play("d")')
         self.assertEqual(

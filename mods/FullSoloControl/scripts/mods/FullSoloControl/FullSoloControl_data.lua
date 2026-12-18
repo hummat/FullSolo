@@ -30,7 +30,7 @@ return {
 				title = "Save mission reports",
 				tooltip = "After each online mission, FullSolo saves what it paid you, without names or ids. Sharing "
 					.. "these reports helps FullSolo's offline rewards match online play. FullSolo doesn't send them "
-					.. "anywhere: /fullsolo share copies them and opens a GitHub page to paste them into.",
+					.. "anywhere: /fullsolo share copies them and opens a web form to paste them into.",
 				default_value = false,
 			},
 		},

@@ -1,8 +1,9 @@
 -- Mission reward reports: what one online mission paid the player, saved for FullSolo's reward fits once the
--- player agrees (FullSoloControl.lua). A report copies the mission and the local participant's reward cards,
--- progression and session statistics from the game's end-of-round report (progression_manager.lua:71-108,735-746;
--- the eor body of gameplay_session.lua:24-44), and adds the team size, the game version and the UTC day. It holds
--- no names, no ids and no running totals that would tie it to one account.
+-- player agrees (FullSoloControl.lua). A report keeps only the fields named below from the mission and the local
+-- participant of the game's end-of-round report (progression_manager.lua:71-108,205-208,735-746; card kinds and
+-- reward fields in dummy_session_report.lua:75-365), and adds the team size, the game version and the mission's
+-- mechanism, circumstance and side mission. Every kept value is a number, a boolean or a short name; anything
+-- else, and any field not named, stays out, so a report holds no names, ids or account totals.
 -- Darktide-Source-Code 185d23f0 (1.14.3).
 local Reports = {}
 
@@ -18,68 +19,162 @@ local UUID = string.rep("%x", 8)
 	.. string.rep("%x", 4)
 	.. "%-"
 	.. string.rep("%x", 12)
-local WHOLE_UUID = "^" .. UUID .. "$"
--- Fields that would tie a report to one account: wallet transaction counters, account and character experience
--- totals and mastery track totals (a track card's current). The mission's startTime becomes the report's day.
-local DROPPED = {
-	txnId = true,
-	startTime = true,
-	startXp = true,
-	currentXp = true,
-	currentXpInLevel = true,
-	neededXpForNextLevel = true,
-	current = true,
-}
+-- Steam ids, timestamps and other long counters.
+local LONG_NUMBER = string.rep("%d", 10)
 
-local function scrub_string(s)
-	return (s:gsub(UUID, "<id>"):gsub("%d%d%d%d%d%d%d%d%d%d+", "<n>"))
-end
-
--- A copy without the DROPPED fields and without fields whose value is an id; other ids become <id>.
-local function scrub(value)
-	if type(value) == "string" then
-		return scrub_string(value)
-	end
-	if type(value) ~= "table" then
+-- A finite number, a boolean, or a short name such as a mission, an item template or a currency; nil for
+-- anything else.
+local function plain(value)
+	local kind = type(value)
+	if kind == "boolean" then
+		return value
+	elseif kind == "number" then
+		return value == value and value ~= math.huge and value ~= -math.huge and value or nil
+	elseif
+		kind == "string"
+		and #value <= 128
+		and not value:find("[^%w_./%-]")
+		and not value:find(UUID)
+		and not value:find(LONG_NUMBER)
+	then
 		return value
 	end
+end
+
+-- Copies the fields the schema names: true keeps a plain value, a table copies a nested table by that schema,
+-- and { each = schema } copies each entry of a list. A missing field stays missing.
+local function pick(source, schema)
+	if type(source) ~= "table" then
+		return nil
+	end
 	local copy = {}
-	for key, item in pairs(value) do
-		local named = type(key) == "string"
-		if not (named and (DROPPED[key] or type(item) == "string" and item:find(WHOLE_UUID))) then
-			copy[named and scrub_string(key) or key] = scrub(item)
+	if schema.each then
+		for _, entry in ipairs(source) do
+			copy[#copy + 1] = pick(entry, schema.each)
+		end
+		return copy
+	end
+	for key, field in pairs(schema) do
+		if field == true then
+			copy[key] = plain(source[key])
+		else
+			copy[key] = pick(source[key], field)
 		end
 	end
 	return copy
 end
 
--- The experience each progression entry gained instead of its totals.
-local function progression(entries)
+local LARGE_SMALL = { large = true, small = true }
+local MISSION = {
+	missionName = true,
+	challenge = true,
+	resistance = true,
+	win = true,
+	endReason = true,
+	percentageComplete = true,
+	missionSize = true,
+	appliedEvent = true,
+	resources = { diamantine = LARGE_SMALL, plasteel = LARGE_SMALL },
+	sideMissions = { each = { missionName = true, count = true, win = true } },
+}
+local MODIFIERS = {
+	credits = true,
+	gearInsteadOfWeapon = true,
+	rareLoot = true,
+	sideMissionCredit = true,
+	sideMissionXp = true,
+	xp = true,
+}
+-- A card's target is checked apart: only "character" or "account" stays.
+local REWARD_CARD = {
+	kind = true,
+	level = true,
+	rewards = {
+		each = {
+			amount = true,
+			currency = true,
+			rewardType = true,
+			source = true,
+			masterId = true,
+			trackType = true,
+			fromDifficulty = true,
+			toDifficulty = true,
+			pointsEarnedFromMission = true,
+			pointsLostFromMission = true,
+			rank = true,
+			charges = true,
+			statType = true,
+			lootRetrieved = true,
+			details = {
+				fromCircumstance = true,
+				fromSideMission = true,
+				fromSideMissionBonus = true,
+				fromTotalBonus = true,
+				total = true,
+			},
+			overrides = { rarity = true, itemLevel = true, baseItemLevel = true, characterLevel = true },
+			reward = { xp = true },
+			trackDetails = { mastery = true, slot = true },
+		},
+	},
+}
+local CARD_TARGETS = { character = true, account = true }
+
+local function reward_cards(cards)
+	if type(cards) ~= "table" then
+		return nil
+	end
 	local copy = {}
-	for _, entry in ipairs(type(entries) == "table" and entries or {}) do
+	for _, card in ipairs(cards) do
+		local kept = pick(card, REWARD_CARD)
+		if kept then
+			kept.target = CARD_TARGETS[card.target] and card.target or nil
+			copy[#copy + 1] = kept
+		end
+	end
+	return copy
+end
+
+-- The experience each progression entry gained instead of its totals, and the operative's level.
+local function progression(entries)
+	if type(entries) ~= "table" then
+		return nil
+	end
+	local copy = {}
+	for _, entry in ipairs(entries) do
 		if type(entry) == "table" then
-			local scrubbed = scrub(entry)
-			if type(entry.currentXp) == "number" and type(entry.startXp) == "number" then
-				scrubbed.gainedXp = entry.currentXp - entry.startXp
-			end
-			copy[#copy + 1] = scrubbed
+			local gained = type(entry.currentXp) == "number"
+				and type(entry.startXp) == "number"
+				and entry.currentXp - entry.startXp
+			copy[#copy + 1] = {
+				type = plain(entry.type),
+				gainedXp = gained and plain(gained) or nil,
+				currentLevel = entry.type == "character" and plain(entry.currentLevel) or nil,
+			}
 		end
 	end
 	return copy
 end
 
 -- eor: the end-of-round report; account_id: the local player's (ProgressionManager._parse_report picks the
--- participant the same way); game_version: APPLICATION_SETTINGS.game_version; date: os.date. Returns the report,
--- or nil and the reason.
-function Reports.build(eor, account_id, game_version, date)
+-- participant the same way); game_version: APPLICATION_SETTINGS.game_version; context: the mission's
+-- mechanism, circumstance and side mission, as the mechanism manager knows them. Returns the report, or nil and
+-- the reason.
+function Reports.build(eor, account_id, game_version, context)
 	local mission = type(eor) == "table" and eor.mission
 	local participants = type(eor) == "table" and type(eor.team) == "table" and eor.team.participants
 	if type(mission) ~= "table" or type(participants) ~= "table" then
 		return nil, "the report has no mission or team"
 	end
+	if type(account_id) ~= "string" or account_id == "" then
+		return nil, "no signed-in account"
+	end
 	local participant
 	for _, entry in ipairs(participants) do
 		if type(entry) == "table" and entry.accountId == account_id then
+			if participant then
+				return nil, "the report has several participants for the signed-in account"
+			end
 			participant = entry
 		end
 	end
@@ -88,25 +183,21 @@ function Reports.build(eor, account_id, game_version, date)
 	end
 	-- rewardModifiers holds one entry per participant, keyed by its account or character id.
 	local modifiers = type(mission.rewardModifiers) == "table" and mission.rewardModifiers or {}
-	local played = {}
-	for key, value in pairs(mission) do
-		if key ~= "rewardModifiers" then
-			played[key] = value
-		end
-	end
 	local details = type(participant.characterDetails) == "table" and participant.characterDetails or {}
-	local started = tonumber(mission.startTime)
+	local seconds = mission.playTimeSeconds
 	return {
 		format = Reports.FORMAT,
-		game_version = game_version,
-		day = date("!%Y-%m-%d", started and math.floor(started / 1000)),
+		game_version = plain(game_version),
+		mechanism = plain(context.mechanism),
+		circumstance = plain(context.circumstance),
+		side_mission = plain(context.side_mission),
 		team_size = #participants,
-		archetype = details.archetype,
-		mission = scrub(played),
-		modifiers = scrub(modifiers[participant.accountId] or modifiers[participant.characterId]),
+		archetype = plain(details.archetype),
+		minutes = type(seconds) == "number" and plain(math.floor(seconds / 60 + 0.5)) or nil,
+		mission = pick(mission, MISSION),
+		modifiers = pick(modifiers[participant.accountId] or modifiers[participant.characterId], MODIFIERS),
 		progression = progression(participant.progression),
-		reward_cards = scrub(participant.rewardCards),
-		statistics = scrub(participant.sessionStatistics),
+		reward_cards = reward_cards(participant.rewardCards),
 	}
 end
 

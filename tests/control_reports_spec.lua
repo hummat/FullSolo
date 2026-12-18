@@ -1,32 +1,78 @@
 -- Run from the repository root with busted on LuaJIT: busted tests/control_reports_spec.lua.
--- Privacy boundary of FullSoloControl's mission reports: a report keeps what the mission paid the local player
--- and leaves out names, ids, other players and account totals. The fixture follows a recorded online report's
--- shape (GET /gameplay/sessions/<id>/eor, 2026-12-09).
+-- Privacy boundary of FullSoloControl's mission reports: a report keeps only the named fields of what the mission
+-- paid the local player. The fixture follows a recorded online report's shape (GET /gameplay/sessions/<id>/eor,
+-- 2026-12-09) and carries identifying values in kept and dropped places.
 local Reports = dofile("mods/FullSoloControl/scripts/mods/FullSoloControl/reports.lua")
+local has_cjson, cjson = pcall(require, "cjson")
+local json = has_cjson and cjson or require("dkjson")
 
 local ACCOUNT = "0a1b2c3d-0000-4000-8000-000000000001"
 local CHARACTER = "0a1b2c3d-0000-4000-8000-000000000002"
 local OTHER_ACCOUNT = "0a1b2c3d-0000-4000-8000-000000000003"
-local OTHER_CHARACTER = "0a1b2c3d-0000-4000-8000-000000000004"
+local GEAR = "0a1b2c3d-0000-4000-8000-0000000000bb"
+local CONTEXT = { mechanism = "adventure", circumstance = "hunting_grounds_01", side_mission = "side_mission_grimoire" }
 
-local function participant(account, character, name, archetype, xp)
+-- Every path a report may hold; [] stands for a list entry.
+local ALLOWED = {}
+for path in
+	([[
+format game_version mechanism circumstance side_mission team_size archetype minutes
+mission mission.missionName mission.challenge mission.resistance mission.win mission.endReason
+mission.percentageComplete mission.missionSize mission.appliedEvent mission.resources
+mission.resources.diamantine mission.resources.diamantine.large mission.resources.diamantine.small
+mission.resources.plasteel mission.resources.plasteel.large mission.resources.plasteel.small
+mission.sideMissions mission.sideMissions[] mission.sideMissions[].missionName mission.sideMissions[].count
+mission.sideMissions[].win
+modifiers modifiers.credits modifiers.gearInsteadOfWeapon modifiers.rareLoot modifiers.sideMissionCredit
+modifiers.sideMissionXp modifiers.xp
+progression progression[] progression[].type progression[].gainedXp progression[].currentLevel
+reward_cards reward_cards[] reward_cards[].kind reward_cards[].level reward_cards[].target
+reward_cards[].rewards reward_cards[].rewards[]
+]]):gmatch("%S+")
+do
+	ALLOWED[path] = true
+end
+for field in
+	([[
+amount currency rewardType source masterId trackType fromDifficulty toDifficulty pointsEarnedFromMission
+pointsLostFromMission rank charges statType lootRetrieved details details.fromCircumstance details.fromSideMission
+details.fromSideMissionBonus details.fromTotalBonus details.total overrides overrides.rarity overrides.itemLevel
+overrides.baseItemLevel overrides.characterLevel reward reward.xp trackDetails trackDetails.mastery
+trackDetails.slot
+]]):gmatch("%S+")
+do
+	ALLOWED["reward_cards[].rewards[]." .. field] = true
+end
+
+local function paths(value, prefix, found)
+	for key, item in pairs(value) do
+		local path = type(key) == "number" and prefix .. "[]" or (prefix == "" and key or prefix .. "." .. key)
+		found[#found + 1] = path
+		if type(item) == "table" then
+			paths(item, path, found)
+		end
+	end
+	return found
+end
+
+local function participant(account, name, xp)
 	return {
 		accountId = account,
-		characterId = character,
-		characterDetails = { id = character, name = name, archetype = archetype, prison_number = "1234-5678" },
+		characterId = CHARACTER,
+		characterDetails = { archetype = "broker", name = name, prison_number = "1234-5678" },
 		progression = {
-			{ id = character, type = "character", startXp = 8115, currentXp = 8115 + xp, currentLevel = 6 },
+			{ id = CHARACTER, type = "character", startXp = 8115, currentXp = 8115 + xp, currentLevel = 6 },
 			{ id = account, type = "account", startXp = 1279235, currentXp = 1279235 + xp, currentLevel = 18 },
 		},
 		rewardCards = {
-			{ kind = "xp", rewards = { { rewardType = "xp", source = "salary", amount = xp } } },
 			{
 				kind = "track",
-				target = "account",
+				target = account,
+				secretCardField = "card-junk",
 				rewards = {
 					{
 						rewardType = "track",
-						trackId = "0a1b2c3d-0000-4000-8000-0000000000aa",
+						trackId = GEAR,
 						trackType = "mastery",
 						trackDetails = { mastery = "bespoke_shotgun_p2", slot = "slot_primary" },
 						current = { xp = 38901, tier = 4 },
@@ -36,12 +82,15 @@ local function participant(account, character, name, archetype, xp)
 			},
 			{
 				kind = "salary",
+				target = "character",
 				rewards = {
 					{
 						rewardType = "currency",
 						currency = "credits",
+						source = "76561198012345678",
 						amount = 9300,
-						details = { txnId = 2166, total = 9300, fromCircumstance = 1860 },
+						secretRewardField = "reward-junk",
+						details = { txnId = 21661, total = 9300, fromCircumstance = 1860, [GEAR] = 5 },
 					},
 				},
 			},
@@ -50,13 +99,20 @@ local function participant(account, character, name, archetype, xp)
 				rewards = {
 					{
 						rewardType = "gear",
-						gearId = "0a1b2c3d-0000-4000-8000-0000000000bb",
-						masterId = "content/items/weapons/player/ranged/shotgun_p2_m3",
-						overrides = {
-							rarity = 3,
-							itemLevel = 186,
-							perks = { { id = "content/items/perks/ranged_common/wield_increase_stamina", rarity = 1 } },
-						},
+						gearId = GEAR,
+						masterId = "content/items/" .. GEAR,
+						overrides = { rarity = 3, itemLevel = 186, perks = { { id = "perk-junk" } } },
+					},
+				},
+			},
+			{
+				kind = "havocOrder",
+				rewards = {
+					{
+						fromPoints = 40411,
+						toPoints = 40422,
+						pointsEarnedFromMission = 11,
+						statChanges = { { fromValue = 50533, toValue = 50544 } },
 					},
 				},
 			},
@@ -65,89 +121,98 @@ local function participant(account, character, name, archetype, xp)
 	}
 end
 
-local function eor()
+local function eor(participants)
 	return {
 		sessionId = "0a1b2c3d-0000-4000-8000-0000000000cc",
-		serverDetails = { properties = { ip = "203.0.113.7", aws_instance_id = "i-0123456789abcdef0" } },
+		serverDetails = { properties = { ip = "203.0.113.7" } },
 		mission = {
 			missionName = "spillway",
 			challenge = 3,
 			resistance = 3,
 			win = true,
-			appliedEvent = "story_spillway_03",
+			playTimeSeconds = 1310,
 			startTime = "1796843252199",
-			rewardModifiers = {
-				[OTHER_ACCOUNT] = { xp = 0, credits = 0 },
-				[ACCOUNT] = { xp = 0.1, credits = 0 },
-			},
+			[GEAR] = "uuid-key-junk",
+			rewardModifiers = { [OTHER_ACCOUNT] = { xp = 0 }, [ACCOUNT] = { xp = 0.1, credits = 0 } },
 		},
-		team = {
-			participants = {
-				participant(OTHER_ACCOUNT, OTHER_CHARACTER, "Teammate Name", "zealot", 999),
-				participant(ACCOUNT, CHARACTER, "Own Name", "broker", 4000),
-			},
-		},
+		team = { participants = participants },
 	}
 end
 
--- Every key and value of a table as text, keys sorted, so a search covers the whole report.
-local function dump(value)
-	if type(value) ~= "table" then
-		return tostring(value)
-	end
-	local keys = {}
-	for key in pairs(value) do
-		keys[#keys + 1] = key
-	end
-	table.sort(keys, function(x, y)
-		return tostring(x) < tostring(y)
-	end)
-	local parts = {}
-	for _, key in ipairs(keys) do
-		parts[#parts + 1] = tostring(key) .. "=" .. dump(value[key])
-	end
-	return "{" .. table.concat(parts, ",") .. "}"
-end
-
 describe("mission reports", function()
-	it("keep what the mission paid the local player and nothing that identifies anyone", function()
-		local report = assert(Reports.build(eor(), ACCOUNT, "1.14.3-b1234567", os.date))
-		local text = dump(report)
+	it("keep only the named fields of what the mission paid the local player", function()
+		local report = assert(
+			Reports.build(
+				eor({ participant(OTHER_ACCOUNT, "Teammate Name", 999), participant(ACCOUNT, "Own Name", 4000) }),
+				ACCOUNT,
+				"1.14.3",
+				CONTEXT
+			)
+		)
 
-		assert.are.equal("2026-12-09", report.day, "startTime becomes the UTC day")
-		assert.are.equal(2, report.team_size)
-		assert.are.equal("broker", report.archetype, "the signed-in account's participant, not the first one")
-		assert.are.same({ xp = 0.1, credits = 0 }, report.modifiers, "the local participant's reward modifiers")
-		assert.are.equal(4000, report.progression[1].gainedXp)
-		assert.are.equal(19200, report.reward_cards[2].rewards[1].reward.xp, "the mastery a weapon earned")
-		assert.are.equal(9300, report.reward_cards[3].rewards[1].amount)
-		local drop = report.reward_cards[4].rewards[1]
-		assert.are.equal("content/items/weapons/player/ranged/shotgun_p2_m3", drop.masterId, "item templates stay")
-		assert.are.equal("content/items/perks/ranged_common/wield_increase_stamina", drop.overrides.perks[1].id)
-		assert.are.equal("spillway", report.mission.missionName)
-
-		assert.is_nil(text:find("%x%x%x%x%x%x%x%x%-%x%x%x%x%-"), "no ids: " .. text)
+		for _, path in ipairs(paths(report, "", {})) do
+			assert.is_true(ALLOWED[path], path .. " is not a report field")
+		end
+		local text = json.encode(report)
+		assert.is_nil(text:find("%x%x%x%x%x%x%x%x%-%x%x%x%x%-"), "an id leaked: " .. text)
 		for _, leak in ipairs({
 			"Own Name",
 			"Teammate Name",
-			"zealot",
 			"1234-5678",
 			"203.0.113.7",
 			"1796843252199",
+			"76561198012345678",
+			"content/items",
+			"junk",
 			"1279235",
-			"1283235",
 			"38901",
-			"2166",
+			"21661",
+			"40411",
+			"40422",
+			"50533",
+			"1472",
 		}) do
 			assert.is_nil(text:find(leak, 1, true), leak .. " leaked: " .. text)
 		end
 
-		local missing, reason = Reports.build(eor(), "0a1b2c3d-0000-4000-8000-0000000000dd", "1.14.3", os.date)
-		assert.is_nil(missing)
-		assert.is_truthy(reason:find("no participant"), "a report without the signed-in account saves nothing")
+		assert.are.equal("hunting_grounds_01", report.circumstance)
+		assert.are.equal(22, report.minutes)
+		assert.are.same({ xp = 0.1, credits = 0 }, report.modifiers, "the local participant's reward modifiers")
+		assert.are.same({
+			{ type = "character", gainedXp = 4000, currentLevel = 6 },
+			{ type = "account", gainedXp = 4000 },
+		}, report.progression)
+		assert.are.equal(19200, report.reward_cards[1].rewards[1].reward.xp, "the mastery a weapon earned")
+		assert.are.same({
+			rewardType = "currency",
+			currency = "credits",
+			amount = 9300,
+			details = { total = 9300, fromCircumstance = 1860 },
+		}, report.reward_cards[2].rewards[1])
+		assert.are.equal("character", report.reward_cards[2].target)
+		assert.are.equal(11, report.reward_cards[4].rewards[1].pointsEarnedFromMission)
 	end)
 
-	it("share the reports not shared yet, as whole lines that fit one issue", function()
+	for _, case in ipairs({
+		{ "without a signed-in account", nil, { participant(ACCOUNT, "Own Name", 1) } },
+		{ "without the signed-in account's participant", ACCOUNT, { participant(OTHER_ACCOUNT, "Other", 1) } },
+		{
+			"with two participants for the signed-in account",
+			ACCOUNT,
+			{
+				participant(ACCOUNT, "Own Name", 1),
+				participant(ACCOUNT, "Own Name", 1),
+			},
+		},
+	}) do
+		it("save nothing " .. case[1], function()
+			local report, reason = Reports.build(eor(case[3]), case[2], "1.14.3", CONTEXT)
+			assert.is_nil(report)
+			assert.is_string(reason)
+		end)
+	end
+
+	it("share the reports not shared yet, as whole lines that fit one batch", function()
 		local text = "aaaa\nbbbb\ncccc\ndddd\n"
 		assert.are.same({ "bbbb\ncccc", 2, 1 }, { Reports.batch(text, 1, 9) })
 		assert.are.same({ "", 0, 0 }, { Reports.batch(text, 4, 9) })

@@ -21,10 +21,10 @@ local SETUP = "Set up FullSolo's launch option in Steam as FullSolo's README des
 local REPORTS = DIR .. "reward_reports.jsonl"
 local REPORTS_STATE = DIR .. "reward_reports"
 local REPORTS_SHOWN = "mods/FullSoloControl/reward_reports.jsonl in your Darktide folder"
--- The GitHub issue form for reports (.github/ISSUE_TEMPLATE/reward-reports.yml).
-local SHARE_URL = "https://github.com/hummat/FullSolo/issues/new?template=reward-reports.yml"
--- GitHub takes at most 65,536 characters in an issue body; the form's headings use some of them.
-local SHARE_MAX_BYTES = 60000
+-- The Google Form players paste their reports into: one paragraph answer, no sign-in.
+local SHARE_URL = "https://forms.gle/NnZ8vMqxr3rrCibd6"
+-- Google Forms takes about 32,000 characters per answer (reported by users; Google doesn't document a limit).
+local SHARE_MAX_BYTES = 20000
 -- FullSolo offers to share once this many reports have come since its last offer.
 local OFFER_EVERY = 5
 
@@ -70,15 +70,18 @@ local function read_file(path)
 	return ok and bytes or nil
 end
 
+-- Writes text to an open file and closes it. file:write returns the file and file:close true when they work,
+-- and nil and the error otherwise.
+local function write_and_close(file, text)
+	local wrote, written = pcall(file.write, file, text)
+	local closing, closed = pcall(file.close, file)
+	return wrote and written ~= nil and closing and closed == true
+end
+
 -- Writes text and reads it back (FullSoloOffline save.lua write_verified).
 local function write_file(path, text)
 	local file = io.open(path, "wb")
-	if not file then
-		return false
-	end
-	local written = pcall(file.write, file, text)
-	local closed = pcall(file.close, file)
-	return written and closed and read_file(path) == text
+	return file ~= nil and write_and_close(file, text) and read_file(path) == text
 end
 
 -- How the next start plays without a choice, as tools/fullsolo.py sets it up: offline when FullSoloOffline
@@ -170,34 +173,78 @@ local function save_reports_state()
 	if write_file(REPORTS_STATE, Reports.format_state(reports)) then
 		return true
 	end
-	notify("FullSolo could not save your answer about mission reports: it cannot write " .. REPORTS_STATE .. ".", true)
+	notify(
+		"FullSolo could not save how far you shared your mission reports: it cannot write " .. REPORTS_STATE .. ".",
+		true
+	)
 	return false
 end
 
+-- Saving starts only once the answer is saved, so a start that cannot save it never saves reports unasked.
+-- Stopping takes effect at once. Returns whether the answer was saved.
 local function set_consent(consent)
+	local previous = reports.consent
 	reports.consent = consent
-	mod:set("reward_reports", consent == "yes")
-	if save_reports_state() then
-		log("REPORTS consent=" .. consent)
+	local saved = write_file(REPORTS_STATE, Reports.format_state(reports))
+	if not saved and consent == "yes" then
+		reports.consent = previous
+		notify(
+			"FullSolo doesn't save mission reports: it cannot write " .. REPORTS_STATE .. " to keep your answer.",
+			true
+		)
+	elseif not saved then
+		notify(
+			"FullSolo stopped saving mission reports for this start, but it cannot write "
+				.. REPORTS_STATE
+				.. ", so it saves them again after a restart.",
+			true
+		)
 	end
+	mod:set("reward_reports", reports.consent == "yes")
+	log("REPORTS consent=" .. tostring(reports.consent) .. " saved=" .. tostring(saved))
+	return saved
 end
+
+-- The mission's mechanism, circumstance and side mission (mechanism_manager.lua:158-160,398-400;
+-- mechanism_adventure.lua:155-185), or none when the mechanism is gone or holds another mission.
+local function mission_context(mission_name)
+	local mechanism = Managers.mechanism
+	local ok, data = pcall(function()
+		return mechanism:mechanism_data()
+	end)
+	if not (mission_name ~= nil and ok and type(data) == "table" and data.mission_name == mission_name) then
+		return {}
+	end
+	return {
+		mechanism = mechanism:mechanism_name(),
+		circumstance = data.circumstance_name,
+		side_mission = data.side_mission,
+	}
+end
+
+-- The session of the last report saved at this start, so a report the game parses twice is saved once.
+local last_session_id = nil
 
 local function save_report(eor)
 	-- The local player's account, as ProgressionManager._parse_report finds it (progression_manager.lua:205-208).
 	local account_id = Managers.player:player(Network.peer_id(), 1):account_id()
-	local built, reason = Reports.build(eor, account_id, APPLICATION_SETTINGS.game_version, Mods.lua.os.date)
+	local mission_name = type(eor) == "table" and type(eor.mission) == "table" and eor.mission.missionName or nil
+	local built, reason =
+		Reports.build(eor, account_id, APPLICATION_SETTINGS.game_version, mission_context(mission_name))
 	if not built then
 		log("REPORT skipped: " .. reason)
 		return
 	end
-	local line = cjson.encode(built) .. "\n"
+	if eor.sessionId ~= nil and eor.sessionId == last_session_id then
+		log("REPORT skipped: already saved")
+		return
+	end
 	local file = io.open(REPORTS, "ab")
-	local written = file and pcall(file.write, file, line)
-	local closed = file and pcall(file.close, file)
-	if not (written and closed) then
+	if not (file and write_and_close(file, cjson.encode(built) .. "\n")) then
 		notify("FullSolo could not save this mission's report: it cannot write " .. REPORTS .. ".", true)
 		return
 	end
+	last_session_id = eor.sessionId
 	local waiting = math.max(0, Reports.count(read_file(REPORTS) or "") - reports.shared)
 	log("REPORT saved mission=" .. tostring(built.mission.missionName) .. " waiting=" .. waiting)
 	notify("FullSolo saved what this mission paid you. Reports not shared yet: " .. waiting .. ".")
@@ -216,8 +263,63 @@ mod:hook_safe("ProgressionManager", "_parse_report", function(self, eor)
 	end
 end)
 
--- Copies the reports not shared yet, as many as fit into one issue, and opens the issue form. The player pastes
--- the reports and submits the form; FullSolo sends them nowhere.
+-- At most one popup per online start, at the operative selection: the question whether to save reports until
+-- the player answers it, then an offer to share once OFFER_EVERY reports have come since the last offer. Sharing
+-- adds a popup that asks whether the player submitted the form.
+local popup, popup_id = nil, nil
+if not rawget(_G, "FULLSOLO_OFFLINE") and installed_mode() ~= "offline" then
+	local total = Reports.count(read_file(REPORTS) or "")
+	if reports.consent == nil then
+		popup = "ask"
+	elseif reports.consent == "yes" and total > reports.shared and total - reports.offered >= OFFER_EVERY then
+		popup = "share"
+	end
+end
+
+local function open_popup(kind, context)
+	-- ui_manager.lua:1472-1512 queues the popup and hands its id to the callback.
+	local ok, err = pcall(Managers.event.trigger, Managers.event, "event_show_ui_popup", context, function(id)
+		popup_id = id
+	end)
+	log("REPORTS popup=" .. kind .. (ok and "" or " error " .. tostring(err)))
+end
+
+local function option(text, callback, hotkey)
+	-- Options take unlocalized text with no_localization (constant_element_popup_handler.lua:513-522).
+	return {
+		text = text,
+		no_localization = true,
+		close_on_pressed = true,
+		hotkey = hotkey,
+		callback = function()
+			popup_id = nil
+			callback()
+		end,
+	}
+end
+
+-- Asks whether the player submitted the copied reports. Only Submitted counts them as shared, so the next share
+-- offers them again until then.
+local function confirm_shared(count, total)
+	open_popup("confirm", {
+		title_text_unlocalized = "FullSolo: did you submit your reports?",
+		description_text_unlocalized = "Choose Submitted once you have pasted the "
+			.. plural(count, "mission report")
+			.. " into the form and submitted it. If you choose Not yet, FullSolo offers the same reports next time.",
+		options = {
+			option("Submitted", function()
+				reports.shared = reports.shared + count
+				reports.offered = math.max(reports.offered, total)
+				save_reports_state()
+				log("REPORTS submitted=" .. count)
+			end),
+			option("Not yet", function() end, "back"),
+		},
+	})
+end
+
+-- Copies the reports not shared yet, as many as fit into one form, and opens the form. The player pastes the
+-- reports and submits the form; FullSolo sends them nowhere.
 local function share()
 	local text = read_file(REPORTS) or ""
 	local total = Reports.count(text)
@@ -236,59 +338,36 @@ local function share()
 		notify("FullSolo could not copy the reports. They are in " .. REPORTS_SHOWN .. ".", true)
 		return
 	end
-	reports.shared = reports.shared + count
-	reports.offered = math.max(reports.offered, total)
-	save_reports_state()
-	local opened = pcall(Application.open_url_in_browser, SHARE_URL)
-	log("REPORTS shared=" .. count .. " left=" .. left .. " browser=" .. tostring(opened))
+	-- The game opens web pages in the Steam overlay when it is on, otherwise in the browser (web_browser.lua:39-49).
+	local opened = pcall(function()
+		require("scripts/utilities/web_browser/web_browser").open(SHARE_URL)
+	end)
+	log("REPORTS copied=" .. count .. " left=" .. left .. " browser=" .. tostring(opened))
 	notify(
 		"FullSolo copied "
 			.. plural(count, "mission report")
-			.. ". Paste them into the GitHub page "
-			.. (opened and "that opened" or SHARE_URL)
+			.. ". Paste them into the form at "
+			.. SHARE_URL
 			.. " and submit it."
 			.. (left > 0 and " " .. left .. " more go with the next share." or "")
 	)
-end
-
--- At most one popup per online start, at the operative selection: the question whether to save reports until
--- the player answers it, then an offer to share once OFFER_EVERY reports have come since the last offer.
-local popup, popup_id = nil, nil
-if not rawget(_G, "FULLSOLO_OFFLINE") and installed_mode() ~= "offline" then
-	local total = Reports.count(read_file(REPORTS) or "")
-	if reports.consent == nil then
-		popup = "ask"
-	elseif reports.consent == "yes" and total > reports.shared and total - reports.offered >= OFFER_EVERY then
-		popup = "share"
+	if not popup_id then
+		confirm_shared(count, total)
 	end
-end
-
-local function option(text, callback, hotkey)
-	-- Options take unlocalized text with no_localization (constant_element_popup_handler.lua:513-522).
-	return {
-		text = text,
-		no_localization = true,
-		close_on_pressed = true,
-		hotkey = hotkey,
-		callback = function()
-			popup_id = nil
-			callback()
-		end,
-	}
 end
 
 local function popup_context(kind)
 	if kind == "ask" then
 		return {
 			title_text_unlocalized = "FullSolo: save what online missions pay you?",
-			description_text_unlocalized = "FullSolo's offline rewards are fitted to what online missions paid. "
-				.. "Most difficulties, lost missions, Havoc, Mortis Trials and expeditions still have too few "
-				.. "examples.\n\nIf you agree, FullSolo saves a short report after each online mission: the mission, "
-				.. "difficulty, result, team size and game version, and the experience, currency, mastery and items "
-				.. "it paid you. It leaves out names, ids and your account's totals.\n\nFullSolo doesn't send the "
-				.. "reports anywhere. When it offers to share them here, or when you type /fullsolo share, it copies "
-				.. "them and opens a GitHub page to paste them into. You can change your answer in Mod Options, "
-				.. "FullSolo.",
+			description_text_unlocalized = "FullSolo's offline rewards are fitted to what online missions paid, "
+				.. "and many difficulties and modes still have too few examples.\n\nIf you agree, FullSolo saves a "
+				.. "short report after each online mission: the mission, difficulty, circumstance, result, team size "
+				.. "and game version, and the experience, currency, mastery, items and Havoc rank it gave you. It "
+				.. "leaves out names, ids and your account's totals.\n\nFullSolo doesn't send the reports anywhere. "
+				.. "When it offers to share them, or when you type /fullsolo share, it copies them and opens a web "
+				.. "form to paste them into. You can't take back reports you have submitted. You can change your "
+				.. "answer in Mod Options, FullSolo.",
 			options = {
 				option("Save reports", function()
 					set_consent("yes")
@@ -307,8 +386,8 @@ local function popup_context(kind)
 		title_text_unlocalized = "FullSolo: share your mission reports?",
 		description_text_unlocalized = "FullSolo saved "
 			.. plural(total - reports.shared, "mission report")
-			.. " you haven't shared. Share copies them and opens a GitHub page in your browser; paste them into the "
-			.. "form there and submit it. You need a GitHub account.\n\nThe reports are in "
+			.. " you haven't shared. Share copies them and opens a web form; paste them into it and submit it."
+			.. "\n\nThe reports are in "
 			.. REPORTS_SHOWN
 			.. ".",
 		options = {
@@ -345,17 +424,7 @@ local function show_popup()
 	if kind == "ask" and reports.consent ~= nil then
 		return
 	end
-	-- ui_manager.lua:1472-1512 queues the popup and hands its id to the callback.
-	local ok, err = pcall(
-		Managers.event.trigger,
-		Managers.event,
-		"event_show_ui_popup",
-		popup_context(kind),
-		function(id)
-			popup_id = id
-		end
-	)
-	log("REPORTS popup=" .. kind .. (ok and "" or " error " .. tostring(err)))
+	open_popup(kind, popup_context(kind))
 end
 
 -- A popup left open outlives the main menu (state_main_menu.lua:610-635; ui_manager.lua:1522-1526). Unanswered,
@@ -379,8 +448,7 @@ mod.on_setting_changed = function(setting_id)
 		choose(mod:get("next_start"))
 	elseif setting_id == "reward_reports" then
 		local consent = mod:get("reward_reports") and "yes" or "no"
-		if consent ~= reports.consent then
-			set_consent(consent)
+		if consent ~= reports.consent and set_consent(consent) then
 			notify(
 				consent == "yes" and "FullSolo saves what your online missions pay you."
 					or "FullSolo stopped saving mission reports. The saved ones stay in " .. REPORTS_SHOWN .. "."
@@ -392,7 +460,7 @@ end
 mod:command(
 	"fullsolo",
 	"Shows how the next start plays; /fullsolo online, record or offline changes it; /fullsolo share copies "
-		.. "your mission reports for sharing.",
+		.. "your mission reports and opens the form to share them.",
 	function(choice)
 		if choice == "share" then
 			share()

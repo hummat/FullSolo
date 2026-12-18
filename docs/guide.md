@@ -36,9 +36,9 @@ Fatshark's reward rules aren't public. FullSolo's mission rewards, store prices,
 
 ## Sharing mission reports
 
-You can help FullSolo's offline rewards match online play. At an online start, a popup asks once whether FullSolo may save what your online missions pay you. If you agree, it saves a short report after each online mission in `mods/FullSoloControl/reward_reports.jsonl`: the mission, difficulty, result, team size, game version and day, and the experience, currency, mastery and items the mission paid you. A report leaves out names, ids, your teammates and your account's totals. After each mission a notice says how many reports you haven't shared.
+You can help FullSolo's offline rewards match online play. At an online start, a popup asks once whether FullSolo may save what your online missions pay you. If you agree, it saves a short report after each online mission in `mods/FullSoloControl/reward_reports.jsonl`: the mission, difficulty, circumstance, result, team size and game version, and the experience, currency, mastery, items and Havoc rank the mission gave you. A report keeps only these fields and leaves out names, ids, your teammates and your account's totals. After each mission a notice says how many reports you haven't shared.
 
-FullSolo doesn't send the reports anywhere. Once five new reports have come in, it offers to share them at the operative selection, and the chat command `/fullsolo share` does so at any time. Sharing copies the reports and opens a GitHub form in your browser; you paste them, check them and submit the form, which needs a GitHub account and is public. Mod Options, FullSolo, Save mission reports turns the saving on or off.
+FullSolo doesn't send the reports anywhere. Once five new reports have come in, it offers to share them at the operative selection, and the chat command `/fullsolo share` does so at any time. Sharing copies the reports and opens a web form; the notice names its address in case the page doesn't open. You paste the reports, check them and submit the form, then answer Submitted in the popup that follows. Answer Not yet and FullSolo offers the same reports again next time. You can't take back reports you have submitted. Mod Options, FullSolo, Save mission reports turns the saving on or off.
 
 ## Starting without a recording
 

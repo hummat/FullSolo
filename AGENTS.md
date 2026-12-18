@@ -42,6 +42,18 @@ Aim for source and test files under 1,000 lines. Split a file that approaches 2,
 
 Tests alone cannot establish offline support. Follow `docs/validation.md`: cold launch, scoped connectivity evidence, mission completion and local-state inspection. Record failures and missing prerequisites. Do not treat hot reload, online startup followed by disconnection, or a successful tool launch as offline cold-boot proof.
 
+## Releases
+
+A release is a signed annotated tag `vX.Y.Z` (message `FullSolo vX.Y.Z`) on a commit whose CI passed, the zip that `make package-windows` builds from it, and a GitHub release titled `FullSolo vX.Y.Z` with that zip and the release notes. Keep the notes and the Nexus texts in an ignored `local/release-vX.Y.md`.
+
+The Nexus upload is the user's; "Releases" in `docs/development.md` says what each field is. After the GitHub release, give the user these in chat:
+
+1. The main file `build/FullSolo-vX.Y.Z-windows.zip` and its version, `X.Y.Z` without the `v`.
+2. The file description (at most 255 characters, plain text): what this release brings, with no version prefix, since Nexus prints the version next to the file.
+3. The changelog rows for version `X.Y.Z`, one short change per row.
+4. Whether `docs/nexus-description.bbcode` changed. Update it when the release changes what works or the known limits, commit it before the release and remind the user to paste it. It describes the mod as it is and carries no release notes.
+5. The summary (at most 350 characters, plain text), only when the mod's scope changed. It describes the mod as a whole, and search results show about its first 150 characters.
+
 ## Writing for readers
 
 Decide what each text must convey before writing it, and keep only that. The README does two jobs: say what FullSolo does and why it is worth having, then get it running. Release notes, the Nexus description and issue comments state the change or finding in a few plain sentences. Details a reader may want (rules, limits, run records, source citations) go into supporting docs under `docs/`, linked once; no reader should need them. Write README, release and Nexus text for players, not developers.

@@ -368,9 +368,10 @@ local function share()
 		notify("FullSolo could not copy the reports. They are in " .. REPORTS_SHOWN .. ".", true)
 		return
 	end
-	-- The game opens web pages in the Steam overlay when it is on, otherwise in the browser (web_browser.lua:39-49).
+	-- The system browser, as the game opens pages without the Steam overlay (web_browser.lua:6-12). In the overlay
+	-- the form took the paste but did nothing on Send, and Steam's browser log showed the page's dialogs cancelled.
 	local opened = pcall(function()
-		require("scripts/utilities/web_browser/web_browser").open(SHARE_URL)
+		Application.open_url_in_browser(SHARE_URL)
 	end)
 	log("REPORTS copied=" .. count .. " left=" .. left .. " browser=" .. tostring(opened))
 	notify(

@@ -1136,7 +1136,7 @@ APPLICATION_SETTINGS = { game_version = "1.14.3" }
 cjson = { encode = function(report) return report.mission.missionName end }
 local function keep(path, text) local file = io.open(path, "wb"); file:write(text); file:close() end
 Clipboard = { put = function(text) keep("clipboard", text) return true end }
-package.loaded["scripts/utilities/web_browser/web_browser"] = { open = function(url) keep("browser", url) end }
+Application = { open_url_in_browser = function(url) keep("browser", url) end }
 local function play(name, manager)
     local eor = { sessionId = name, mission = { missionName = name } }
     eor.team = { participants = { { accountId = account } } }

@@ -229,8 +229,17 @@ local function save_report(eor)
 	-- The local player's account, as ProgressionManager._parse_report finds it (progression_manager.lua:205-208).
 	local account_id = Managers.player:player(Network.peer_id(), 1):account_id()
 	local mission_name = type(eor) == "table" and type(eor.mission) == "table" and eor.mission.missionName or nil
-	local built, reason =
-		Reports.build(eor, account_id, APPLICATION_SETTINGS.game_version, mission_context(mission_name))
+	-- A new GUID for the report's id, as the game makes one for each backend request (state_game.lua:207).
+	local made, guid = pcall(function()
+		return Application.guid()
+	end)
+	local built, reason = Reports.build(
+		eor,
+		account_id,
+		APPLICATION_SETTINGS.game_version,
+		mission_context(mission_name),
+		Reports.report_id(made and guid)
+	)
 	if not built then
 		log("REPORT skipped: " .. reason)
 		return
@@ -364,10 +373,10 @@ local function popup_context(kind)
 				.. "and many difficulties and modes still have too few examples.\n\nIf you agree, FullSolo saves a "
 				.. "short report after each online mission: the mission, difficulty, circumstance, result, team size "
 				.. "and game version, and the experience, currency, mastery, items and Havoc rank it gave you. It "
-				.. "leaves out names, ids and your account's totals.\n\nFullSolo doesn't send the reports anywhere. "
-				.. "When it offers to share them, or when you type /fullsolo share, it copies them and opens a web "
-				.. "form to paste them into. You can't take back reports you have submitted. You can change your "
-				.. "answer in Mod Options, FullSolo.",
+				.. "leaves out names, your account's ids and its totals.\n\nFullSolo doesn't send the reports "
+				.. "anywhere. When it offers to share them, or when you type /fullsolo share, it copies them and "
+				.. "opens a web form to paste them into. You can't take back reports you have submitted. You can "
+				.. "change your answer in Mod Options, FullSolo.",
 			options = {
 				option("Save reports", function()
 					set_consent("yes")

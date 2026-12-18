@@ -16,7 +16,7 @@ local CONTEXT = { mechanism = "adventure", circumstance = "hunting_grounds_01", 
 local ALLOWED = {}
 for path in
 	([[
-format game_version mechanism circumstance side_mission team_size archetype minutes
+format id game_version mechanism circumstance side_mission team_size archetype minutes
 mission mission.missionName mission.challenge mission.resistance mission.win mission.endReason
 mission.percentageComplete mission.missionSize mission.appliedEvent mission.resources
 mission.resources.diamantine mission.resources.diamantine.large mission.resources.diamantine.small
@@ -146,7 +146,8 @@ describe("mission reports", function()
 				eor({ participant(OTHER_ACCOUNT, "Teammate Name", 999), participant(ACCOUNT, "Own Name", 4000) }),
 				ACCOUNT,
 				"1.14.3",
-				CONTEXT
+				CONTEXT,
+				Reports.report_id("9F0E1D2C-3B4A-4958-A766-554433221100")
 			)
 		)
 
@@ -175,6 +176,7 @@ describe("mission reports", function()
 			assert.is_nil(text:find(leak, 1, true), leak .. " leaked: " .. text)
 		end
 
+		assert.are.equal("9f0e1d2c3b4a4958", report.id, "the report's id: the GUID's first 16 hex digits")
 		assert.are.equal("hunting_grounds_01", report.circumstance)
 		assert.are.equal(22, report.minutes)
 		assert.are.same({ xp = 0.1, credits = 0 }, report.modifiers, "the local participant's reward modifiers")
@@ -211,6 +213,14 @@ describe("mission reports", function()
 			assert.is_string(reason)
 		end)
 	end
+
+	it("take a report's id only from a random GUID", function()
+		assert.are.equal("0a1b2c3d00004000", Reports.report_id(ACCOUNT))
+		-- Version 1: the time, then the network card's address.
+		assert.is_nil(Reports.report_id("6ba7b810-9dad-11d1-80b4-00c04fd430c8"))
+		assert.is_nil(Reports.report_id("0a1b2c3d00004000800000000000000a"))
+		assert.is_nil(Reports.report_id(false))
+	end)
 
 	it("share the reports not shared yet, as whole lines that fit one batch", function()
 		local text = "aaaa\nbbbb\ncccc\ndddd\n"

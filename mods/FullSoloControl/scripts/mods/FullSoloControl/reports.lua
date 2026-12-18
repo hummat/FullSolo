@@ -3,7 +3,8 @@
 -- participant of the game's end-of-round report (progression_manager.lua:71-108,205-208,735-746; card kinds and
 -- reward fields in dummy_session_report.lua:75-365), and adds the team size, the game version and the mission's
 -- mechanism, circumstance and side mission. Every kept value is a number, a boolean or a short name; anything
--- else, and any field not named, stays out, so a report holds no names, ids or account totals.
+-- else, and any field not named, stays out, so a report holds no names, account or session ids or account totals.
+-- Its own id is random (Reports.report_id).
 -- Darktide-Source-Code 185d23f0 (1.14.3).
 local Reports = {}
 
@@ -156,11 +157,24 @@ local function progression(entries)
 	return copy
 end
 
+-- A report's own id: the first 16 hex digits of a random (version 4) GUID, so a report shared twice can be told
+-- apart from two missions that paid the same. Any other GUID gives none, since a version 1 GUID holds the time
+-- and the network card's address.
+function Reports.report_id(guid)
+	if
+		type(guid) ~= "string"
+		or not guid:find("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-4%x%x%x%-[89abAB]%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")
+	then
+		return nil
+	end
+	return guid:gsub("%-", ""):sub(1, 16):lower()
+end
+
 -- eor: the end-of-round report; account_id: the local player's (ProgressionManager._parse_report picks the
 -- participant the same way); game_version: APPLICATION_SETTINGS.game_version; context: the mission's
--- mechanism, circumstance and side mission, as the mechanism manager knows them. Returns the report, or nil and
--- the reason.
-function Reports.build(eor, account_id, game_version, context)
+-- mechanism, circumstance and side mission, as the mechanism manager knows them; id: Reports.report_id's. Returns
+-- the report, or nil and the reason.
+function Reports.build(eor, account_id, game_version, context, id)
 	local mission = type(eor) == "table" and eor.mission
 	local participants = type(eor) == "table" and type(eor.team) == "table" and eor.team.participants
 	if type(mission) ~= "table" or type(participants) ~= "table" then
@@ -187,6 +201,8 @@ function Reports.build(eor, account_id, game_version, context)
 	local seconds = mission.playTimeSeconds
 	return {
 		format = Reports.FORMAT,
+		-- Not a plain value: 16 hex digits can hold a run of 10 decimal digits.
+		id = id,
 		game_version = plain(game_version),
 		mechanism = plain(context.mechanism),
 		circumstance = plain(context.circumstance),

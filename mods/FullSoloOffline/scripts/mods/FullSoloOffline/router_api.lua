@@ -8,13 +8,12 @@ local lib = ...
 -- offered no challenge 1 mission, so challenge 1 repeats challenge 2.
 local REWARD_CREDITS = { 4180, 4180, 7440, 14820, 19950 }
 local REWARD_XP = { 2000, 2000, 3100, 4250, 5450 }
--- Weapon mastery xp a won mission adds to each equipped weapon's track. Four online wins at challenge 3
--- (record of 2026-12-09) each paid 19200 per weapon whatever their circumstance, play time or kills. Other
--- challenges are unobserved: FullSolo scales 19200 by the challenge's xp against challenge 3's.
-local MASTERY_XP = {}
-for level, xp in ipairs(REWARD_XP) do
-	MASTERY_XP[level] = math.floor(19200 * xp / REWARD_XP[3] + 0.5)
-end
+-- Weapon mastery xp a won mission of size 1 adds to each equipped weapon's track, by challenge. Four online wins
+-- at challenge 3 (record of 2026-12-09) each paid 19200 per weapon whatever their circumstance, play time or
+-- kills. One at challenge 2, op_train (mission size 0.45, shared report of 2026-12-18), paid 6480: 14400 at
+-- size 1 if mastery scales with the size as the board's credits and xp do (missions.lua STORY_SIZE). FullSolo
+-- extends the line through both, 4800 per challenge, to challenges 4 and 5; challenge 1 repeats challenge 2.
+local MASTERY_XP = { 14400, 14400, 19200, 24000, 28800 }
 
 -- Builds the router over the shared context once every other part has registered.
 return function(ctx)
@@ -122,8 +121,8 @@ return function(ctx)
 		-- game mode as `mission`; materials = { plasteel = n, diamantine = n } as the tactical overlay
 		-- counts them. A repeated call for the same mission grants nothing; mission_seq counts grants.
 		-- board: missions.lua's reward of the board entry the mission was started from ({ credits, xp,
-		-- circumstance_xp, side_mission_xp, label }), paid instead of the challenge medians; nil for missions
-		-- started elsewhere (SoloPlay's menu).
+		-- circumstance_xp, side_mission_xp, size, label }), paid instead of the challenge medians and scaling the
+		-- mastery xp by the entry's mission size; nil for missions started elsewhere (SoloPlay's menu).
 		-- played: { mission_name, circumstance_name, resistance, stats } of the mission, for story, threat level
 		-- and contract progress (contract_gain); nil skips story and threat level progress, and threat level
 		-- progress also needs resistance.
@@ -163,7 +162,7 @@ return function(ctx)
 			-- FullSolo's mastery rule (MASTERY_XP): the mastery track of each weapon the operative holds in
 			-- slot_primary and slot_secondary gains the challenge's mastery xp, up to the track's last tier.
 			-- Claimed tiers stay; early.lua claims the tiers reached.
-			local mastery_xp = MASTERY_XP[level]
+			local mastery_xp = math.floor(MASTERY_XP[level] * (board and board.size or 1) + 0.5)
 			-- `mastery` lists each credited track as progression_manager.lua:493-529 reads a track reward card
 			-- (weapon_slot, gainedXp, startXp, trackId, masteryId = the weapon's trait category).
 			local raised, mastery = {}, {}

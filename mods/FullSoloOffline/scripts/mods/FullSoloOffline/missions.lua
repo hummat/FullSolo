@@ -572,7 +572,8 @@ function Missions.new(require, generator, now_ms, campaigns, expedition_tracks)
 	-- totals them (view_element_mission_board_objectives_info.lua:368-374), plus the side mission's extra
 	-- only when the side objective was completed (`side_done`). Online the server receives the side result
 	-- (sideMissions[1].win, session_stat_events.lua:24-26); how it pays is unobserved. circumstance_xp and
-	-- side_mission_xp are the extras inside xp, for the end-of-round experience card.
+	-- side_mission_xp are the extras inside xp, for the end-of-round experience card; size is the entry's
+	-- mission size, which scales its mastery xp (router_api.lua MASTERY_XP).
 	function missions.reward(entry, side_done)
 		local credits, xp, circumstance_xp, side_mission_xp = entry.credits, entry.xp, 0, 0
 		local extra = entry.extraRewards or {}
@@ -587,6 +588,7 @@ function Missions.new(require, generator, now_ms, campaigns, expedition_tracks)
 			xp = xp + circumstance_xp + side_mission_xp,
 			circumstance_xp = circumstance_xp,
 			side_mission_xp = side_mission_xp,
+			size = entry.missionSize or 1,
 			label = "index="
 				.. entry.displayIndex
 				.. " map="

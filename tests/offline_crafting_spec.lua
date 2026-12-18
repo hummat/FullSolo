@@ -752,7 +752,7 @@ describe("offline crafting", function()
 		local mission = router.mission_complete({}, "won", 1, { plasteel = 0, diamantine = 0 })
 		assert.is_true(mission ~= nil, "mission reward")
 		assert.is_true(
-			logged("REWARD mastery tracks=1 xp=+12387") and track_state(axe_track).xpTracked == 600,
+			logged("REWARD mastery tracks=1 xp=+14400") and track_state(axe_track).xpTracked == 600,
 			"mission mastery xp"
 		)
 		local credited = mission and mission.mastery or {}
@@ -772,6 +772,10 @@ describe("offline crafting", function()
 				and request(tiers .. "4", { method = "POST" }) == nil,
 			"claims follow mission xp"
 		)
+		-- A board entry's mission size scales its mastery xp: online op_train at challenge 2, size 0.45, paid 6480.
+		local story = { credits = 1880, xp = 1125, circumstance_xp = 170, side_mission_xp = 0, size = 0.45, label = "" }
+		router.mission_complete({}, "won", 2, { plasteel = 0, diamantine = 0 }, story)
+		assert.is_true(logged("REWARD mastery tracks=1 xp=+6480"), "a board entry's mastery xp not scaled by its size")
 	end)
 
 	it("reloads crafted gear, removals, wallets, mastery and the sticker book from the save", function()

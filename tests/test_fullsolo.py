@@ -1180,7 +1180,9 @@ end
         self.run_control(game + 'commands.fullsolo("share"); press("Submitted")')
         self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\naccount=me\nshared=2\noffered=2\n")
         _, shown = self.run_control(game + 'play("c"); commands.fullsolo("share"); press("Submitted")')
-        self.assertIn("copied 1 mission report.", shown[-1][1], "a share repeated reports shared at an earlier start")
+        self.assertIn(
+            "copied 1 mission report and", shown[-1][1], "a share repeated reports shared at an earlier start"
+        )
         self.assertEqual(clipboard.read_text(encoding="utf-8"), "c")
         self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\naccount=me\nshared=3\noffered=3\n")
         self.run_control('ACCOUNT = "you"\n' + game + 'play("e")')

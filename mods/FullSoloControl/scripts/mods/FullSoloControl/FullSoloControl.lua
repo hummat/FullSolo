@@ -318,9 +318,10 @@ end
 local function confirm_shared(count, total)
 	open_popup("confirm", {
 		title_text_unlocalized = "FullSolo: did you submit your reports?",
-		description_text_unlocalized = "Choose Submitted once you have pasted the "
+		description_text_unlocalized = "Switch to your web browser, paste the "
 			.. plural(count, "mission report")
-			.. " into the form and submitted it. If you choose Not yet, FullSolo offers the same reports next time.",
+			.. " into the form and submit it, then choose Submitted. If you choose Not yet, FullSolo offers the same "
+			.. "reports next time.",
 		options = {
 			option("Submitted", function()
 				reports.shared = reports.shared + count
@@ -377,9 +378,10 @@ local function share()
 	notify(
 		"FullSolo copied "
 			.. plural(count, "mission report")
-			.. ". Paste them into the form at "
+			.. " and opened the form in your web browser, behind the game. Switch to it with Alt+Tab, paste the "
+			.. "reports and submit the form. If no browser opened, the form is at "
 			.. SHARE_URL
-			.. " and submit it."
+			.. "."
 			.. (left > 0 and " " .. left .. " more go with the next share." or "")
 	)
 	if not popup_id then

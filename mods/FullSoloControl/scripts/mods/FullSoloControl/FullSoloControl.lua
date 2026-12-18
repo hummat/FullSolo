@@ -3,8 +3,10 @@
 -- option, Steam runs `fullsolo.py launch` before each start (tools/fullsolo.py launch): it applies the
 -- choice saved in next_start, empties that file and leaves a report in last_start, which this mod shows
 -- once and copies to the game log.
+-- It also saves mission reward reports (reports.lua) once the player agrees, and copies them for sharing.
 local mod = get_mod("FullSoloControl")
 local io = Mods.lua.io -- DML binaries/mod_loader:19-33 retains io after the global is removed.
+local Reports = Mods.file.dofile("FullSoloControl/scripts/mods/FullSoloControl/reports")
 
 -- The game runs in binaries/. tools/fullsolo.py CONTROL, NEXT_START, LAST_START and REPORT_HEADER.
 local DIR = "./../mods/FullSoloControl/"
@@ -15,6 +17,16 @@ local LOAD_ORDER = "./../mods/mod_load_order.txt"
 local CAPTURE_MARKER = "./../mods/FullSoloProbe/FULLSOLO_CAPTURE"
 local CHOICES = { online = "online", record = "online and record your account", offline = "offline" }
 local SETUP = "Set up FullSolo's launch option in Steam as FullSolo's README describes."
+-- The reports, one per line, and the player's answer and share progress (Reports.parse_state).
+local REPORTS = DIR .. "reward_reports.jsonl"
+local REPORTS_STATE = DIR .. "reward_reports"
+local REPORTS_SHOWN = "mods/FullSoloControl/reward_reports.jsonl in your Darktide folder"
+-- The GitHub issue form for reports (.github/ISSUE_TEMPLATE/reward-reports.yml).
+local SHARE_URL = "https://github.com/hummat/FullSolo/issues/new?template=reward-reports.yml"
+-- GitHub takes at most 65,536 characters in an issue body; the form's headings use some of them.
+local SHARE_MAX_BYTES = 60000
+-- FullSolo offers to share once this many reports have come since its last offer.
+local OFFER_EVERY = 5
 
 local function log(message)
 	-- Game print treats its argument as a format string (foundation/utilities/log.lua:277-281).
@@ -30,7 +42,7 @@ local function notify(text, failed)
 	notices[#notices + 1] = { text = text, failed = failed }
 end
 
-mod.update = function()
+local function show_notices()
 	local events = notices[1] and Managers.event and Managers.event._events
 	if not (events and events.event_add_notification_message) then
 		return
@@ -147,17 +159,245 @@ local function choose(choice)
 	end
 end
 
--- DMF calls this when the player changes the dropdown in the mod options (dmf settings.lua DMFMod:set).
+local reports = Reports.parse_state(read_file(REPORTS_STATE))
+mod:set("reward_reports", reports.consent == "yes")
+
+local function plural(count, noun)
+	return count .. " " .. noun .. (count == 1 and "" or "s")
+end
+
+local function save_reports_state()
+	if write_file(REPORTS_STATE, Reports.format_state(reports)) then
+		return true
+	end
+	notify("FullSolo could not save your answer about mission reports: it cannot write " .. REPORTS_STATE .. ".", true)
+	return false
+end
+
+local function set_consent(consent)
+	reports.consent = consent
+	mod:set("reward_reports", consent == "yes")
+	if save_reports_state() then
+		log("REPORTS consent=" .. consent)
+	end
+end
+
+local function save_report(eor)
+	-- The local player's account, as ProgressionManager._parse_report finds it (progression_manager.lua:205-208).
+	local account_id = Managers.player:player(Network.peer_id(), 1):account_id()
+	local built, reason = Reports.build(eor, account_id, APPLICATION_SETTINGS.game_version, Mods.lua.os.date)
+	if not built then
+		log("REPORT skipped: " .. reason)
+		return
+	end
+	local line = cjson.encode(built) .. "\n"
+	local file = io.open(REPORTS, "ab")
+	local written = file and pcall(file.write, file, line)
+	local closed = file and pcall(file.close, file)
+	if not (written and closed) then
+		notify("FullSolo could not save this mission's report: it cannot write " .. REPORTS .. ".", true)
+		return
+	end
+	local waiting = math.max(0, Reports.count(read_file(REPORTS) or "") - reports.shared)
+	log("REPORT saved mission=" .. tostring(built.mission.missionName) .. " waiting=" .. waiting)
+	notify("FullSolo saved what this mission paid you. Reports not shared yet: " .. waiting .. ".")
+end
+
+-- The client's end-of-round report of an online mission (progression_manager.lua:71-108). Dummy reports, which
+-- SoloPlay and other local sessions get (:168-192, :1262-1394), and offline starts hold FullSolo's or the game's
+-- own numbers, not what Fatshark's servers paid.
+mod:hook_safe("ProgressionManager", "_parse_report", function(self, eor)
+	if reports.consent ~= "yes" or rawget(_G, "FULLSOLO_OFFLINE") or self._session_report_is_dummy then
+		return
+	end
+	local ok, err = pcall(save_report, eor)
+	if not ok then
+		log("REPORT error " .. tostring(err))
+	end
+end)
+
+-- Copies the reports not shared yet, as many as fit into one issue, and opens the issue form. The player pastes
+-- the reports and submits the form; FullSolo sends them nowhere.
+local function share()
+	local text = read_file(REPORTS) or ""
+	local total = Reports.count(text)
+	if reports.shared > total then
+		-- The player emptied or replaced the file.
+		reports.shared = 0
+	end
+	local batch, count, left = Reports.batch(text, reports.shared, SHARE_MAX_BYTES)
+	if count == 0 then
+		notify("FullSolo has no new mission reports to share.")
+		return
+	end
+	-- The game's text inputs copy with Clipboard.put and read its result (text_input_pass_templates.lua:411-417).
+	local ok, copied = pcall(Clipboard.put, batch)
+	if not (ok and copied) then
+		notify("FullSolo could not copy the reports. They are in " .. REPORTS_SHOWN .. ".", true)
+		return
+	end
+	reports.shared = reports.shared + count
+	reports.offered = math.max(reports.offered, total)
+	save_reports_state()
+	local opened = pcall(Application.open_url_in_browser, SHARE_URL)
+	log("REPORTS shared=" .. count .. " left=" .. left .. " browser=" .. tostring(opened))
+	notify(
+		"FullSolo copied "
+			.. plural(count, "mission report")
+			.. ". Paste them into the GitHub page "
+			.. (opened and "that opened" or SHARE_URL)
+			.. " and submit it."
+			.. (left > 0 and " " .. left .. " more go with the next share." or "")
+	)
+end
+
+-- At most one popup per online start, at the operative selection: the question whether to save reports until
+-- the player answers it, then an offer to share once OFFER_EVERY reports have come since the last offer.
+local popup, popup_id = nil, nil
+if not rawget(_G, "FULLSOLO_OFFLINE") and installed_mode() ~= "offline" then
+	local total = Reports.count(read_file(REPORTS) or "")
+	if reports.consent == nil then
+		popup = "ask"
+	elseif reports.consent == "yes" and total > reports.shared and total - reports.offered >= OFFER_EVERY then
+		popup = "share"
+	end
+end
+
+local function option(text, callback, hotkey)
+	-- Options take unlocalized text with no_localization (constant_element_popup_handler.lua:513-522).
+	return {
+		text = text,
+		no_localization = true,
+		close_on_pressed = true,
+		hotkey = hotkey,
+		callback = function()
+			popup_id = nil
+			callback()
+		end,
+	}
+end
+
+local function popup_context(kind)
+	if kind == "ask" then
+		return {
+			title_text_unlocalized = "FullSolo: save what online missions pay you?",
+			description_text_unlocalized = "FullSolo's offline rewards are fitted to what online missions paid. "
+				.. "Most difficulties, lost missions, Havoc, Mortis Trials and expeditions still have too few "
+				.. "examples.\n\nIf you agree, FullSolo saves a short report after each online mission: the mission, "
+				.. "difficulty, result, team size and game version, and the experience, currency, mastery and items "
+				.. "it paid you. It leaves out names, ids and your account's totals.\n\nFullSolo doesn't send the "
+				.. "reports anywhere. When it offers to share them here, or when you type /fullsolo share, it copies "
+				.. "them and opens a GitHub page to paste them into. You can change your answer in Mod Options, "
+				.. "FullSolo.",
+			options = {
+				option("Save reports", function()
+					set_consent("yes")
+				end),
+				option("No thanks", function()
+					set_consent("no")
+				end, "back"),
+			},
+		}
+	end
+	local total = Reports.count(read_file(REPORTS) or "")
+	local function offered()
+		reports.offered = math.max(reports.offered, total)
+	end
+	return {
+		title_text_unlocalized = "FullSolo: share your mission reports?",
+		description_text_unlocalized = "FullSolo saved "
+			.. plural(total - reports.shared, "mission report")
+			.. " you haven't shared. Share copies them and opens a GitHub page in your browser; paste them into the "
+			.. "form there and submit it. You need a GitHub account.\n\nThe reports are in "
+			.. REPORTS_SHOWN
+			.. ".",
+		options = {
+			option("Share", share),
+			option("Not now", function()
+				offered()
+				save_reports_state()
+			end, "back"),
+			option("Stop saving reports", function()
+				offered()
+				set_consent("no")
+			end),
+		},
+	}
+end
+
+-- Waits until the main menu view is up with no popup or news view over it (ui_manager.lua:687-693,
+-- 1464-1470; main_menu_background_view.lua:39 opens main_menu_view; main_menu_view.lua:602-610 news).
+local function show_popup()
+	local ui = Managers.ui
+	if
+		not popup
+		or not ui
+		or ui:handling_popups()
+		or not ui:view_active("main_menu_view")
+		or ui:is_view_closing("main_menu_view")
+		or ui:view_active("news_view")
+	then
+		return
+	end
+	local kind = popup
+	popup = nil
+	-- The player may have answered in the mod options before the popup came up.
+	if kind == "ask" and reports.consent ~= nil then
+		return
+	end
+	-- ui_manager.lua:1472-1512 queues the popup and hands its id to the callback.
+	local ok, err = pcall(
+		Managers.event.trigger,
+		Managers.event,
+		"event_show_ui_popup",
+		popup_context(kind),
+		function(id)
+			popup_id = id
+		end
+	)
+	log("REPORTS popup=" .. kind .. (ok and "" or " error " .. tostring(err)))
+end
+
+-- A popup left open outlives the main menu (state_main_menu.lua:610-635; ui_manager.lua:1522-1526). Unanswered,
+-- it comes again at the next start.
+mod:hook_safe("StateMainMenu", "on_exit", function()
+	if popup_id then
+		Managers.event:trigger("event_remove_ui_popup", popup_id)
+		popup_id = nil
+		log("REPORTS popup removed: the main menu closed")
+	end
+end)
+
+mod.update = function()
+	show_notices()
+	show_popup()
+end
+
+-- DMF calls this when the player changes a setting in the mod options (dmf settings.lua DMFMod:set).
 mod.on_setting_changed = function(setting_id)
 	if setting_id == "next_start" and mod:get("next_start") ~= next_start then
 		choose(mod:get("next_start"))
+	elseif setting_id == "reward_reports" then
+		local consent = mod:get("reward_reports") and "yes" or "no"
+		if consent ~= reports.consent then
+			set_consent(consent)
+			notify(
+				consent == "yes" and "FullSolo saves what your online missions pay you."
+					or "FullSolo stopped saving mission reports. The saved ones stay in " .. REPORTS_SHOWN .. "."
+			)
+		end
 	end
 end
 
 mod:command(
 	"fullsolo",
-	"Shows how the next start plays; /fullsolo online, record or offline changes it.",
+	"Shows how the next start plays; /fullsolo online, record or offline changes it; /fullsolo share copies "
+		.. "your mission reports for sharing.",
 	function(choice)
+		if choice == "share" then
+			share()
+			return
+		end
 		if choice == nil then
 			mod:echo(
 				"%s",

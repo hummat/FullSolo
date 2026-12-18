@@ -34,6 +34,12 @@ There is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)), no live
 
 Fatshark's reward rules aren't public. FullSolo's mission rewards, store prices, contract tasks, threat level rule and Havoc ranks are its own fits to what recorded online play paid and offered. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up, and a board mission adds its circumstance and side-mission bonuses. A lost mission pays nothing.
 
+## Sharing mission reports
+
+You can help FullSolo's offline rewards match online play. At an online start, a popup asks once whether FullSolo may save what your online missions pay you. If you agree, it saves a short report after each online mission in `mods/FullSoloControl/reward_reports.jsonl`: the mission, difficulty, result, team size, game version and day, and the experience, currency, mastery and items the mission paid you. A report leaves out names, ids, your teammates and your account's totals. After each mission a notice says how many reports you haven't shared.
+
+FullSolo doesn't send the reports anywhere. Once five new reports have come in, it offers to share them at the operative selection, and the chat command `/fullsolo share` does so at any time. Sharing copies the reports and opens a GitHub form in your browser; you paste them, check them and submit the form, which needs a GitHub account and is public. Mod Options, FullSolo, Save mission reports turns the saving on or off.
+
 ## Starting without a recording
 
 If the game still has a cache from an earlier online start, you can run `offline` without recording your account. You start with no operatives, no currency and no gear, and create your first operative in the prologue. A blocked Linux run reached the prologue; finishing onboarding and the first campaign mission from this setup are still untested.

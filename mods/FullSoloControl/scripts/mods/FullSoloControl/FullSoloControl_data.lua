@@ -3,7 +3,8 @@
 return {
 	name = "FullSolo",
 	description = "Choose whether the next start of Darktide plays online or offline. FullSolo's launch option in "
-		.. "Steam applies the choice; FullSolo's README describes how to set it up.",
+		.. "Steam applies the choice; FullSolo's README describes how to set it up. FullSolo can also save what "
+		.. "online missions pay you, for you to share.",
 	is_togglable = false,
 	options = {
 		widgets = {
@@ -21,6 +22,16 @@ return {
 					{ text = "Online and record your account", value = "record" },
 					{ text = "Offline", value = "offline" },
 				},
+			},
+			{
+				setting_id = "reward_reports",
+				type = "checkbox",
+				localize = false,
+				title = "Save mission reports",
+				tooltip = "After each online mission, FullSolo saves what it paid you, without names or ids. Sharing "
+					.. "these reports helps FullSolo's offline rewards match online play. FullSolo doesn't send them "
+					.. "anywhere: /fullsolo share copies them and opens a GitHub page to paste them into.",
+				default_value = false,
 			},
 		},
 	},

@@ -2,9 +2,11 @@ std = "lua51+luajit"
 max_line_length = 120
 
 read_globals = {
+	"APPLICATION_SETTINGS",
 	"Application",
 	"Backend",
 	"CLASS",
+	"Clipboard",
 	"Crashify",
 	"GameParameters",
 	"IS_WINDOWS",
@@ -12,6 +14,7 @@ read_globals = {
 	"Managers",
 	"Metadata",
 	"Mods",
+	"Network",
 	"Steam",
 	"cjson",
 	"get_mod",

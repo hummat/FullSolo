@@ -5,10 +5,12 @@
 	},
 	"diagnostics": {
 		"globals": [
+			"APPLICATION_SETTINGS",
 			"Application",
 			"Backend",
 			"CLASS",
 			"CLASSES",
+			"Clipboard",
 			"Crashify",
 			"GameParameters",
 			"IS_WINDOWS",
@@ -16,6 +18,7 @@
 			"Managers",
 			"Metadata",
 			"Mods",
+			"Network",
 			"Steam",
 			"cjson",
 			"get_mod",

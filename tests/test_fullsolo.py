@@ -1010,14 +1010,16 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         """Load FullSoloControl as one game start does, run the Lua in `then`, and return the next start its
         mod options show and the notices it showed, as (type, text)."""
         script = f"""
-local settings, shown = {{}}, {{}}
+local settings, shown, hooks, commands = {{}}, {{}}, {{}}, {{}}
 local mod = {{
     set = function(_, id, value) settings[id] = value end,
     get = function(_, id) return settings[id] end,
-    command = function() end,
+    command = function(_, name, _, callback) commands[name] = callback end,
+    hook_safe = function(_, _, method, hook) hooks[method] = hook end,
 }}
 get_mod = function() return mod end
-Mods = {{ lua = {{ io = io }} }}
+Mods = {{ lua = {{ io = io, os = os }},
+    file = {{ dofile = function(path) return dofile("../mods/" .. path .. ".lua") end }} }}
 Managers = {{ event = {{ _events = {{ event_add_notification_message = true }},
     trigger = function(_, _, kind, data) shown[#shown + 1] = kind .. "\\t" .. (data.text or data) end }} }}
 dofile("../mods/FullSoloControl/scripts/mods/FullSoloControl/FullSoloControl.lua")
@@ -1108,6 +1110,49 @@ for _, line in ipairs(shown) do print(line) end
         alert.assert_called_once()
         self.assertIn("dtkit-patch", alert.call_args.args[0])
         self.assertEqual(choice.read_text(encoding="utf-8"), "", "a failed choice would fail again at every start")
+
+    def test_mission_reports_are_saved_only_while_the_player_agrees(self):
+        (self.mods.parent / "binaries").mkdir()
+        self.online()
+        reports = self.mods / fullsolo.CONTROL / "reward_reports.jsonl"
+        state = self.mods / fullsolo.CONTROL / "reward_reports"
+        # The engine members save_report and share use, with a report's mission name standing in for its JSON.
+        game = """
+Network = { peer_id = function() return "peer" end }
+Managers.player = { player = function() return { account_id = function() return "me" end } end }
+APPLICATION_SETTINGS = { game_version = "1.14.3" }
+cjson = { encode = function(report) return report.mission.missionName end }
+Clipboard = { put = function() return true end }
+Application = { open_url_in_browser = function() end }
+local function play(name, manager)
+    local eor = { mission = { missionName = name }, team = { participants = { { accountId = "me" } } } }
+    hooks._parse_report(manager or {}, eor)
+end
+"""
+        agree = 'settings.reward_reports = true; mod.on_setting_changed("reward_reports")\n'
+
+        self.run_control(game + 'play("a")')
+        self.assertFalse(reports.exists(), "a report was saved before the player agreed")
+
+        self.run_control(
+            game
+            + agree
+            + 'play("a"); play("b"); play("solo", { _session_report_is_dummy = true })\n'
+            + 'rawset(_G, "FULLSOLO_OFFLINE", true); play("offline")'
+        )
+        self.assertEqual(reports.read_text(encoding="utf-8"), "a\nb\n", "only online missions after consent")
+
+        _, shown = self.run_control(game + 'commands.fullsolo("share")')
+        self.assertIn("copied 2 mission reports", shown[-1][1])
+        _, shown = self.run_control(game + 'play("c"); commands.fullsolo("share")')
+        self.assertIn("copied 1 mission report.", shown[-1][1], "a share repeated reports shared at an earlier start")
+        self.assertEqual(state.read_text(encoding="utf-8"), "consent=yes\nshared=3\noffered=3\n")
+
+        self.run_control(game + 'settings.reward_reports = false; mod.on_setting_changed("reward_reports"); play("d")')
+        self.assertEqual(
+            reports.read_text(encoding="utf-8"), "a\nb\nc\n", "a report was saved after the player said no"
+        )
+        self.assertTrue(state.read_text(encoding="utf-8").startswith("consent=no\n"))
 
 
 if __name__ == "__main__":

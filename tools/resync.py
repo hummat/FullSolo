@@ -72,6 +72,9 @@ EARNED_CURRENCIES = ("credits", "marks", "plasteel", "diamantine")
 # The account's penance stats and completions. The save's own penance stats replace the captured ones
 # (router_reads.lua penances overlay), so a stat that also advanced offline keeps its offline count.
 PENANCE_FILES = ("stats.json", "commendations.json")
+# The penance track's state (achievements_manager.lua:679), whose xp the served penance xp starts from
+# (router_penances.lua penance_xp).
+PENANCE_TRACK_STATE = "track_state_dec942ce-b6ba-439c-95e2-022c5d71394d.json"
 # The account's online Havoc state, which seeds the save's first Havoc order (havoc.lua Havoc.seed).
 HAVOC_FILES = ("havoc_latest.json", "havoc_summary.json", "havoc_status.json", "havoc_orders.json")
 
@@ -496,7 +499,8 @@ def account_changes(
 
     Returns the popup summary, the changed files' bodies and the names copied whole from the new capture.
     A saved offline balance moves by the online gain or loss, never below zero; offline earnings stay.
-    Gear changed online on an operative the import does not replace keeps its offline state.
+    Gear changed online on an operative the import does not replace keeps its offline state. The offline
+    penances fit the online ones (fit_penances), or the penance progress stays offline.
     """
     manifest = read_json(dataset / "manifest.json")
     files = manifest["files"]
@@ -554,12 +558,64 @@ def account_changes(
         changed[last] = pages[last]
         summary["items"] = len(added)
 
-    for group, names in (("penances", PENANCE_FILES), ("havoc", () if "havoc" in state else HAVOC_FILES)):
-        for name in names:
-            if name in newer["files"] and (name not in files or read_json(dataset / name) != read_json(new / name)):
-                copied.add(name)
-                summary[group] = True
+    def differing(names: tuple[str, ...]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name in newer["files"] and (name not in files or read_json(dataset / name) != read_json(new / name))
+        }
+
+    penances = differing(PENANCE_FILES)
+    if penances and (track := fit_penances(dataset, new, files, newer["files"], state)) is not None:
+        copied |= penances
+        changed.update(track)
+        summary["penances"] = True
+    havoc = differing(HAVOC_FILES) if "havoc" not in state else set()
+    if havoc:
+        copied |= havoc
+        summary["havoc"] = True
     return summary, changed, copied
+
+
+def fit_penances(dataset: Path, new: Path, files: dict, new_files: dict, state: dict) -> dict[str, Any] | None:
+    """Fit the save's offline penances to the online penance files an import copies.
+
+    The save may list as completed only penances the data holds incomplete (router_penances.lua
+    penance_problem), so a penance completed both offline and online leaves the list. The served penance xp
+    then starts from the online track xp, which replaces the base's; the base's last claimed tier stays, since
+    the save's track claims follow it (merge_game_data). The online xp need not hold the scores of penances
+    the account completed online yet: a recording of 2026-12-20 held two such, at the xp of the base.
+
+    Returns the changed penance track state by name, or None to keep the offline penances: a penance whose
+    reward was claimed offline can't leave the list without that gear, and without the online track xp the
+    served xp would lose the scores of the penances that leave it.
+    """
+    saved = state.get("penances", {})
+    completed = saved.get("completed", {})
+    online = set()
+    if "commendations.json" in new_files:
+        commendations = list_field(read_json(new / "commendations.json"), "commendations")
+        online = {entry.get("id") for entry in commendations if entry.get("complete") is True}
+    both = completed.keys() & online
+    if both & saved.get("claimed", {}).keys():
+        return None
+    track = xp = None
+    if PENANCE_TRACK_STATE in files:
+        if PENANCE_TRACK_STATE not in new_files:
+            if both:
+                return None
+        else:
+            track = read_json(dataset / PENANCE_TRACK_STATE)
+            xp = read_json(new / PENANCE_TRACK_STATE)["track"]["state"].get("xpTracked")
+            # Less online xp than recorded before would take away tiers the save claimed offline.
+            if type(xp) is not int or xp < track["track"]["state"].get("xpTracked", 0):
+                return None
+    for penance in both:
+        del completed[penance]
+    if track is None or track["track"]["state"].get("xpTracked") == xp:
+        return {}
+    track["track"]["state"]["xpTracked"] = xp
+    return {PENANCE_TRACK_STATE: track}
 
 
 def stage_import(

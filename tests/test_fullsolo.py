@@ -17,6 +17,7 @@ from unittest import mock
 import cache_data
 import extract_local_data as extractor
 import fullsolo
+import resync
 from test_cache_data import cache_rows, write_cache
 from test_resync import ACCOUNT, CREATED_ONLINE, FIRST, capture_lines, http
 
@@ -125,6 +126,7 @@ class GameFolder(unittest.TestCase):
         progressed: bool = True,
         credits: int = 100,
         bought: bool = False,
+        penance_xp: int | None = None,
     ) -> Path:
         def gear(uuid: str, owner: str | None, rarity: int) -> dict:
             return {
@@ -173,7 +175,16 @@ class GameFolder(unittest.TestCase):
             "/data/crafting/settings/mastery": {"extractMastery": {}},
             f"{prefix}/account/commendations?includeStats=true": {"stats": {}, "commendations": {}},
             f"{prefix}/account/commendations?includeAll=true": {
-                "commendations": [{"id": "online_penance", "complete": True}] if bought else {}
+                "commendations": [
+                    *([{"id": "online_penance", "complete": True}] if bought else []),
+                    # A mission penance, completed online after the base recording.
+                    *(
+                        [{"id": "mission_penance", "complete": not base, "trigger": "server", "score": 5}]
+                        if penance_xp is not None
+                        else []
+                    ),
+                ]
+                or {}
             },
         }
         account_wallet = {"wallets": [{"balance": {"type": "credits", "amount": credits}, "owner": ACCOUNT}]}
@@ -221,6 +232,12 @@ class GameFolder(unittest.TestCase):
                 "_links": {"next": {"href": GEAR + "&cursor=next"}},
             },
         }
+        if penance_xp is not None:
+            track = resync.PENANCE_TRACK_STATE.removeprefix("track_state_").removesuffix(".json")
+            records[f"/tracks/{track}"] = {"id": track, "tiers": [{"xpLimit": 1000, "rewards": {}}]}
+            records[f"{prefix}/trackstate/{track}?errorOnEmpty=false"] = {
+                "track": {"id": track, "state": {"xpTracked": penance_xp, "rewarded": 0}}
+            }
         if batch:
             records["/data/experience-table/character"] = {"levelCurve": [0, 10, 30]}
             if not base:
@@ -276,9 +293,11 @@ class GameFolder(unittest.TestCase):
         os.utime(path, (stamp, stamp))
         return path
 
-    def operative_save(self, *, slots: int = 3, deleted: bool = False) -> dict:
+    def operative_save(
+        self, *, slots: int = 3, deleted: bool = False, penance_xp: int | None = None, penances: dict | None = None
+    ) -> dict:
         self.online()
-        self.operative_capture("base", slots=slots)
+        self.operative_capture("base", slots=slots, penance_xp=penance_xp)
         fullsolo.offline(self.mods)
         state = {
             "characters": {FIRST: {"vocation": {"talents": "offline"}, "inventory": {"slot_primary": "offline"}}},
@@ -298,6 +317,8 @@ class GameFolder(unittest.TestCase):
         }
         if deleted:
             state["deleted"] = {FIRST: True}
+        if penances is not None:
+            state["penances"] = penances
         slot = {
             "capture_sha256": read(self.data / "manifest.json")["capture_sha256"],
             "account_sub": ACCOUNT,
@@ -473,6 +494,40 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         fullsolo.offline(self.mods)
         self.assertFalse(self.pending.exists(), "the imported capture was offered again")
         self.assert_lua_loads_slot(generation=4)
+
+    def import_penance_completed_online(self, penances: dict) -> tuple[dict, dict]:
+        """A save with `penances` for a base where mission_penance is incomplete, then an online session that
+        completed it; returns the staged offer and save state."""
+        self.operative_save(penance_xp=100, penances=penances)
+        self.operative_capture("online", progressed=False, credits=150, penance_xp=105).rename(self.online_capture)
+        fullsolo.offline(self.mods)
+        return read(self.pending / "pending.json"), read(self.pending / "state.json")
+
+    def test_import_drops_offline_completions_of_penances_completed_online(self):
+        # The adapter refuses a save listing a penance the data holds complete as completed offline
+        # (router_penances.lua penance_problem), so an import keeping one was skipped whole at startup.
+        pending, state = self.import_penance_completed_online({"completed": {"mission_penance": True}})
+        self.assertTrue(pending["account"].get("penances"), "the online penance progress was not offered")
+        self.assertEqual(state["penances"], {"completed": {}}, "the penance completed online stayed in the save")
+        track = read(self.pending / "data" / resync.PENANCE_TRACK_STATE)["track"]["state"]
+        self.assertEqual(track, {"xpTracked": 105, "rewarded": 0}, "the penance's score left the track xp")
+
+        (self.pending / "accept").write_text(pending["id"], encoding="utf-8")
+        committed = dict(read(self.save / "slot-a.json"), generation=4, state=state, offline_import_id=pending["id"])
+        (self.save / "slot-b.json").write_text(json.dumps(committed), encoding="utf-8")
+        fullsolo.offline(self.mods)
+        self.assertFalse(self.pending.exists(), "the import was not committed")
+        self.assert_lua_loads_slot(generation=4)
+
+    def test_import_keeps_offline_penances_when_a_penance_completed_online_was_claimed_offline(self):
+        saved = {"completed": {"mission_penance": True}, "claimed": {"mission_penance": {"reward": "frame"}}}
+        pending, state = self.import_penance_completed_online(saved)
+        self.assertNotIn("penances", pending["account"], "dropping the claim would lose its reward gear")
+        self.assertEqual(pending["account"]["currencies"], {"credits": 50})
+        self.assertEqual(state["penances"], saved)
+        staged = self.pending / "data"
+        self.assertFalse(read(staged / "commendations.json")["commendations"][0]["complete"])
+        self.assertEqual(read(staged / resync.PENANCE_TRACK_STATE)["track"]["state"]["xpTracked"], 100)
 
     def choose(self, operatives: dict[str, bool], account: bool | None) -> dict:
         """Save the choice the import popup writes (early.lua show_import); returns the offer it answers."""

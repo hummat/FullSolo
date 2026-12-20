@@ -102,7 +102,8 @@ end
 
 -- The served penance track xp: the captured xp plus the score of each penance completed offline. That the
 -- track's xp is the sum of completed scores is read from the capture (the captured sum equals the captured
--- xpTracked); the server's own rule is unknown.
+-- xpTracked); the server's own rule is unknown. A later recording (2026-12-20) held two completed server
+-- penances whose scores its xpTracked did not include.
 local function penance_xp(data, penances, saved)
 	local _, xp = penance_track(data)
 	xp = xp or 0

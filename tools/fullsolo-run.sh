@@ -7,7 +7,7 @@
 #                                 [--select-archetype ARCHETYPE[:K]] [--buy-offer credits|armoury|marks] [--buy-kind weapon|gadget]
 #                                 [--create-operative ARCHETYPE]
 #                                 [--equip-bought] [--craft OP[,OP...]] [--buy-blessing] [--contracts] [--contract-reroll N]
-#                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--board-mission] [--board-circumstance]
+#                                 [--talents] [--claim-penances] [--buy-cosmetic] [--missions N] [--hub-wait S] [--board-mission] [--board-circumstance]
 #                                 [--board-page PAGE] [--board-category common|maelstrom] [--board-campaign CAMPAIGN] [--board-map MAP]
 #                                 [--havoc-mission] [--horde-mission] [--horde-first-wave] [--horde-waves N] [--expedition-mission]
 #                                 [--expedition-loot] [--havoc-reward] [--exchange-offers]
@@ -292,7 +292,7 @@ blocked_run() {
 				shift 2
 				;;
 			--stop-at | --duration | --mission-end | --after-end | --timeout | --select-archetype | --buy-offer | \
-				--buy-kind | --create-operative | --missions | --craft | --contract-reroll | --soloplay-mode | --board-page | \
+				--buy-kind | --create-operative | --missions | --hub-wait | --craft | --contract-reroll | --soloplay-mode | --board-page | \
 				--board-category | --board-campaign | --board-map | --import-choices | --horde-waves)
 				[[ $mode == offline ]] || usage
 				args+=("$1" "${2:?$1 needs a value}")

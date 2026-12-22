@@ -10,10 +10,18 @@ FullSolo keeps this progress in a local save on your PC and never sends it to yo
 
 The only change FullSolo makes to your online account is an optional build sync: after you confirm it, your online operatives get the builds you set up offline, made from gear, cosmetics and talent points the account already has.
 
-FullSolo bases its offline rewards on what online missions pay, but for many difficulties and modes it has seen only a few. You can help it bring offline rewards closer to online play: if you agree in a popup, FullSolo saves what your online missions pay you, and you share these reports through a web form. They stay on your PC until you paste them into the form yourself ([details](docs/guide.md#sharing-mission-reports)).
-
 > [!WARNING]
 > Darktide's [EULA](https://store.steampowered.com/eula/1361210_eula_0) forbids programs that intercept or redirect the game's traffic to Fatshark's servers, and FullSolo does that for your own game. If you break the EULA, Fatshark may suspend or end your access to Darktide and everything you bought in it. We think it unlikely that they will: offline, the game doesn't contact Fatshark's servers apart from crash reports, and Fatshark's modding policy threatens bans only for mods that affect other players, its servers or paid content. Fatshark hasn't commented on FullSolo, though, so use it at your own risk ([details](docs/guide.md#is-this-allowed)).
+
+## Please share your mission reports
+
+FullSolo should pay offline what the same mission pays online. Fatshark doesn't publish its reward rules, so we work them out from what online missions paid, and for many difficulties and modes we have seen only a few.
+
+If you play online with FullSolo installed, you can help. Agree when the popup asks whether FullSolo may save your mission rewards, play as usual, then type `/fullsolo share` in the chat. FullSolo copies the reports and opens a web form where you paste them. Reports from Damnation and Auric missions and from operatives above level 15 help most, but any mission is welcome, and so is a single report.
+
+The reports contain no names or account ids, and they stay on your PC until you submit them yourself ([details](docs/guide.md#sharing-mission-reports)).
+
+**Thank you to everyone who has shared reports!** They have already improved the rules: they showed that the weapons FullSolo gave for won missions were too weak, so it now gives better ones, and they confirmed how much weapon mastery a mission earns.
 
 ## Get it running
 

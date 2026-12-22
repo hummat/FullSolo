@@ -30,8 +30,10 @@ return function(ctx)
 	local store = ctx.store
 	local stores = ctx.stores
 
-	-- The lowest served gear id (pairs order varies) of `master_id` that is account gear or `id`'s own, or nil.
-	local function account_instance(id, master_id)
+	-- The lowest served gear id (pairs order varies) of `master_id` that lists `slot` and is account gear or
+	-- `id`'s own, or nil. Gear can list fewer slots than its master: a hair colour fits hair and facial hair,
+	-- while recorded gear of one lists only the hair (2026-12-20 dataset).
+	local function account_instance(id, master_id, slot)
 		local state, found = store.state, nil
 		local function consider(uuid)
 			if found and found <= uuid then
@@ -44,7 +46,11 @@ return function(ctx)
 			end
 			-- Served gear only: removed gear is hidden. cjson decodes a JSON null characterId to a userdata.
 			local served = served_gear(uuid)
-			if served and (type(served.characterId) ~= "string" or served.characterId == id) then
+			if
+				served
+				and has_slot(served, slot)
+				and (type(served.characterId) ~= "string" or served.characterId == id)
+			then
 				found = uuid
 			end
 		end
@@ -77,7 +83,10 @@ return function(ctx)
 		if not has_slot(master, slot) then
 			return nil, "item does not fit the slot"
 		end
-		local uuid = picked[master_id] or account_instance(id, master_id)
+		local uuid = picked[master_id]
+		if not uuid or not minted[uuid] and not has_slot(served_gear(uuid), slot) then
+			uuid = account_instance(id, master_id, slot)
+		end
 		if not uuid then
 			if not stores or not last_gear_page then
 				return nil, "no gear list to add to"

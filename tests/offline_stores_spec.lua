@@ -159,6 +159,7 @@ describe("offline stores", function()
 		insignia = { slots = { "slot_insignia" } },
 		face = { slots = { "slot_body_face" }, always_owned = true },
 		frame = { slots = { "slot_portrait_frame" }, always_owned = true },
+		hair_color = { slots = { "slot_body_face_hair_color", "slot_body_hair_color" }, always_owned = true },
 	}
 	local templates, unlock_level = {}, { shivs = 1, autogun = 1, axe = 2, lasgun = 5, chainsword = 12 }
 	for short, id in pairs(weapons) do
@@ -416,12 +417,12 @@ describe("offline stores", function()
 		return "StateMainMenu", "synthetic.lua:1"
 	end
 	-- Mock store honouring the save.lua contract: commit validates a deep copy before replacing state.
-	local function mock_store(state)
+	local function mock_store(state, dataset)
 		local store = { enabled = true, generation = 0, state = state or {} }
 		function store:commit(mutate)
 			local draft = Router.copy(self.state)
 			mutate(draft)
-			if not Router.validate_state(data, draft, creation) then
+			if not Router.validate_state(dataset or data, draft, creation) then
 				return false
 			end
 			self.state, self.generation = draft, self.generation + 1
@@ -1030,6 +1031,52 @@ describe("offline stores", function()
 			not Router.validate_state(data, unowned, creation) and not Router.validate_state(data, taken, creation),
 			"save adding gear for an item that is not always owned, or under a taken id, accepted"
 		)
+	end)
+
+	-- The Barber sends every changed slot in one request. Recorded gear of a hair colour lists only the hair, so
+	-- facial hair of the same colour needs gear of its own.
+	it("gives hair and facial hair the same colour", function()
+		local own_data = Router.copy(data)
+		local own_store = mock_store(Router.copy(store.state), own_data)
+		local hair = "00000000-0000-4000-8000-0000000000fd"
+		for name, body in pairs(own_data) do
+			if name:match("^gear_page_") and not (body._links and body._links.next) then
+				table.insert(
+					body._embedded.items,
+					{ uuid = hair, slots = { "slot_body_hair_color" }, masterDataInstance = { id = "hair_color" } }
+				)
+			end
+		end
+		local own = assert(Router.new(own_data, manifest, Promise, log, caller_state, own_store, creation, stores))
+		local result = own:title_request(character_path .. veteran_id .. "/inventory/", {
+			method = "PUT",
+			body = {
+				{ masterId = "hair_color", slotId = "slot_body_hair_color" },
+				{ masterId = "hair_color", slotId = "slot_body_face_hair_color" },
+			},
+		})
+		assert.is_true(result.state == "fulfilled", "the Barber's hair colours refused")
+		local worn = own_store.state.characters[veteran_id].inventory
+		assert.is_true(worn.slot_body_hair_color == hair, "recorded hair colour not reused")
+		assert.is_true(
+			own_store.state.master_gear[worn.slot_body_face_hair_color] == "hair_color",
+			"facial hair colour not added as account gear"
+		)
+		assert.is_true(Router.validate_state(own_data, own_store.state, creation), "saved colours refused on reload")
+	end)
+
+	it("deletes a created operative whose always-owned gear another operative wears", function()
+		local own_store = mock_store(Router.copy(store.state))
+		local own = assert(Router.new(data, manifest, Promise, log, caller_state, own_store, creation, stores))
+		local face = own_store.state.characters[veteran_id].inventory.slot_body_face
+		assert.is_true(own_store.state.created[created_id].gear[face] ~= nil, "fixture face is not the created one's")
+		local result = own:title_request(character_path .. created_id, { method = "DELETE" })
+		assert.is_true(result.state == "fulfilled", "deletion refused for a shared always-owned item")
+		assert.is_true(
+			(own_store.state.created or {})[created_id] == nil and own_store.state.master_gear[face] == "face",
+			"shared face not kept as account gear"
+		)
+		assert.is_true(Router.validate_state(data, own_store.state, creation), "save after the deletion refused")
 	end)
 
 	local put_skin

@@ -107,13 +107,21 @@ return function(ctx)
 				owned[uuid] = true
 			end
 		end
-		-- Created gear without a characterId (template cosmetics) may be equipped by another operative; the
-		-- deletion would leave that slot naming missing gear, so it is refused.
+		-- Created gear without a characterId (template cosmetics) may be equipped by another operative. An
+		-- always-owned item, which master_equip shares between operatives, stays as account gear (master_gear).
+		-- For any other the deletion would leave that slot naming missing gear, so it is refused.
+		local shared = {}
 		for other, inventory in pairs(inventories(data, store.state, (indexes.created(store.state)))) do
 			if other ~= id and operative(other) then
 				for _, uuid in pairs(inventory) do
 					if owned[uuid] then
-						return nil, "gear equipped by another operative"
+						local item = entry and entry.gear[uuid]
+						local master_id = item and item.characterId == nil and item.masterDataInstance.id
+						local master = master_id and data.master_items_download[master_id]
+						if type(master) ~= "table" or master.always_owned ~= true then
+							return nil, "gear equipped by another operative"
+						end
+						shared[uuid] = master_id
 					end
 				end
 			end
@@ -141,6 +149,10 @@ return function(ctx)
 			end
 			if entry then
 				drop("created", id)
+				for uuid, master_id in pairs(shared) do
+					draft.master_gear = draft.master_gear or {}
+					draft.master_gear[uuid] = master_id
+				end
 			else
 				draft.deleted = draft.deleted or {}
 				draft.deleted[id] = true

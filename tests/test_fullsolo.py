@@ -127,6 +127,7 @@ class GameFolder(unittest.TestCase):
         credits: int = 100,
         bought: bool = False,
         penance_xp: int | None = None,
+        penance_track: dict | None = None,
     ) -> Path:
         def gear(uuid: str, owner: str | None, rarity: int) -> dict:
             return {
@@ -234,8 +235,11 @@ class GameFolder(unittest.TestCase):
         }
         if penance_xp is not None:
             track = resync.PENANCE_TRACK_STATE.removeprefix("track_state_").removesuffix(".json")
-            records[f"/tracks/{track}"] = {"id": track, "tiers": [{"xpLimit": 1000, "rewards": {}}]}
-            records[f"{prefix}/trackstate/{track}?errorOnEmpty=false"] = {
+            records[f"/tracks/{track}"] = {
+                "id": track,
+                "tiers": [{"xpLimit": limit, "rewards": {}} for limit in (50, 105, 1000)],
+            }
+            records[f"{prefix}/trackstate/{track}?errorOnEmpty=false"] = penance_track or {
                 "track": {"id": track, "state": {"xpTracked": penance_xp, "rewarded": 0}}
             }
         if batch:
@@ -495,11 +499,15 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertFalse(self.pending.exists(), "the imported capture was offered again")
         self.assert_lua_loads_slot(generation=4)
 
-    def import_penance_completed_online(self, penances: dict) -> tuple[dict, dict]:
+    def import_penance_completed_online(
+        self, penances: dict, *, base_xp: int = 100, xp: int = 105, track: dict | None = None
+    ) -> tuple[dict, dict]:
         """A save with `penances` for a base where mission_penance is incomplete, then an online session that
         completed it; returns the staged offer and save state."""
-        self.operative_save(penance_xp=100, penances=penances)
-        self.operative_capture("online", progressed=False, credits=150, penance_xp=105).rename(self.online_capture)
+        self.operative_save(penance_xp=base_xp, penances=penances)
+        self.operative_capture("online", progressed=False, credits=150, penance_xp=xp, penance_track=track).rename(
+            self.online_capture
+        )
         fullsolo.offline(self.mods)
         return read(self.pending / "pending.json"), read(self.pending / "state.json")
 
@@ -528,6 +536,37 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         staged = self.pending / "data"
         self.assertFalse(read(staged / "commendations.json")["commendations"][0]["complete"])
         self.assertEqual(read(staged / resync.PENANCE_TRACK_STATE)["track"]["state"]["xpTracked"], 100)
+
+    def test_an_update_of_the_staging_rules_stages_a_pending_import_again(self):
+        saved = {"completed": {"mission_penance": True}}
+        with mock.patch.object(resync, "IMPORT_RULES", 1), mock.patch.object(resync, "fit_penances", return_value={}):
+            _, state = self.import_penance_completed_online(saved)
+        self.assertEqual(state["penances"], saved)
+        fullsolo.offline(self.mods)
+        self.assertEqual(read(self.pending / "state.json")["penances"], {"completed": {}}, "the old import stayed")
+
+    def test_import_keeps_a_penance_track_tier_claimed_offline_reachable(self):
+        # Tier 1 needs 105 xp: the base's 100 and the 5 of mission_penance, completed offline.
+        saved = {"completed": {"mission_penance": True}, "track": {"1": {}}}
+        pending, state = self.import_penance_completed_online(saved, xp=100)
+        self.assertNotIn("penances", pending["account"], "the online xp lacks the score the claimed tier needs")
+        self.assertEqual(state["penances"], saved)
+
+    def test_import_takes_the_penance_track_with_the_tier_claimed_online(self):
+        track = {"track": {"state": {"xpTracked": 105, "rewarded": 1}}}
+        self.import_penance_completed_online({"completed": {"mission_penance": True}}, track=track)
+        staged = read(self.pending / "data" / resync.PENANCE_TRACK_STATE)["track"]["state"]
+        self.assertEqual(staged, {"xpTracked": 105, "rewarded": 1}, "a tier claimed online could be claimed again")
+
+    def test_import_takes_online_penances_without_penance_track_xp(self):
+        for track, offered in (({"track": {"state": {"rewarded": -1}}}, True), ({"track": None}, False)):
+            with self.subTest(track=track):
+                self.setUp()
+                pending, _ = self.import_penance_completed_online(
+                    {"completed": {"mission_penance": True}}, base_xp=0, track=track
+                )
+                self.assertEqual("penances" in pending["account"], offered)
+                self.assertEqual(pending["account"]["currencies"], {"credits": 50})
 
     def choose(self, operatives: dict[str, bool], account: bool | None) -> dict:
         """Save the choice the import popup writes (early.lua show_import); returns the offer it answers."""

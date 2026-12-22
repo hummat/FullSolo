@@ -72,9 +72,13 @@ EARNED_CURRENCIES = ("credits", "marks", "plasteel", "diamantine")
 # The account's penance stats and completions. The save's own penance stats replace the captured ones
 # (router_reads.lua penances overlay), so a stat that also advanced offline keeps its offline count.
 PENANCE_FILES = ("stats.json", "commendations.json")
-# The penance track's state (achievements_manager.lua:679), whose xp the served penance xp starts from
+# The penance track (achievements_manager.lua:679) and its state, whose xp the served penance xp starts from
 # (router_penances.lua penance_xp).
+PENANCE_TRACK = "track_dec942ce-b6ba-439c-95e2-022c5d71394d.json"
 PENANCE_TRACK_STATE = "track_state_dec942ce-b6ba-439c-95e2-022c5d71394d.json"
+# Part of a staged import's id. Raise it when the staging rules change, so that an update stages a pending
+# import again; 2 since fit_penances.
+IMPORT_RULES = 2
 # The account's online Havoc state, which seeds the save's first Havoc order (havoc.lua Havoc.seed).
 HAVOC_FILES = ("havoc_latest.json", "havoc_summary.json", "havoc_status.json", "havoc_orders.json")
 
@@ -580,42 +584,56 @@ def account_changes(
 def fit_penances(dataset: Path, new: Path, files: dict, new_files: dict, state: dict) -> dict[str, Any] | None:
     """Fit the save's offline penances to the online penance files an import copies.
 
-    The save may list as completed only penances the data holds incomplete (router_penances.lua
-    penance_problem), so a penance completed both offline and online leaves the list. The served penance xp
-    then starts from the online track xp, which replaces the base's; the base's last claimed tier stays, since
-    the save's track claims follow it (merge_game_data). The online xp need not hold the scores of penances
-    the account completed online yet: a recording of 2026-12-20 held two such, at the xp of the base.
+    The save may list as completed only mission penances the data holds incomplete (router_penances.lua
+    penance_problem), so a penance completed both offline and online leaves the list. The online track state
+    replaces the base's. A save that claimed track tiers takes only its xp, since those claims follow the base's
+    last claimed tier (merge_game_data). The online xp need not hold the scores of penances the account
+    completed online yet: a recording of 2026-12-20 held two such, at the xp of the base.
 
-    Returns the changed penance track state by name, or None to keep the offline penances: a penance whose
-    reward was claimed offline can't leave the list without that gear, and without the online track xp the
-    served xp would lose the scores of the penances that leave it.
+    Returns the changed penance track state by name, or None to keep the offline penances where the adapter
+    would refuse the fitted save: a dropped penance had its reward claimed offline, a kept one is no mission
+    penance online, or the served xp no longer reaches a track tier claimed offline.
     """
     saved = state.get("penances", {})
     completed = saved.get("completed", {})
-    online = set()
-    if "commendations.json" in new_files:
-        commendations = list_field(read_json(new / "commendations.json"), "commendations")
-        online = {entry.get("id") for entry in commendations if entry.get("complete") is True}
-    both = completed.keys() & online
-    if both & saved.get("claimed", {}).keys():
+    source = new if "commendations.json" in new_files else dataset
+    penances = {
+        entry.get("id"): entry for entry in list_field(read_json(source / "commendations.json"), "commendations")
+    }
+    both = {penance for penance in completed if penances.get(penance, {}).get("complete") is True}
+    kept = [penances.get(penance, {}) for penance in completed if penance not in both]
+    if both & saved.get("claimed", {}).keys() or any(entry.get("trigger") != "server" for entry in kept):
         return None
-    track = xp = None
+    changed = {}
     if PENANCE_TRACK_STATE in files:
-        if PENANCE_TRACK_STATE not in new_files:
+        track = read_json(dataset / PENANCE_TRACK_STATE)
+        online = read_json(new / PENANCE_TRACK_STATE) if PENANCE_TRACK_STATE in new_files else None
+        base_xp, xp = track_xp(track), track_xp(online)
+        if xp is None or xp < (base_xp or 0):
+            # Without a usable online xp, the scores of the dropped penances would leave the served xp.
             if both:
                 return None
+        elif not saved.get("track"):
+            if online != track:
+                changed[PENANCE_TRACK_STATE] = online
         else:
-            track = read_json(dataset / PENANCE_TRACK_STATE)
-            xp = read_json(new / PENANCE_TRACK_STATE)["track"]["state"].get("xpTracked")
-            # Less online xp than recorded before would take away tiers the save claimed offline.
-            if type(xp) is not int or xp < track["track"]["state"].get("xpTracked", 0):
+            tiers = read_json(dataset / PENANCE_TRACK)["tiers"]
+            if xp + sum(entry.get("score", 0) for entry in kept) < tiers[max(map(int, saved["track"]))]["xpLimit"]:
                 return None
+            if xp != base_xp:
+                track["track"]["state"]["xpTracked"] = xp
+                changed[PENANCE_TRACK_STATE] = track
     for penance in both:
         del completed[penance]
-    if track is None or track["track"]["state"].get("xpTracked") == xp:
-        return {}
-    track["track"]["state"]["xpTracked"] = xp
-    return {PENANCE_TRACK_STATE: track}
+    return changed
+
+
+def track_xp(body: Any) -> int | None:
+    """The xp of a captured track state, 0 before the first (router_progress.lua track_progress), or None
+    without a state."""
+    track = body.get("track") if isinstance(body, dict) else None
+    state = track.get("state") if isinstance(track, dict) else None
+    return state.get("xpTracked", 0) if isinstance(state, dict) else None
 
 
 def stage_import(
@@ -645,7 +663,8 @@ def stage_import(
     if digest == manifest.get("offline_import_capture_sha256"):
         return False
     parts = json.dumps(declined, sort_keys=True, separators=(",", ":"))
-    token = hashlib.sha256(f"{manifest['manifest_sha256']}:{digest}:{slot['generation']}:{parts}".encode()).hexdigest()
+    source_id = f"{IMPORT_RULES}:{manifest['manifest_sha256']}:{digest}:{slot['generation']}:{parts}"
+    token = hashlib.sha256(source_id.encode()).hexdigest()
     pending = destination / "pending.json"
     if pending.is_file() and not (destination / "choice.json").exists():
         try:

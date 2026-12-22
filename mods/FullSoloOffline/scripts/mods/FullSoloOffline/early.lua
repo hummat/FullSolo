@@ -470,7 +470,12 @@ if pending then
 
 	local function operative_text(operative)
 		local lines = {}
-		if operative.offline_progress then
+		if operative.build then
+			lines[1] =
+				string.format("%s (%s) changed online without earning experience.", operative.name, operative.archetype)
+			lines[2] = "Importing replaces its offline look, talents, loadout and online gear with what it has online. "
+				.. "Its offline experience, contracts, story and threat level stay."
+		elseif operative.offline_progress then
 			lines[1] = string.format(
 				"%s (%s) progressed both online and offline: level %d offline, level %d online.",
 				operative.name,
@@ -491,7 +496,8 @@ if pending then
 			lines[2] = "Importing replaces its offline experience, talents, loadout, contracts, story, threat level "
 				.. "and gear with the online ones."
 		end
-		lines[3] = "Keeping it offline leaves it as it is, and FullSolo won't offer this online progress again."
+		lines[3] = "Keeping it offline leaves it as it is, and FullSolo won't offer "
+			.. (operative.build and "these changes again." or "this online progress again.")
 		lines[4] = closing
 		return table.concat(lines, "\n")
 	end
@@ -546,8 +552,9 @@ if pending then
 		end
 		asked = asked + 1
 		local index, step = asked, steps[asked]
+		local change = step.operative and step.operative.build and "look and loadout?" or "progress?"
 		Managers.event:trigger("event_show_ui_popup", {
-			title_text_unlocalized = step.operative and ("Import " .. step.operative.name .. "'s online progress?")
+			title_text_unlocalized = step.operative and ("Import " .. step.operative.name .. "'s online " .. change)
 				or "Import your account's online changes?",
 			description_text_unlocalized = step.operative and operative_text(step.operative)
 				or account_text(step.account),

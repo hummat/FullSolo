@@ -69,7 +69,7 @@ FullSoloSync only rearranges what your online account already owns, through the 
 
 After playing online, quit through the game's menu and run `offline`. If the newest recording holds progress your offline save lacks, FullSolo offers it at the next offline main menu, one popup per operative and one for your account. Return to the operative selection before you quit online, so the recording includes your newest items.
 
-An operative's popup shows its offline and online level. Import replaces its offline experience, talents, loadout, contracts, story, threat level and gear with the online ones; Keep offline leaves it as it is. The account popup lists currency you earned or spent online, new items, penance progress and your Havoc rank. Importing these moves your offline balances by the online difference, so what you earned offline stays.
+An operative's popup shows its offline and online level. Import replaces its offline experience, talents, loadout, contracts, story, threat level and gear with the online ones; Keep offline leaves it as it is. If an operative earned no experience online but you changed its look, talents, loadout or equipped gear there, the popup offers only those changes and keeps its offline progress. The account popup lists currency you earned or spent online, new items, penance progress and your Havoc rank. Importing these moves your offline balances by the online difference, so what you earned offline stays.
 
 FullSolo won't offer what you kept offline again for the same recording. If you import anything, Darktide quits after your last choice, and the next start brings it in. Without the launch option, run `offline` (Play offline) before that start; the game tells you if it's still waiting for that.
 

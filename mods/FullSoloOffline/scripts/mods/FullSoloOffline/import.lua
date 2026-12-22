@@ -4,7 +4,8 @@
 local Import = {}
 
 -- pending.operatives lists the operatives the import replaces, each a choice of its own with its id and
--- whether it also progressed offline (resync.py stage_import); pending.account what the online account
+-- whether it also progressed offline, and `build` when only its look, loadout and gear changed online
+-- (resync.py stage_import); pending.account what the online account
 -- gained (resync.py account_changes): currencies = { [type] = gain }, items = count, penances/havoc = true.
 -- An import without account changes has no account field.
 local function valid_summary(operatives, account)

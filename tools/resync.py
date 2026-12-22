@@ -77,8 +77,11 @@ PENANCE_FILES = ("stats.json", "commendations.json")
 PENANCE_TRACK = "track_dec942ce-b6ba-439c-95e2-022c5d71394d.json"
 PENANCE_TRACK_STATE = "track_state_dec942ce-b6ba-439c-95e2-022c5d71394d.json"
 # Part of a staged import's id. Raise it when the staging rules change, so that an update stages a pending
-# import again; 2 since fit_penances.
-IMPORT_RULES = 2
+# import again; 2 since fit_penances, 3 since build-only offers.
+IMPORT_RULES = 3
+# An operative's look and loadout in its record. The Barber, the inventory and the talent view change these
+# without earning experience.
+BUILD_FIELDS = ("inventory", "vocation", "character_height", "body_build")
 # The account's online Havoc state, which seeds the save's first Havoc order (havoc.lua Havoc.seed).
 HAVOC_FILES = ("havoc_latest.json", "havoc_summary.json", "havoc_status.json", "havoc_orders.json")
 
@@ -285,23 +288,35 @@ def equipped(character: dict) -> set[str]:
     return {uuid for uuid in inventory.values() if uuid is not False}
 
 
-def reset_operative(state: dict, operative: str, refreshed: dict[str, dict], dropped: set[str]) -> None:
+def account_gear(dataset: Path, manifest: dict, account: str) -> dict[str, dict]:
+    pages = gear_pages(dataset, manifest["files"])
+    return {
+        item["uuid"]: item for page in gear_chain(pages, manifest["files"], account) for item in gear_items(pages[page])
+    }
+
+
+def build_digest(character: dict, gear: dict[str, dict]) -> str:
+    """A digest of an operative's look, loadout, talents and the crafting and appearance of its equipped gear."""
+    build = [
+        [character.get(field) for field in BUILD_FIELDS],
+        [[uuid, gear.get(uuid, {}).get("masterDataInstance")] for uuid in sorted(equipped(character))],
+    ]
+    return hashlib.sha256(json.dumps(build, sort_keys=True).encode()).hexdigest()
+
+
+def reset_operative(
+    state: dict, operative: str, refreshed: dict[str, dict], dropped: set[str], *, build_only: bool = False
+) -> None:
     """Clear the operative's own deltas and unhide it; keep selection, purchases and account progress.
+
+    With `build_only`, clear only its look, loadout and talents, and keep its offline progress.
 
     Gear overlays stay on offline-only gear. Online gear takes the capture's crafting, appearance and
     ownership; remove overlays for that gear and gear no longer present. Keep the other operatives'
     overlays, local creations, mission counter, legal, mastery, penances, blessings and Havoc.
     """
-    for field in (
-        "characters",
-        "progression",
-        "wallets",
-        "narrative",
-        "contracts",
-        "campaigns",
-        "difficulty",
-        "deleted",
-    ):
+    progress = ("progression", "wallets", "narrative", "contracts", "campaigns", "difficulty", "deleted")
+    for field in ("characters",) if build_only else ("characters", *progress):
         if field in state:
             state[field].pop(operative, None)
     added = state.get("gear_added", {})
@@ -328,8 +343,12 @@ def merge_operative(
     *,
     operative_id: str | None = None,
     extracted: Path | None = None,
+    build_only: bool = False,
 ) -> Path:
-    """Replace one captured operative and update its save deltas; preserve the base binding and game data."""
+    """Replace one captured operative and update its save deltas; preserve the base binding and game data.
+
+    With `build_only`, take only its BUILD_FIELDS and gear, and keep its recorded and offline progress.
+    """
     out = local_path(out)
     manifest = read_json(base / "manifest.json")
     account = dataset_account(base, manifest)
@@ -364,13 +383,18 @@ def merge_operative(
             used = len(base_ids - state.get("deleted", {}).keys()) + len(created)
             if not isinstance(slots, int) or used >= slots:
                 raise ValueError("the offline account has no free operative slot")
+        if build_only:
+            (recorded,) = (entry for entry in characters if entry["id"] == operative)
+            character = {key: value for key, value in recorded.items() if key not in BUILD_FIELDS} | {
+                key: character[key] for key in BUILD_FIELDS if key in character
+            }
         roster["characters"] = [character if entry["id"] == operative else entry for entry in characters]
         if operative not in base_ids:
             roster["characters"].append(character)
         if "progression.json" not in newer["files"]:
             raise ValueError("the capture lacks the account's operative progression")
         progression = read_json(base / "progression.json")
-        incoming = list_field(read_json(new / "progression.json"), "progressionInfo")
+        incoming = list_field(progression if build_only else read_json(new / "progression.json"), "progressionInfo")
         levels = [level for level in incoming if level.get("id") == operative]
         if len(levels) > 1:
             raise ValueError("the capture lists more than one progression record for the operative")
@@ -384,13 +408,14 @@ def merge_operative(
         per_operative = {
             entry: info
             for entry, info in newer["files"].items()
-            if entry.endswith(suffix)
+            if not build_only
+            and entry.endswith(suffix)
             and not is_game_data(entry)
             and urlsplit(info.get("request_path", "")).path.lower().startswith(f"/data/{account}/characters/")
         }
         expected = {entry for entry in files if entry.startswith("character_") and entry.endswith(suffix)}
         missing = expected.union({f"character_narrative{suffix}"}) - per_operative.keys()
-        if missing:
+        if missing and not build_only:
             raise ValueError(
                 "the capture lacks operative data: " + ", ".join(sorted(described(entry_name(e)) for e in missing))
             )
@@ -449,7 +474,7 @@ def merge_operative(
         pages[base_chain[-1]]["_embedded"]["items"].extend(
             item for uuid, item in refreshed.items() if uuid not in present
         )
-        reset_operative(state, operative, refreshed, dropped)
+        reset_operative(state, operative, refreshed, dropped, build_only=build_only)
 
         manifest["files"] = dict(
             files, **{entry: dict(info, source_capture=capture.name) for entry, info in per_operative.items()}
@@ -648,9 +673,12 @@ def stage_import(
     """Prepare a pending import without changing the installed dataset or save.
 
     The popup offers each operative and the account changes as separate choices (early.lua show_import).
+    An operative with more online experience is offered whole. One with the same experience and another look,
+    loadout or crafting online is offered as a build alone, which keeps its offline progress.
     `declined` holds what the player declined before (fullsolo.py apply_import_choice): operatives by id with
-    the online experience they had then, and the account changes by the capture's digest. A declined part
-    stays out until a newer capture changes it: more online experience, or another capture for the account.
+    the online experience or the build (build_digest) they had then, and the account changes by the capture's
+    digest. A declined part stays out until a newer capture changes it: more online experience, another build,
+    or another capture for the account.
     """
     declined = declined or {}
     declined_operatives = declined.get("operatives", {})
@@ -689,6 +717,8 @@ def stage_import(
         curve_file = base / "experience_table_character.json"
         curve = read_json(curve_file).get("levelCurve", []) if curve_file.is_file() else []
         state = slot["state"]
+        base_gear, online_gear = account_gear(base, manifest, account), account_gear(new, newer, account)
+        deleted = state.get("deleted", {}).keys()
         summary = []
         dataset = base
         for character in local_roster:
@@ -697,9 +727,19 @@ def stage_import(
             level = online_progress.get(operative, {})
             local = offline_progress.get(operative, {})
             old_xp, new_xp = local.get("currentXp", 0), level.get("currentXp")
-            if online is None or type(new_xp) is not int or type(old_xp) is not int or new_xp <= old_xp:
+            if online is None or type(new_xp) is not int or type(old_xp) is not int or new_xp < old_xp:
                 continue
-            if declined_operatives.get(operative) == new_xp:
+            build = None
+            if new_xp == old_xp:
+                build = build_digest(online, online_gear)
+                if (
+                    operative in deleted
+                    or build == build_digest(character, base_gear)
+                    # A recording cut off between the two lists can miss new gear.
+                    or not equipped(online) <= online_gear.keys()
+                ):
+                    continue
+            if declined_operatives.get(operative) == (build or new_xp):
                 continue
             offline_level = local.get("currentLevel", 1)
             # The save holds the operative's experience only once it earned some offline; an import clears it
@@ -716,10 +756,18 @@ def stage_import(
                     "online_level": level["currentLevel"],
                     "online_xp": new_xp,
                     "offline_progress": type(saved_xp) is int and saved_xp > old_xp,
+                    **({"build": build} if build else {}),
                 }
             )
             merged = merge_operative(
-                dataset, capture, work, online["name"], state, operative_id=operative, extracted=new
+                dataset,
+                capture,
+                work,
+                online["name"],
+                state,
+                operative_id=operative,
+                extracted=new,
+                build_only=build is not None,
             )
             if dataset != base:
                 shutil.rmtree(dataset)

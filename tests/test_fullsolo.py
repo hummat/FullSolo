@@ -430,6 +430,9 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         fullsolo.offline(self.mods)
 
         pending = read(self.pending / "pending.json")
+        # The other operative changed online without earning experience, so only its build is offered.
+        build = pending["operatives"].pop()
+        self.assertEqual((build["id"], "build" in build), (CREATED_ONLINE, True))
         self.assertEqual(
             pending["operatives"],
             [
@@ -450,7 +453,7 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         staged = self.pending / "data"
         target, other = read(staged / "characters.json")["characters"]
         self.assertEqual(target["inventory"], {"slot_primary": "online"})
-        self.assertEqual(other["vocation"]["talents"], "base:Other")
+        self.assertEqual(other["vocation"]["talents"], "online:Other")
 
         base["generation"] = 6
         slot.write_text(json.dumps(base), encoding="utf-8")
@@ -470,6 +473,74 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertEqual(read(committed_path), committed)
         self.assertFalse(self.pending.exists())
         self.assert_lua_loads_slot(generation=7)
+
+    def test_import_offers_a_look_changed_online_and_keeps_offline_progress(self):
+        # Player report of 2026-12-21: appearance changed online never reached the offline save.
+        self.operative_save()
+        original = self.operative_capture("base", batch=True)
+        fullsolo.build(self.mods, original, new_save=True)
+        self.save.mkdir()
+        (self.save / fullsolo.MARKER).write_text(fullsolo.MARKER_CONTENT, encoding="utf-8")
+        progress = {
+            "progression": {CREATED_ONLINE: {"currentXp": 35}},
+            "narrative": {CREATED_ONLINE: {"events": {"seen": True}}},
+        }
+        slot = {
+            "version": 1,
+            "account_sub": ACCOUNT,
+            "capture_sha256": read(self.data / "manifest.json")["capture_sha256"],
+            "generation": 5,
+            "state": progress | {"characters": {CREATED_ONLINE: {"character_height": 1.1}}},
+        }
+        (self.save / "slot-a.json").write_text(json.dumps(slot), encoding="utf-8")
+        self.operative_capture("online", batch=True).rename(self.online_capture)
+        fullsolo.offline(self.mods)
+
+        pending = self.choose({FIRST: False, CREATED_ONLINE: True}, None)
+        self.assertIn("build", pending["operatives"][1])
+        fullsolo.offline(self.mods)
+        pending = read(self.pending / "pending.json")
+        self.assertEqual([entry["id"] for entry in pending["operatives"]], [CREATED_ONLINE])
+        state = read(self.pending / "state.json")
+        self.assertEqual(state, progress | {"characters": {}}, "offline progress lost or the offline look kept")
+        staged = self.pending / "data"
+        scum, other = read(staged / "characters.json")["characters"]
+        self.assertEqual((scum["vocation"]["talents"], other["vocation"]["talents"]), ("base:Scum", "online:Other"))
+        gear = {
+            item["uuid"]: item for page in staged.glob("gear_page_*.json") for item in read(page)["_embedded"]["items"]
+        }
+        self.assertEqual(gear["other"]["masterDataInstance"]["overrides"]["rarity"], 5, "the online gear stayed out")
+        self.assertEqual(read(staged / f"character_difficulty.{CREATED_ONLINE}.json"), {"tag": "base"})
+
+        committed = dict(slot, generation=6, state=state, offline_import_id=pending["id"])
+        (self.save / "slot-b.json").write_text(json.dumps(committed), encoding="utf-8")
+        fullsolo.offline(self.mods)
+        self.assertFalse(self.pending.exists(), "the imported build was offered again")
+        self.assert_lua_loads_slot(generation=6)
+
+    def test_a_declined_look_is_not_offered_again_until_it_changes(self):
+        self.operative_save()
+        original = self.operative_capture("base", batch=True)
+        fullsolo.build(self.mods, original, new_save=True)
+        self.save.mkdir()
+        (self.save / fullsolo.MARKER).write_text(fullsolo.MARKER_CONTENT, encoding="utf-8")
+        slot = {
+            "version": 1,
+            "account_sub": ACCOUNT,
+            "capture_sha256": read(self.data / "manifest.json")["capture_sha256"],
+            "generation": 5,
+            "state": {},
+        }
+        (self.save / "slot-a.json").write_text(json.dumps(slot), encoding="utf-8")
+        self.operative_capture("online", batch=True).rename(self.online_capture)
+        fullsolo.offline(self.mods)
+        self.choose({FIRST: False, CREATED_ONLINE: False}, None)
+        fullsolo.offline(self.mods)
+        for tag, offered in (("online", []), ("later", [CREATED_ONLINE])):
+            self.operative_capture(tag, batch=True, credits=175).rename(self.online_capture)
+            fullsolo.offline(self.mods)
+            operatives = read(self.pending / "pending.json")["operatives"]
+            self.assertEqual([entry["id"] for entry in operatives], offered)
 
     def test_import_offers_online_account_gains_without_operative_progress(self):
         self.operative_save()

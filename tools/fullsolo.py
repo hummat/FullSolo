@@ -612,7 +612,7 @@ def apply_import_choice(mods: Path) -> None:
     if not (pending / "choice.json").is_file() or (pending / "accept").is_file():
         return
     metadata, choice = read_json(pending / "pending.json"), read_json(pending / "choice.json")
-    offered = {entry["id"]: entry["online_xp"] for entry in metadata["operatives"]}
+    offered = {entry["id"]: entry.get("build", entry["online_xp"]) for entry in metadata["operatives"]}
     # cjson writes an empty Lua table as an object; either way no operative was offered.
     chosen = choice.get("operatives") or {}
     account = choice.get("account")

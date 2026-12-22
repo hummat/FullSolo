@@ -94,6 +94,29 @@ describe("offline router", function()
 		)
 	end)
 
+	-- An operative created or deleted during the recorded session has entries but no place in the list.
+	it("leaves out the entries of an operative the recorded list lacks", function()
+		local source, source_manifest = Router.copy(data), Router.copy(manifest)
+		local stray = "5555eeee-5555-4555-8555-555555555555"
+		source["character_access." .. stray] = { data = {} }
+		source_manifest.files["character_access." .. stray .. ".json"] = {
+			kind = "http",
+			request_path = character_path .. stray .. "/access",
+			envelope = { status = 200 },
+		}
+		assert.is_true(not Router.validate(source, source_manifest), "fixture entry is not a stray one")
+		local router = Router.new(
+			(Router.load(reader(source, source_manifest))),
+			source_manifest,
+			Promise,
+			log,
+			caller_state,
+			mock_store(false)
+		)
+		assert(router, "a recording that created or deleted an operative refused")
+		rejected(router:title_request(character_path .. stray .. "/access"), "stray operative served")
+	end)
+
 	-- A contract reroll fails when the wallet caps cannot be fetched (run 21f).
 	it("serves captured currencies and track entries and nothing uncaptured", function()
 		local currencies = journey:title_request("/store/currencies")

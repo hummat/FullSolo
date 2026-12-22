@@ -503,6 +503,24 @@ function Router.load(read_json)
 			end
 		end
 	end
+	-- An operative created or deleted while its session was recorded leaves its own answers in the dataset, but
+	-- the last operative list lacks it: after a creation the menu doesn't fetch the list again
+	-- (profiles_service.lua:104-113), and a deletion takes it off. Leave such entries out.
+	local listed = type(data.characters) == "table" and data.characters.characters
+	if type(listed) == "table" and type(manifest) == "table" and type(manifest.files) == "table" then
+		local known = {}
+		for _, character in pairs(listed) do
+			if type(character) == "table" and type(character.id) == "string" then
+				known[character.id] = true
+			end
+		end
+		for name in pairs(data) do
+			local id = name:match("%.(" .. UUID .. ")$")
+			if id and not known[id] then
+				data[name], manifest.files[name .. ".json"] = nil, nil
+			end
+		end
+	end
 	return data, manifest
 end
 

@@ -10,9 +10,10 @@ local REWARD_CREDITS = { 4180, 4180, 7440, 14820, 19950 }
 local REWARD_XP = { 2000, 2000, 3100, 4250, 5450 }
 -- Weapon mastery xp a won mission of size 1 adds to each equipped weapon's track, by challenge. Four online wins
 -- at challenge 3 (record of 2026-12-09) each paid 19200 per weapon whatever their circumstance, play time or
--- kills. One at challenge 2, op_train (mission size 0.45, shared report of 2026-12-18), paid 6480: 14400 at
--- size 1 if mastery scales with the size as the board's credits and xp do (missions.lua STORY_SIZE). FullSolo
--- extends the line through both, 4800 per challenge, to challenges 4 and 5; challenge 1 repeats challenge 2.
+-- kills, as did seven shared on 2026-12-22. The same reports hold a win at challenge 2, which paid 14400, and one at
+-- challenge 4, which paid 24000. op_train at challenge 2 (mission size 0.45, shared report of 2026-12-18) paid 6480,
+-- 0.45 times 14400, so mastery scales with the size as the board's credits and xp do (missions.lua STORY_SIZE).
+-- Challenge 5 is unobserved and continues the line of 4800 per challenge; challenge 1 repeats challenge 2.
 local MASTERY_XP = { 14400, 14400, 19200, 24000, 28800 }
 
 -- Builds the router over the shared context once every other part has registered.

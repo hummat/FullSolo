@@ -577,6 +577,44 @@ describe("offline rewards", function()
 		)
 	end)
 
+	it("rolls a won mission's weapon like the recorded online ones", function()
+		-- 18 online drops (stores.lua DROP_RARITY): rarity by challenge, baseItemLevel 0.87-0.96 of the level's
+		-- budget and rank 1 perks and blessings up to operative level 15.
+		local allowed = { { 2, 3 }, { 2, 3 }, { 3, 4 }, { 4 }, { 4 } }
+		for challenge, rarities_allowed in ipairs(allowed) do
+			for _, level in ipairs({ 1, 15, 30 }) do
+				local seen = {}
+				for roll = 1, 60 do
+					local master_id, overrides =
+						stores.mission_drop(catalogue, data.characters.characters[1], level, challenge, "roll" .. roll)
+					assert(master_id, "no weapon")
+					local perks, traits = overrides.perks, overrides.traits
+					seen[overrides.rarity] = true
+					assert.are.equal(rarities[overrides.rarity].weapon.num_perks, #perks, "perks off the rarity")
+					assert.are.equal(rarities[overrides.rarity].weapon.num_traits, #traits, "blessings off the rarity")
+					assert.is_true(#perks < 2 or perks[1].id ~= perks[2].id, "one perk twice")
+					local budget = 115 + 265 * (overrides.characterLevel - 1) / 29
+					local base, rating = overrides.baseItemLevel, 0
+					assert.is_true(base >= 0.87 * budget - 1 and base <= 0.96 * budget + 1, "base level off budget")
+					for _, perk in ipairs(perks) do
+						assert.is_true(level > 15 or perk.rarity == 1, "perk rank above the recorded one")
+						rating = rating + ranks[perk.rarity].perk_rating.weapon
+					end
+					for _, trait in ipairs(traits) do
+						assert.is_true(level > 15 or trait.rarity == 1, "blessing rank above the recorded one")
+						rating = rating + ranks[trait.rarity].trait_rating.weapon
+					end
+					assert.are.equal(base + rating, overrides.itemLevel, "itemLevel without the perk ratings")
+				end
+				local expected = {}
+				for _, rarity in ipairs(rarities_allowed) do
+					expected[rarity] = true
+				end
+				assert.are.same(expected, seen)
+			end
+		end
+	end)
+
 	it("generates and sells the marks store of an operative created offline", function()
 		-- Marks store of an operative created offline (store.lua:120-146), generated and sold like the credits store.
 		local made = request("/data/" .. account_id .. "/characters", {

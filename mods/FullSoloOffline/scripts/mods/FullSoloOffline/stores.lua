@@ -89,11 +89,20 @@ local MARKS_OFFERS = 10
 local MARKS_WEAPON_PRICE = 1.118
 local MARKS_GADGET_PRICE, MARKS_GADGET_STEP = 3.25, (9.41 / 3.25) ^ (1 / 3)
 -- Mission item rewards (FullSolo's rule): a won mission gives one weapon with chance DROP_CHANCE[challenge],
--- rolled as a credits store weapon of the operative's level (pool, base stats, rarity odds, perks and
--- blessings). Every recorded online win paid one weapon card: each player of the four won missions at
--- challenge 3 in the record of 2026-12-09, and the op_train win at challenge 2 of a report shared on
--- 2026-12-18. So the chance is 1 until more reports show otherwise; challenges 4 and 5 are unobserved.
+-- from the credits store's pool at the operative's level. Fitted to the 18 online drops known: 8 in the record
+-- of 2026-12-09 (challenge 3), the op_train win of a report shared on 2026-12-18 (challenge 2) and 9 wins shared
+-- on 2026-12-22 (one at challenge 2, seven at 3, one at 4). Every win paid one weapon.
 local DROP_CHANCE = { 1, 1, 1, 1, 1 }
+-- Rarity odds by challenge, each row summing to 1. Challenge 2 paid rarity 2 and 3 once each, challenge 3 ten
+-- of rarity 3 and five of rarity 4, challenge 4 one of rarity 4. Challenge 1 repeats 2 and challenge 5
+-- repeats 4; both are unobserved.
+local DROP_RARITY = { { 0, 1 / 2, 1 / 2 }, { 0, 1 / 2, 1 / 2 }, { 0, 0, 2 / 3, 1 / 3 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 } }
+-- The drops held 0.870-0.965 of budget(characterLevel).
+local DROP_SHARE_LOW, DROP_SHARE_HIGH = 0.87, 0.96
+-- The drops, all at operative level 1-15, had 20 of 24 perks at rank 1, the others at rank 2, and each blessing at
+-- rank 1. Above that level the ranks are unobserved, and a drop takes the credits store's.
+local DROP_OBSERVED_LEVEL = 15
+local DROP_PERK_RANK, DROP_TRAIT_RANKS = 1, { 1 }
 -- Melk's contracts (issue #30). Each row is a task the record's 12 contracts (60 tasks) hold: its type, its
 -- resource, its complexity, count and marks, and how many recorded tasks had them (`weight`). A
 -- KillMinions task takes one of the record's enemy and weapon pairs; a CollectPickup task counts grimoires
@@ -388,10 +397,12 @@ function Stores.new(require, new_id, now_ms)
 		return #names > 0 and names or nil
 	end
 
-	-- A rarity-1 weapon at a characterLevel: baseItemLevel a credits share of budget(characterLevel),
-	-- split into base_stats as the captured { name, value } list. Overrides keys as captured (ver 2).
-	local function weapon_base(rng, names, character_level)
-		local share = CREDITS_SHARE_LOW + (CREDITS_SHARE_HIGH - CREDITS_SHARE_LOW) * rng.uniform()
+	-- A rarity-1 weapon at a characterLevel: baseItemLevel a share of budget(characterLevel) between
+	-- share_low and share_high, the credits store's by default, split into base_stats as the captured
+	-- { name, value } list. Overrides keys as captured (ver 2).
+	local function weapon_base(rng, names, character_level, share_low, share_high)
+		share_low, share_high = share_low or CREDITS_SHARE_LOW, share_high or CREDITS_SHARE_HIGH
+		local share = share_low + (share_high - share_low) * rng.uniform()
 		local base = round(budget(character_level) * share)
 		local values = split(rng, base, #names)
 		if not values then
@@ -467,11 +478,13 @@ function Stores.new(require, new_id, now_ms)
 		end
 		return weights
 	end
-	-- A credits weapon of a pool entry at an operative level, or nil and a reason: base stats at the
-	-- higher of the level and the weapon's unlock level, rarity drawn by the weights.
-	local function credits_weapon(rng, catalogue, ranks, weapon, level, weights)
+	-- A weapon of a pool entry at an operative level, or nil and a reason: base stats at the higher of the
+	-- level and the weapon's unlock level, rarity 1-4 drawn by the weights. Rolled as the credits store does
+	-- unless `rule` names { share_low, share_high, perk_rank, trait_ranks }.
+	local function rolled_weapon(rng, catalogue, ranks, weapon, level, weights, rule)
 		local found = catalogue_index(catalogue)
-		local overrides = weapon_base(rng, weapon.names, math.max(level, weapon.level))
+		rule = rule or {}
+		local overrides = weapon_base(rng, weapon.names, math.max(level, weapon.level), rule.share_low, rule.share_high)
 		if not overrides then
 			return nil, "stat budget infeasible"
 		end
@@ -480,17 +493,23 @@ function Stores.new(require, new_id, now_ms)
 			draw = draw - weights[rarity]
 			rarity = rarity + 1
 		end
-		-- Rarity 2: one perk; rarity 3: a trait and a perk. itemLevel adds RankSettings ratings
-		-- (rank_settings.lua:17-68), as every captured rarity 2, 3 and 5 offer does.
+		-- Rarity 2: one perk; rarity 3: a trait and a perk; rarity 4: a trait and two perks. itemLevel adds
+		-- RankSettings ratings (rank_settings.lua:17-68), as every captured rarity 2, 3 and 5 offer does.
 		local perks, traits = found[weapon.perks], found.traits[weapon.master.trait_category]
+		local perk_rank = rule.perk_rank or WEAPON_PERK_RANK
 		if rarity >= 2 and #perks > 0 then
-			overrides.perks[1] = { id = rng.pick(perks), rarity = WEAPON_PERK_RANK }
-			overrides.itemLevel = overrides.itemLevel + ranks[WEAPON_PERK_RANK].perk_rating.weapon
-			if rarity == 3 and traits and #traits > 0 then
-				local rank = rng.pick(TRAIT_RANKS)
+			local first = rng.integer(1, #perks)
+			overrides.perks[1] = { id = perks[first], rarity = perk_rank }
+			if rarity >= 3 and traits and #traits > 0 then
+				local rank = rng.pick(rule.trait_ranks or TRAIT_RANKS)
 				overrides.traits[1] = { id = rng.pick(traits), rarity = rank }
 				overrides.itemLevel = overrides.itemLevel + ranks[rank].trait_rating.weapon
 			end
+			if rarity >= 4 and #perks > 1 then
+				local second = rng.integer(1, #perks - 1)
+				overrides.perks[2] = { id = perks[second < first and second or second + 1], rarity = perk_rank }
+			end
+			overrides.itemLevel = overrides.itemLevel + #overrides.perks * ranks[perk_rank].perk_rating.weapon
 		end
 		overrides.rarity = 1 + #overrides.perks + #overrides.traits
 		return overrides
@@ -566,7 +585,7 @@ function Stores.new(require, new_id, now_ms)
 		local sku_name = "credit_store_" .. character.archetype .. "_all_weapons"
 		for _ = 1, OFFER_COUNT - gadget_count do
 			local weapon = rng.pick(pool)
-			local overrides, problem = credits_weapon(rng, catalogue, ranks, weapon, level, weights)
+			local overrides, problem = rolled_weapon(rng, catalogue, ranks, weapon, level, weights)
 			if not overrides then
 				return nil, problem
 			end
@@ -724,7 +743,13 @@ function Stores.new(require, new_id, now_ms)
 			return nil, "no weapons"
 		end
 		local weapon = rng.pick(pool)
-		local overrides, problem = credits_weapon(rng, catalogue, ranks, weapon, level, rarity_weights(level))
+		local observed = level <= DROP_OBSERVED_LEVEL
+		local overrides, problem = rolled_weapon(rng, catalogue, ranks, weapon, level, DROP_RARITY[challenge], {
+			share_low = DROP_SHARE_LOW,
+			share_high = DROP_SHARE_HIGH,
+			perk_rank = observed and DROP_PERK_RANK or nil,
+			trait_ranks = observed and DROP_TRAIT_RANKS or nil,
+		})
 		if not overrides then
 			return nil, problem
 		end

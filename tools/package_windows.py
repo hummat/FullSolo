@@ -33,6 +33,8 @@ PTH_TOOLS = "..\\tools"
 STDLIB = re.compile(r"python3\d+\.zip")
 STDLIB_DIR = "Lib"
 ARCHIVE = re.compile(r"\.(zip|7z|rar|tar|gz|bz2|xz)$", re.IGNORECASE)
+# The version FullSoloControl names in the log report players paste into a bug report.
+VERSION_FILE = "mods/FullSoloControl/scripts/mods/FullSoloControl/version.lua"
 LAUNCHERS = {"Play online.bat": "online", "Play offline.bat": "offline"}
 # Account data and local state; .gitignore keeps them untracked, and this refuses them if that ever slips.
 PRIVATE = re.compile(r"(^|/)(local|evidence|saves|build)/|(^|/)(capture|record)-[^/]*\.jsonl$|(^|/)\.env")
@@ -93,6 +95,9 @@ def main() -> int:
         sys.exit("refusing to package private files: " + ", ".join(private))
     if "tools/fullsolo.py" not in files:
         sys.exit("tools/fullsolo.py is not tracked at the source")
+    if VERSION_FILE not in files:
+        sys.exit(f"{VERSION_FILE} is not tracked at the source")
+    files[VERSION_FILE] = f'return "{version}"\n'.encode()
     build = REPOSITORY / "build"
     out = build / f"FullSolo-{version}-windows.zip"
     staged = out.with_suffix(".tmp")

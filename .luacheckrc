@@ -24,6 +24,9 @@ read_globals = {
 -- The offline adapter replaces methods on engine classes.
 globals = { "CLASSES" }
 
+-- FullSoloControl wraps the global print to collect FullSolo's log lines.
+files["mods/FullSoloControl/scripts/mods/FullSoloControl/FullSoloControl.lua"] = { globals = { "print" } }
+
 -- busted's globals in the specs.
 files["tests/**"] = { std = "+busted" }
 

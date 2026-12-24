@@ -7,6 +7,8 @@
 local mod = get_mod("FullSoloControl")
 local io = Mods.lua.io -- DML binaries/mod_loader:19-33 retains io after the global is removed.
 local Reports = Mods.file.dofile("FullSoloControl/scripts/mods/FullSoloControl/reports")
+local LogReport = Mods.file.dofile("FullSoloControl/scripts/mods/FullSoloControl/log_report")
+local VERSION = Mods.file.dofile("FullSoloControl/scripts/mods/FullSoloControl/version")
 
 -- The game runs in binaries/. tools/fullsolo.py CONTROL, NEXT_START, LAST_START and REPORT_HEADER.
 local DIR = "./../mods/FullSoloControl/"
@@ -27,6 +29,25 @@ local SHARE_URL = "https://forms.gle/NnZ8vMqxr3rrCibd6"
 local SHARE_MAX_BYTES = 20000
 -- FullSolo offers to share once this many reports have come since its last offer.
 local OFFER_EVERY = 5
+
+-- The problem report /fullsolo log copies (log_report.lua). All FullSolo mods log through the global print, so
+-- watching it also catches the adapter's and the sync's lines.
+local log_report = LogReport.new({
+	name = "FullSolo",
+	tags = { "[FullSoloOffline]", "[FullSoloControl]", "[FullSoloSync]", "[FullSoloProbe]" },
+	versions = {
+		"FullSolo " .. VERSION,
+		"Darktide " .. tostring(APPLICATION_SETTINGS.game_version),
+		rawget(_G, "FULLSOLO_OFFLINE") and "offline" or "online",
+	},
+	state_path = DIR .. "last_log",
+})
+log_report:watch(mod)
+local game_print = print
+print = function(message, ...)
+	log_report:record((tostring(message):gsub("%%%%", "%%")))
+	return game_print(message, ...)
+end
 
 local function log(message)
 	-- Game print treats its argument as a format string (foundation/utilities/log.lua:277-281).
@@ -502,8 +523,14 @@ end
 mod:command(
 	"fullsolo",
 	"Shows how the next start plays; /fullsolo online, record or offline changes it; /fullsolo share copies "
-		.. "your mission reports and opens the form to share them.",
+		.. "your mission reports and opens the form to share them; /fullsolo log copies a log report to paste into "
+		.. "a bug report.",
 	function(choice)
+		if choice == "log" then
+			local copied, message = log_report:share()
+			notify(message, not copied)
+			return
+		end
 		if choice == "share" then
 			share()
 			return

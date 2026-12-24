@@ -820,7 +820,8 @@ log(
 if capture then
 	local capture_path, capture_error = capture.path()
 
-	log("CAPTURE file=%s error=%s", tostring(capture_path), tostring(capture_error))
+	-- /fullsolo log takes a line with "error" as a problem.
+	log("CAPTURE file=%s%s", tostring(capture_path), capture_error and " error=" .. tostring(capture_error) or "")
 else
 	log("CAPTURE disabled: capture.lua did not load")
 end

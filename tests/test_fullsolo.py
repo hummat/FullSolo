@@ -1216,6 +1216,7 @@ local mod = {{
     hook_safe = function(_, _, method, hook) hooks[method] = hook end,
 }}
 get_mod = function() return mod end
+APPLICATION_SETTINGS = {{ game_version = "1.14.3" }}
 Mods = {{ lua = {{ io = io, os = os }},
     file = {{ dofile = function(path) return dofile("../mods/" .. path .. ".lua") end }} }}
 Managers = {{ event = {{ _events = {{ event_add_notification_message = true }},
@@ -1241,6 +1242,24 @@ for _, line in ipairs(shown) do print(line) end
         return next(text for kind, text in lines if kind == "next_start"), [
             (kind, text) for kind, text in lines if kind in ("default", "alert")
         ]
+
+    def test_log_command_copies_the_problems_of_every_fullsolo_mod(self):
+        (self.mods.parent / "binaries").mkdir()
+        fullsolo.install_mod(self.mods, fullsolo.CONTROL)
+        _, shown = self.run_control("""
+Clipboard = { put = function(text) copied = text; return true end }
+print("[FullSoloOffline] REQUEST GET /social denied (100%% sure) state=StateTitle")
+print("[FullSoloOffline] SAVE wrote generation=3")
+print("[OtherMod] request denied")
+commands.fullsolo("log")
+shown[#shown + 1] = "default\\t" .. copied:gsub("\\n", "|")
+""")
+        self.assertIn(
+            "FullSolo source checkout, Darktide 1.14.3, online||This session:|"
+            "[FullSoloOffline] REQUEST GET /social denied (100% sure) state=StateTitle||"
+            "Previous session:|no log found|",
+            [text for _, text in shown],
+        )
 
     def test_launch_applies_the_next_start_chosen_in_game_and_reports_it(self):
         alert = self.enterContext(mock.patch.object(fullsolo, "alert"))

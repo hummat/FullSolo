@@ -111,9 +111,16 @@ On Linux the game sometimes hangs when it quits, also without FullSolo. It has s
 
 ## Reporting a problem
 
-Open an [issue on GitHub](https://github.com/hummat/FullSolo/issues) with your game and FullSolo versions and the lines from the game's log that start with `[FullSoloOffline]` (what FullSolo answered, denied or refused) and `[FullSoloControl]` (what the launch option did). Remove ids and names first.
+Write a comment on [Nexus](https://www.nexusmods.com/warhammer40kdarktide/mods/1835) or open an [issue on GitHub](https://github.com/hummat/FullSolo/issues). Say what you did and what happened, and add the log.
 
-The log is in `%APPDATA%\Fatshark\Darktide\console_logs` on Windows. On Linux it is inside the Proton prefix, under `steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs`.
+In versions after 1.2.1, type `/fullsolo log` in the chat, in the hub or a mission. FullSolo copies a short report that you paste with Ctrl+V: your FullSolo and game versions, and the problems FullSolo logged and any crash, from this session and the one before it. After a crash, start the game again and use the command then. The report leaves out account ids and your Windows user name. On Windows, the command also opens the log folder, in case we ask for the whole log.
+
+In older versions, or if the game no longer starts, get the log by hand:
+
+1. Quit the game, since it writes the end of the log only then.
+2. On Windows, press Win+R, enter `%APPDATA%\Fatshark\Darktide\console_logs` and press Enter. On Linux the folder is inside the Proton prefix, under `steamapps/compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/console_logs`.
+3. Each start of the game has its own file, with the start time in UTC in its name. Take the one from the session with the problem. If you have started the game since, that isn't the newest.
+4. Attach the file to a GitHub issue, or copy the lines that contain `[FullSoloOffline]` and `denied` or `failed` into your comment. The whole file holds your Windows user name and, after a crash, your Steam ID.
 
 ## Is this allowed?
 

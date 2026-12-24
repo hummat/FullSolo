@@ -407,6 +407,39 @@ Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
         self.assertTrue((self.marker.parent / "capture-002.jsonl").is_file())
         self.assertEqual(self.online_capture.read_text(encoding="utf-8"), "latest online session\n")
 
+    def test_recorder_keeps_a_store_response_two_requests_share_as_it_arrived(self):
+        self.operative_save()
+        binaries = self.mods.parent / "binaries"
+        binaries.mkdir()
+        fullsolo.online(self.mods)
+        # BackendManager.title_request answers an identical request in flight with the same promise
+        # (backend_manager.lua:369-390), and StoreFront.init wraps the offers in the response body, each
+        # with a link back to its store (store_front.lua:8-21, offer.lua:6-10).
+        script = """
+local queue = {}
+local shared = { next = function(_, on_ok) queue[#queue + 1] = on_ok end }
+local BackendManager = { __class_name = "BackendManager", title_request = function() return shared end }
+BackendManager.__index = BackendManager
+Managers = {
+    mod = { _mods = { { name = "FullSoloProbe" } } },
+    backend = setmetatable({}, BackendManager),
+}
+Mods = { lua = { io = io }, file = { dofile = function(path) return dofile("../mods/" .. path .. ".lua") end } }
+Mods.file.dofile("FullSoloProbe/scripts/mods/FullSoloProbe/early")
+for _ = 1, 2 do
+    Managers.backend:title_request("/store/storefront/credits_store_dauntless"):next(function(response)
+        response.body.personal[1] = { offerId = "offer", _store_front = { data = response.body } }
+    end)
+end
+local response = { status = 200, body = { personal = { { offerId = "offer" } } } }
+for _, on_ok in ipairs(queue) do on_ok(response) end
+"""
+        result = subprocess.run(["luajit", "-"], cwd=binaries, input=script, text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = [json.loads(line) for line in self.online_capture.read_text(encoding="utf-8").splitlines()]
+        bodies = [record["data"]["value"]["body"] for record in records if record["kind"] == "http"]
+        self.assertEqual(bodies, [{"personal": [{"offerId": "offer"}]}])
+
     def test_import_stages_only_newer_own_operative_and_keeps_active_save(self):
         self.operative_save()
         # Add an offline level to an operative whose captured baseline is level 1.

@@ -376,6 +376,11 @@ local function probe_initiated(target)
 	return false
 end
 
+-- BackendManager.title_request answers a GET with the promise of an identical one still in flight
+-- (backend_manager.lua:369-390 at 185d23f04). Only the first caller's handler runs before the game changes the
+-- response: StoreFront.init puts offers that link back to their store into the body (store_front.lua:8-21).
+local captured_promises = setmetatable({}, { __mode = "k" })
+
 local function capture_http(label, target, options, promise)
 	if
 		online_mode
@@ -390,9 +395,11 @@ local function capture_http(label, target, options, promise)
 
 	state.http_counts[key] = n
 
-	if n > MAX_HTTP_PER_PATH then
+	if n > MAX_HTTP_PER_PATH or captured_promises[promise] then
 		return
 	end
+
+	captured_promises[promise] = true
 
 	local fields = {
 		call = n,

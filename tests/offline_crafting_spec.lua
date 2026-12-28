@@ -776,6 +776,9 @@ describe("offline crafting", function()
 		local story = { credits = 1880, xp = 1125, circumstance_xp = 170, side_mission_xp = 0, size = 0.45, label = "" }
 		router.mission_complete({}, "won", 2, { plasteel = 0, diamantine = 0 }, story)
 		assert.is_true(logged("REWARD mastery tracks=1 xp=+6480"), "a board entry's mastery xp not scaled by its size")
+		-- The loss of fm_cargo at 43.7 percent in the report shared on 2026-12-26.
+		router.mission_complete({}, "lost", 3, { plasteel = 0, diamantine = 0 }, nil, { completion = 0.43705017089844 })
+		assert.is_true(logged("REWARD mastery tracks=1 xp=+4195"), "a loss's mastery xp not scaled by its completion")
 	end)
 
 	it("reloads crafted gear, removals, wallets, mastery and the sticker book from the save", function()

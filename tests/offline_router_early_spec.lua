@@ -272,6 +272,12 @@ describe("offline router", function()
 						return 2
 					end,
 				},
+				-- main_path_manager.lua:250-256: the heroes' furthest share of the path, 0 to 1.
+				main_path = {
+					furthest_travel_percentage = function()
+						return 0.5
+					end,
+				},
 				mission = {
 					mission_name = function()
 						return "km_station"
@@ -467,7 +473,7 @@ describe("offline router", function()
 	end)
 
 	-- Reward hook: tactical-overlay material count, difficulty challenge, once per mission, original preserved.
-	it("credits a won mission once through the reward hook", function()
+	it("credits a won mission once and a lost one by its completion through the reward hook", function()
 		local mode = {}
 		game_mode_class._gamemode_complete(mode, "won", nil)
 		assert.is_true(
@@ -477,15 +483,22 @@ describe("offline router", function()
 			"reward hook did not credit the won mission"
 		)
 		game_mode_class._gamemode_complete(mode, "won", nil)
-		game_mode_class._gamemode_complete({}, "lost", nil)
 		assert.is_true(
-			early_store.state.mission_seq == 1
-				and early_store.state.wallets[account_id].credits.amount == 5180
-				and completed[2] == "won"
-				and completed[3] == "lost",
-			"reward hook repeated a mission or rewarded a loss"
+			early_store.state.mission_seq == 1 and early_store.state.wallets[account_id].credits.amount == 5180,
+			"reward hook repeated a mission"
 		)
 		assert.is_true(wallet_invalidations == 1, "wallet cache dropped without a committed reward")
+		game_mode_class._gamemode_complete({}, "lost", nil)
+		assert.is_true(
+			has_log(
+				"[FullSoloOffline] REWARD lost challenge=2 credits=+1045 xp=+475 plasteel=+30 diamantine=+3 completion=0.500"
+			)
+				and early_store.state.mission_seq == 2
+				and completed[2] == "won"
+				and completed[3] == "lost"
+				and wallet_invalidations == 2,
+			"reward hook did not pay the lost mission by its completion"
+		)
 	end)
 
 	-- A failed reward commit leaves the cached wallets alone.
@@ -493,7 +506,7 @@ describe("offline router", function()
 		early_store.fail = true
 		game_mode_class._gamemode_complete({}, "won", nil)
 		early_store.fail = false
-		assert.is_true(wallet_invalidations == 1 and completed[4] == "won", "failed reward dropped the wallet cache")
+		assert.is_true(wallet_invalidations == 2 and completed[4] == "won", "failed reward dropped the wallet cache")
 		local left_reason
 		local session = {
 			_session = {},

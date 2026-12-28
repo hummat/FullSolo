@@ -774,7 +774,7 @@ describe("offline missions", function()
 		assert.is_true(event and event.body.event == nil, "mission event not served")
 	end)
 
-	it("pays a board mission its entry and extras, and a lost one nothing", function()
+	it("pays a board mission its entry and extras", function()
 		-- A board mission pays its entry: base plus circumstance extra, plus the side extra only when the side
 		-- objective was completed. Find an entry with both extras.
 		local chosen
@@ -823,10 +823,34 @@ describe("offline missions", function()
 				"board experience extras not reported"
 			)
 		end
-		-- A lost board mission pays nothing.
-		before_credits = credits()
-		router.mission_complete({}, "lost", chosen.challenge, materials, missions.reward(chosen, true))
-		assert.is_true(credits() == before_credits, "lost board mission paid")
+	end)
+
+	it("pays a lost mission as the recorded online losses did", function()
+		-- fm_cargo and core_research from the report shared on 2026-12-26, cm_habs from the record of 2026-12-09
+		-- (its event circumstance's extras are not recorded; half the base reproduces its report).
+		local losses = {
+			{ map = "fm_cargo", completion = 0.43705017089844, extra = { 0, 1500 }, paid = { 1625, 985, 330 } },
+			{ map = "core_research", completion = 0.095585975646973, extra = { 0, 1800 }, paid = { 355, 230, 85 } },
+			{ map = "cm_habs", completion = 0.052196531295776, extra = { 3720, 1500 }, paid = { 290, 115, 40 } },
+		}
+		for _, loss in ipairs(losses) do
+			local reward = missions.reward({
+				displayIndex = 1,
+				map = loss.map,
+				circumstance = "synthetic",
+				credits = 7440,
+				xp = 3100,
+				extraRewards = { circumstance = { credits = loss.extra[1], xp = loss.extra[2] } },
+			}, false)
+			local before_credits, before_xp = credits(), xp()
+			local rewarded = router.mission_complete({}, "lost", 3, materials, reward, { completion = loss.completion })
+			assert.are.same(loss.paid, {
+				credits() - before_credits,
+				xp() - before_xp,
+				rewarded.experience.from_circumstance,
+			}, loss.map .. " not paid as online")
+			assert.is_nil(rewarded.drop, "a lost mission dropped a weapon")
+		end
 	end)
 
 	it("pays a won Mortis Trial and expedition their entry, and a lost one nothing", function()

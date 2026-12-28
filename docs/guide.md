@@ -32,7 +32,7 @@ There is no co-op ([#15](https://github.com/hummat/FullSolo/issues/15)), no live
 
 ## Where rewards come from
 
-Fatshark's reward rules aren't public. FullSolo's mission rewards, store prices, contract tasks, threat level rule and Havoc ranks are its own fits to what recorded online play paid and offered. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up, and a board mission adds its circumstance and side-mission bonuses. A lost mission pays nothing.
+Fatshark's reward rules aren't public. FullSolo's mission rewards, store prices, contract tasks, threat level rule and Havoc ranks are its own fits to what recorded online play paid and offered. A won mission pays credits and experience by its difficulty, plus the plasteel and diamantine you picked up, and a board mission adds its circumstance and side-mission bonuses. A lost mission pays up to half of that, depending on how far you got, plus your pickups but no weapon. Lost Mortis Trials and expeditions pay nothing, and neither does a loss in someone else's session.
 
 ## Sharing mission reports
 

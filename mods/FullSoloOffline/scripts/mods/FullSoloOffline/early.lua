@@ -930,7 +930,7 @@ local function settle_end(self, result, reason, original, rewarded)
 	show_rewards(rewarded)
 	return value
 end
--- The mission end's local settlement: the won board entry's reward (missions.reward) and the activated
+-- The mission end's local settlement: the board entry's reward (missions.reward) and the activated
 -- Havoc mission id, each nil for missions started elsewhere. The side mission counts as won when its
 -- objective reached full progression (mission_objective_side.lua:43-72; mission_objective_base.lua:458-460);
 -- grimoire and tome objectives stay active until the level ends (side_mission_objective_template.lua:33-59
@@ -942,10 +942,10 @@ local function local_result(result)
 		return nil, nil
 	end
 	local entry, side_done = started.entry, false
-	if not entry or result ~= "won" then
+	if not entry then
 		return nil, started.havoc
 	end
-	if entry.sideMission then
+	if entry.sideMission and result == "won" then
 		local system = Managers.state.extension:system("mission_objective_system")
 		for objective in pairs(system:active_objectives()) do
 			if objective:name() == entry.sideMission and objective:max_progression_achieved() then
@@ -960,17 +960,20 @@ GameModeCoopCompleteObjective._gamemode_complete = function(self, result, reason
 		penances.mission_ended(result)
 	end
 	local materials
-	if result == "won" and store.enabled then
+	if store.enabled then
 		materials = { plasteel = collected_material("plasteel"), diamantine = collected_material("diamantine") }
 	end
 	-- difficulty_manager.lua:68-70,85-91; the mission and its circumstance name a story mission (issue #28),
 	-- challenge and resistance the threat level it counts for (issue #29); stats count contract tasks (#30).
+	-- completion: how far along the main path the heroes (side 1) got, 0 to 1 (main_path_manager.lua:250-256;
+	-- path_type_linear.lua:66-72). Shared online reports give 99 percent for a win, as this figure would.
 	local board, havoc_mission = local_result(result)
 	local played = {
 		mission_name = Managers.state.mission:mission_name(),
 		circumstance_name = Managers.state.circumstance:circumstance_name(),
 		resistance = Managers.state.difficulty:get_resistance(),
 		stats = result == "won" and contract_stats() or nil,
+		completion = result == "lost" and Managers.state.main_path:furthest_travel_percentage(1) or nil,
 	}
 	local rewarded =
 		router.mission_complete(self, result, Managers.state.difficulty:get_challenge(), materials, board, played)
@@ -987,7 +990,7 @@ log("HOOK GameModeCoopCompleteObjective._gamemode_complete installed (local rewa
 -- (game_mode_expedition.lua:2028-2033,632-638). FullSolo's reward rule (docs/validation.md): a win pays the
 -- board entry's credits and xp (missions.reward), or the challenge medians for a mission started elsewhere
 -- (SoloPlay's menu); a loss pays nothing. No materials and no story, threat level or contract progress
--- (played nil): online pay per wave, loot and those counts for these modes are unrecorded.
+-- (played nil): online pay per wave, for a loss, loot and those counts for these modes are unrecorded.
 local NO_MATERIALS = { plasteel = 0, diamantine = 0 }
 local function terminal_complete(original, before_reward)
 	return function(self, result, reason)
@@ -1037,7 +1040,9 @@ log("HOOK GameModeExpedition._gamemode_complete installed (local reward; origina
 -- medians plus, in a coop mission, the team's collected materials (pickup_system.lua:1215-1228 reads them on a
 -- client) and its story, threat level and contract progress; trials and expeditions pay no materials, as on the
 -- host. The joiner started no board entry or Havoc mission and holds no expedition node, so none of those
--- settle here. Outcomes other than won and lost ("n/a", network_lookup.lua:220-224) settle nothing.
+-- settle here. A loss pays a joiner nothing: only the server tracks progress along the path, which the loss
+-- rule needs (main_path_manager.lua:474). Outcomes other than won and lost ("n/a", network_lookup.lua:220-224)
+-- settle nothing.
 local GameModeManager = require("scripts/managers/game_mode/game_mode_manager")
 local end_conditions_met = GameModeManager.rpc_game_mode_end_conditions_met
 -- game_mode_settings_coop_complete_objective.lua:12, game_mode_settings_survival.lua:12,

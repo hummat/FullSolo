@@ -15,6 +15,14 @@ local REWARD_XP = { 2000, 2000, 3100, 4250, 5450 }
 -- 0.45 times 14400, so mastery scales with the size as the board's credits and xp do (missions.lua STORY_SIZE).
 -- Challenge 5 is unobserved and continues the line of 4800 per challenge; challenge 1 repeats challenge 2.
 local MASTERY_XP = { 14400, 14400, 19200, 24000, 28800 }
+-- A lost mission pays half its win's credits, experience and mastery xp times the share of the mission's path the
+-- team completed, without the flat experience a win includes (missions.lua STORY_SIZE), and no weapon. Credits and
+-- experience round to 5, mastery xp down. This fits the three losses known, all at challenge 3: two in the report
+-- shared on 2026-12-26 and, if its event circumstance paid half the base, the one in the record of 2026-12-09.
+local LOSS_SHARE, FLAT_XP = 0.5, 100
+local function round5(value)
+	return 5 * math.floor(value / 5 + 0.5)
+end
 
 -- Builds the router over the shared context once every other part has registered.
 return function(ctx)
@@ -124,9 +132,10 @@ return function(ctx)
 		-- board: missions.lua's reward of the board entry the mission was started from ({ credits, xp,
 		-- circumstance_xp, side_mission_xp, size, label }), paid instead of the challenge medians and scaling the
 		-- mastery xp by the entry's mission size; nil for missions started elsewhere (SoloPlay's menu).
-		-- played: { mission_name, circumstance_name, resistance, stats } of the mission, for story, threat level
-		-- and contract progress (contract_gain); nil skips story and threat level progress, and threat level
-		-- progress also needs resistance.
+		-- played: { mission_name, circumstance_name, resistance, stats, completion } of the mission, for story,
+		-- threat level and contract progress (contract_gain); nil skips story and threat level progress, and threat
+		-- level progress also needs resistance. completion is a lost mission's completed share, 0 to 1 (LOSS_SHARE);
+		-- a loss without it pays nothing. A paid loss drops no weapon and counts for no story or contract task.
 		-- Returns nil unless committed, else { drop = nil | { gear_id, master_id, overrides }, mastery = { ... },
 		-- experience = nil | { gained, from_circumstance, from_side_mission, start_xp, current_xp, level, curve } }
 		-- for the end-of-round cards and the tier claims (early.lua); experience is nil without a leveling curve.
@@ -142,7 +151,9 @@ return function(ctx)
 			end
 			local id = selection()
 			local threat = played and played.resistance and threat_progress(id, result, challenge, played.resistance)
-			if result ~= "won" then
+			local won = result == "won"
+			local completion = result == "lost" and played and played.completion or nil
+			if not won and not completion then
 				if threat then
 					local ok = store:commit(function(draft)
 						draft.difficulty = draft.difficulty or {}
@@ -154,16 +165,26 @@ return function(ctx)
 				return
 			end
 			local level = math.min(math.max(math.floor(challenge), 1), #REWARD_CREDITS)
+			local size = board and board.size or 1
 			local xp = board and board.xp or REWARD_XP[level]
+			local credits = board and board.credits or REWARD_CREDITS[level]
+			local circumstance_xp = board and board.circumstance_xp or 0
+			local mastery_xp = math.floor(MASTERY_XP[level] * size + 0.5)
+			if completion then
+				local share = LOSS_SHARE * completion
+				xp = round5((xp - FLAT_XP * size) * share)
+				credits = round5(credits * share)
+				circumstance_xp = round5(circumstance_xp * share)
+				mastery_xp = math.floor(mastery_xp * share)
+			end
 			local amounts = {
-				credits = board and board.credits or REWARD_CREDITS[level],
+				credits = credits,
 				plasteel = materials.plasteel,
 				diamantine = materials.diamantine,
 			}
 			-- FullSolo's mastery rule (MASTERY_XP): the mastery track of each weapon the operative holds in
-			-- slot_primary and slot_secondary gains the challenge's mastery xp, up to the track's last tier.
+			-- slot_primary and slot_secondary gains the mission's mastery xp, up to the track's last tier.
 			-- Claimed tiers stay; early.lua claims the tiers reached.
-			local mastery_xp = math.floor(MASTERY_XP[level] * (board and board.size or 1) + 0.5)
 			-- `mastery` lists each credited track as progression_manager.lua:493-529 reads a track reward card
 			-- (weapon_slot, gainedXp, startXp, trackId, masteryId = the weapon's trait category).
 			local raised, mastery = {}, {}
@@ -193,9 +214,9 @@ return function(ctx)
 			-- Mission item reward (stores.mission_drop, FullSolo's rule): saved as purchased gear is, on the
 			-- last gear page, seeded by the operative and the mission count.
 			local drop
-			if not stores or not last_gear_page then
+			if won and (not stores or not last_gear_page) then
 				log("REWARD drop unavailable (" .. (stores and "no last gear page" or "stores unavailable") .. ")")
-			else
+			elseif won then
 				local seed = id .. "|drop|" .. ((store.state.mission_seq or 0) + 1)
 				local master_id, overrides =
 					stores.mission_drop(catalogue, operative(id), operative_level(id), level, seed)
@@ -222,7 +243,7 @@ return function(ctx)
 			-- Contract progress (contract_gain): a task reaching its count is fulfilled and pays its marks at once;
 			-- the contract is fulfilled with its last task and pays its own reward on complete. A contract past its
 			-- refreshTime gains nothing.
-			local contract = current_contract(id)
+			local contract = won and current_contract(id)
 			local updated, advanced, paid = nil, 0, 0
 			if contract and not contract.fulfilled then
 				updated = copy(contract)
@@ -250,7 +271,9 @@ return function(ctx)
 			-- completes its entry in the operative's access list, as each won Spillway mission did in the online
 			-- record. FullSolo's rule: only an unlocked entry; one played out of order (Solo Play starts any) stays.
 			local story
-			local campaign = played and story_campaign(story_index, played.mission_name, played.circumstance_name)
+			local campaign = won
+				and played
+				and story_campaign(story_index, played.mission_name, played.circumstance_name)
 			if campaign then
 				local before = access_list(id)
 				for _, entry in ipairs(before or {}) do
@@ -314,7 +337,9 @@ return function(ctx)
 				return
 			end
 			log(
-				"REWARD won challenge="
+				"REWARD "
+					.. result
+					.. " challenge="
 					.. tostring(challenge)
 					.. " credits=+"
 					.. granted.credits
@@ -324,6 +349,7 @@ return function(ctx)
 					.. granted.plasteel
 					.. " diamantine=+"
 					.. granted.diamantine
+					.. (completion and string.format(" completion=%.3f", completion) or "")
 					.. (board and " board " .. board.label or "")
 			)
 			if #mastery > 0 then
@@ -357,9 +383,9 @@ return function(ctx)
 						.. paid
 						.. (updated.fulfilled and " contract=fulfilled" or "")
 				)
-			elseif not contract then
+			elseif won and not contract then
 				log("CONTRACT progress none (no current contract)")
-			elseif contract.fulfilled then
+			elseif contract and contract.fulfilled then
 				log("CONTRACT progress none (contract fulfilled)")
 			end
 			if story then
@@ -403,7 +429,7 @@ return function(ctx)
 					gained = xp,
 					start_xp = start_xp,
 					current_xp = start_xp + xp,
-					from_circumstance = board and board.circumstance_xp or 0,
+					from_circumstance = circumstance_xp,
 					from_side_mission = board and board.side_mission_xp or 0,
 					level = level_of(curve, start_xp + xp),
 					curve = copy(curve),

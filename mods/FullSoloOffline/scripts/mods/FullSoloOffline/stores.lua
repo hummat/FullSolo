@@ -89,14 +89,21 @@ local MARKS_OFFERS = 10
 local MARKS_WEAPON_PRICE = 1.118
 local MARKS_GADGET_PRICE, MARKS_GADGET_STEP = 3.25, (9.41 / 3.25) ^ (1 / 3)
 -- Mission item rewards (FullSolo's rule): a won mission gives one weapon with chance DROP_CHANCE[challenge],
--- from the credits store's pool at the operative's level. Fitted to the 18 online drops known: 8 in the record
--- of 2026-12-09 (challenge 3), the op_train win of a report shared on 2026-12-18 (challenge 2) and 9 wins shared
--- on 2026-12-22 (one at challenge 2, seven at 3, one at 4). Every win paid one weapon.
+-- from the credits store's pool at the operative's level. Fitted to the 25 online drops known: 8 in the record
+-- of 2026-12-09 (challenge 3), the op_train win of a report shared on 2026-12-18 (challenge 2), 9 wins shared
+-- on 2026-12-22 (one at challenge 2, seven at 3, one at 4) and 7 shared on 2026-12-26 (five at 2, two at 3).
+-- Every win paid one weapon.
 local DROP_CHANCE = { 1, 1, 1, 1, 1 }
--- Rarity odds by challenge, each row summing to 1. Challenge 2 paid rarity 2 and 3 once each, challenge 3 ten
--- of rarity 3 and five of rarity 4, challenge 4 one of rarity 4. Challenge 1 repeats 2 and challenge 5
--- repeats 4; both are unobserved.
-local DROP_RARITY = { { 0, 1 / 2, 1 / 2 }, { 0, 1 / 2, 1 / 2 }, { 0, 0, 2 / 3, 1 / 3 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 } }
+-- Rarity odds by challenge, each row summing to 1. Challenge 2 paid one of rarity 1, two of rarity 2 and four of
+-- rarity 3, challenge 3 ten of rarity 3 and seven of rarity 4, challenge 4 one of rarity 4. Challenge 1 repeats 2
+-- and challenge 5 repeats 4; both are unobserved.
+local DROP_RARITY = {
+	{ 1 / 7, 2 / 7, 4 / 7 },
+	{ 1 / 7, 2 / 7, 4 / 7 },
+	{ 0, 0, 10 / 17, 7 / 17 },
+	{ 0, 0, 0, 1 },
+	{ 0, 0, 0, 1 },
+}
 -- The drops held 0.870-0.965 of budget(characterLevel).
 local DROP_SHARE_LOW, DROP_SHARE_HIGH = 0.87, 0.96
 -- The drops, all at operative level 1-15, had 20 of 24 perks at rank 1, the others at rank 2, and each blessing at

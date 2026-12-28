@@ -568,7 +568,8 @@ function Missions.new(require, generator, now_ms, campaigns, expedition_tracks)
 		end
 	end
 	missions.context = Missions.context
-	-- FullSolo's payout of a won board entry: its credits and xp plus the circumstance's extra, as the view
+	-- FullSolo's payout of a won board entry (a lost one pays a share of it, router_api.lua LOSS_SHARE): its
+	-- credits and xp plus the circumstance's extra, as the view
 	-- totals them (view_element_mission_board_objectives_info.lua:368-374), plus the side mission's extra
 	-- only when the side objective was completed (`side_done`). Online the server receives the side result
 	-- (sideMissions[1].win, session_stat_events.lua:24-26); how it pays is unobserved. circumstance_xp and

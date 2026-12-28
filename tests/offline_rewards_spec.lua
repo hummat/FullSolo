@@ -527,7 +527,14 @@ describe("offline rewards", function()
 			not request(complete_path, { method = "POST" }) and denied_with("contract unfulfilled"),
 			"unfulfilled contract completed"
 		)
-		play("lost", { session_boss_kills = 5, session_deaths = 0 })
+		router.mission_complete(
+			{},
+			"lost",
+			5,
+			{ plasteel = 100, diamantine = 0 },
+			nil,
+			{ stats = { session_boss_kills = 5, session_deaths = 0 }, completion = 0.5 }
+		)
 		play("won", nil)
 		assert.is_true(values() == "2 0 1 4 0 2 1000", "lost mission counted, or stat tasks counted without stats")
 		play("won", {
@@ -578,9 +585,9 @@ describe("offline rewards", function()
 	end)
 
 	it("rolls a won mission's weapon like the recorded online ones", function()
-		-- 18 online drops (stores.lua DROP_RARITY): rarity by challenge, baseItemLevel 0.87-0.96 of the level's
+		-- 25 online drops (stores.lua DROP_RARITY): rarity by challenge, baseItemLevel 0.87-0.96 of the level's
 		-- budget and rank 1 perks and blessings up to operative level 15.
-		local allowed = { { 2, 3 }, { 2, 3 }, { 3, 4 }, { 4 }, { 4 } }
+		local allowed = { { 1, 2, 3 }, { 1, 2, 3 }, { 3, 4 }, { 4 }, { 4 } }
 		for challenge, rarities_allowed in ipairs(allowed) do
 			for _, level in ipairs({ 1, 15, 30 }) do
 				local seen = {}

@@ -53,6 +53,12 @@ return function(ctx)
 			for field, value in pairs(state.legal or {}) do
 				body.data[1].value[field] = value
 			end
+		elseif name == "account_migrations" then
+			-- account.lua:181-205 POSTs a pending migration, and a blocking one refused fails the sign-in. The
+			-- online session that recorded it sent it right after this answer and waited for a blocking one before
+			-- it fetched the operatives (account_service.lua:99-130). Later recordings keep the base's answer
+			-- (resync.py merge_game_data).
+			body.status.hasPending = false
 		elseif name == "characters" then
 			-- profiles_service.lua:27-75 builds each profile from inventory and vocation. Created
 			-- operatives follow the captured ones, without vocation until a talent write.

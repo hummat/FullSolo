@@ -118,6 +118,20 @@ describe("offline router", function()
 		)
 	end)
 
+	-- account.lua:181-205 answers a pending migration with a POST, and a blocking one fails the sign-in when refused.
+	it("serves a migration pending at the recording as done", function()
+		local pending = Router.copy(data)
+		pending.account_migrations.status = { hasPending = true, isBlocking = true, latestCompleted = { index = 3 } }
+		local served =
+			assert(Router.new(pending, manifest, Promise, log, caller_state, mock_store(false))):title_request(
+				"/fixture/account_migrations"
+			).value.body.status
+		assert.is_true(
+			served.hasPending == false and served.latestCompleted.index == 3,
+			"a recorded pending migration blocks the offline sign-in"
+		)
+	end)
+
 	local wallets
 	local core_selection
 	-- Per-operative routes serve only the named operative's entry and never fall back to another one.

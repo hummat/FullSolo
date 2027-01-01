@@ -404,14 +404,19 @@ def merge_operative(
 
         files = manifest["files"]
         suffix = f".{operative.lower()}.json"
-        # Store rotations are game data. Each other account-scoped operative response is copied as recorded.
+        # Each account-scoped operative response is copied as recorded. Store rotations are game data, so the
+        # base's stay; merge_game_data dropped those of an operative the base lacked, so they come with it here.
         per_operative = {
             entry: info
             for entry, info in newer["files"].items()
             if not build_only
             and entry.endswith(suffix)
-            and not is_game_data(entry)
-            and urlsplit(info.get("request_path", "")).path.lower().startswith(f"/data/{account}/characters/")
+            and (
+                entry not in files
+                if entry.startswith("storefront_")
+                else not is_game_data(entry)
+                and urlsplit(info.get("request_path", "")).path.lower().startswith(f"/data/{account}/characters/")
+            )
         }
         expected = {entry for entry in files if entry.startswith("character_") and entry.endswith(suffix)}
         missing = expected.union({f"character_narrative{suffix}"}) - per_operative.keys()

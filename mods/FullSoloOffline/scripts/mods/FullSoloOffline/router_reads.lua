@@ -304,8 +304,8 @@ return function(ctx)
 		return 1
 	end
 	-- An operative's generated stores (stores.lua): its credits or marks store (generated_currency says
-	-- when), and a created operative's armoury, the first captured operative's of its archetype re-priced
-	-- for its level. Nil and a reason without ids.
+	-- when), and the armoury of an operative without a captured one, the first captured operative's of its
+	-- archetype re-priced for its level. Nil and a reason without ids.
 	local function generated_store(id, currency)
 		if not stores then
 			return nil, "stores unavailable"
@@ -313,11 +313,11 @@ return function(ctx)
 		local generate = currency == "marks" and stores.marks_store or stores.credits_store
 		return generate(data.master_items_download, operative(id), operative_level(id))
 	end
-	local function created_armoury(id)
+	local function generated_armoury(id)
 		if not stores then
 			return nil, "stores unavailable"
 		end
-		local archetype = created(id).archetype
+		local archetype = operative(id).archetype
 		for _, character in ipairs(data.characters.characters) do
 			local source = character.archetype == archetype
 				and data["storefront_credits_store_bespoke_weapons_" .. archetype .. "." .. character.id]
@@ -354,10 +354,18 @@ return function(ctx)
 			return currency
 		end
 	end
+	-- Whether FullSolo generates an operative's store: every store of a created one, and a captured one's
+	-- personal stores (generated_currency) and an armoury the capture lacks.
+	local function generates_store(id, name)
+		return created(id)
+			or generated_currency(id, name)
+			or name == "credits_store_bespoke_weapons_" .. operative(id).archetype
+				and data["storefront_" .. name .. "." .. id] == nil
+	end
 	-- store.lua:185-206 GET /store/storefront/<name>?accountId&characterId[&personal=true]: the credits
 	-- store (store.lua:60-62) and Melk's marks store (store.lua:120-146) with personal=true, the armoury
 	-- without (store.lua:32-34). Cosmetics stores are cosmetics_storefront's. Captured operatives reach
-	-- this for generated personal stores only.
+	-- this only for the stores generates_store names.
 	local function generated_storefront(id, name, path)
 		local currency = personal_store(id, name)
 		if not currency and name ~= "credits_store_bespoke_weapons_" .. operative(id).archetype then
@@ -377,7 +385,7 @@ return function(ctx)
 		if currency then
 			body, problem = generated_store(id, currency)
 		else
-			body, problem = created_armoury(id)
+			body, problem = generated_armoury(id)
 		end
 		if not body then
 			return nil, problem
@@ -423,8 +431,9 @@ return function(ctx)
 	ctx.overlay = overlay
 	ctx.operative_level = operative_level
 	ctx.generated_store = generated_store
-	ctx.created_armoury = created_armoury
+	ctx.generated_armoury = generated_armoury
 	ctx.generated_currency = generated_currency
+	ctx.generates_store = generates_store
 	ctx.generated_storefront = generated_storefront
 	ctx.cosmetics_storefront = cosmetics_storefront
 end

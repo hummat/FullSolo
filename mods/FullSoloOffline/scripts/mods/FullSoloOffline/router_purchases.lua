@@ -23,13 +23,14 @@ return function(ctx)
 	local cosmetic_offers = ctx.cosmetic_offers
 	local cosmetics_stores = ctx.cosmetics_stores
 	local created = ctx.created
-	local created_armoury = ctx.created_armoury
 	local created_entries = ctx.created_entries
 	local data = ctx.data
 	local gear = ctx.gear
 	local gear_item = ctx.gear_item
+	local generated_armoury = ctx.generated_armoury
 	local generated_currency = ctx.generated_currency
 	local generated_store = ctx.generated_store
+	local generates_store = ctx.generates_store
 	local last_gear_page = ctx.last_gear_page
 	local offer_gear = ctx.offer_gear
 	local offers = ctx.offers
@@ -177,8 +178,8 @@ return function(ctx)
 			return nil, "not a public offer"
 		end
 		local storefront, problem
-		if created(id) then
-			storefront, problem = created_armoury(id)
+		if generates_store(id, name) then
+			storefront, problem = generated_armoury(id)
 		else
 			storefront = data["storefront_" .. name .. "." .. id]
 		end

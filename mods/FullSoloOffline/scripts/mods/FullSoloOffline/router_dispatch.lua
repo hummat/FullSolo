@@ -41,8 +41,8 @@ return function(ctx)
 	local derived_route = ctx.derived_route
 	local expedition_routes = ctx.expedition_routes
 	local gear_prefix = ctx.gear_prefix
-	local generated_currency = ctx.generated_currency
 	local generated_storefront = ctx.generated_storefront
+	local generates_store = ctx.generates_store
 	local havoc_routes = ctx.havoc_routes
 	local index_of = ctx.index_of
 	local licence_routes = ctx.licence_routes
@@ -509,7 +509,7 @@ return function(ctx)
 			return Promise.resolved({ status = 200, body = body })
 		end
 		local store_name = owner and path:match("^/store/storefront/([%w_]+)%?")
-		if owner and (created(owner) or store_name and operative(owner) and generated_currency(owner, store_name)) then
+		if owner and (created(owner) or store_name and operative(owner) and generates_store(owner, store_name)) then
 			local response, problem
 			if store_name then
 				local body

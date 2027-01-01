@@ -852,7 +852,20 @@ for _, on_ok in ipairs(queue) do on_ok(response) end
         slot["state"]["characters"][FIRST]["inventory"]["slot_attachment_2"] = False
         (self.save / "slot-a.json").write_text(json.dumps(slot), encoding="utf-8")
         source = self.operative_capture("online", id=FOREIGN)
+        store = "credits_store_bespoke_weapons_broker"
+        armoury = {"name": store, "catalog": {"id": "catalog"}, "personal": [], "public": []}
+        with source.open("a", encoding="utf-8") as file:
+            path = f"/store/storefront/{store}?accountId={ACCOUNT}&characterId={FOREIGN}"
+            file.write(http(101, path, armoury) + "\n")
+        stamp = self.start + self.captures
+        os.utime(source, (stamp, stamp))
+        # Play offline before the sync takes the recording's game data without the unknown operative's stores.
+        fullsolo.offline(self.mods)
+        self.assertEqual(read(self.data / "manifest.json")["game_data_source_capture"], source.name)
         fullsolo.sync_operative(self.mods, "Scum", source)
+        self.assertEqual(
+            read(self.data / f"storefront_{store}.{FOREIGN}.json"), armoury, "the new operative has no armoury"
+        )
         self.assertEqual(
             [entry["id"] for entry in read(self.data / "characters.json")["characters"]],
             [FIRST, CREATED_ONLINE, FOREIGN],

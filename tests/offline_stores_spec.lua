@@ -699,6 +699,45 @@ describe("offline stores", function()
 		assert.is_true(generated and #generated.personal == 25, "uncaptured store of a captured operative denied")
 	end)
 
+	-- An operative synced into the save can lack its armoury; another captured operative of its class has one.
+	it("serves and sells a captured operative the armoury of another one of its class", function()
+		local second_id = "77777777-7777-4777-8777-777777777777"
+		local second = Router.copy(data.characters.characters[1])
+		second.id = second_id
+		for _, character in ipairs(data.characters.characters) do
+			if character.id == veteran_id then
+				second.archetype = character.archetype
+			end
+		end
+		second.inventory = {}
+		local synced = Router.copy(data)
+		table.insert(synced.characters.characters, second)
+		local synced_store = mock_store(Router.copy(store.state), synced)
+		local synced_router =
+			assert(Router.new(synced, manifest, Promise, log, caller_state, synced_store, creation, stores))
+		local armoury = synced_router:title_request(store_path(bespoke, second_id, false))
+		assert.is_true(
+			armoury.state == "fulfilled" and #armoury.value.body.public == 2,
+			"armoury of a captured operative without its own denied"
+		)
+		local bought =
+			synced_router:title_request("/store/" .. account_id .. "/wallets/" .. account_id .. "/purchases", {
+				method = "POST",
+				body = {
+					storeName = bespoke,
+					characterId = second_id,
+					latestTransactionId = select(2, balance()),
+					ownedSkus = {},
+					priceId = "bespoke-shivs",
+					catalogId = "catalog-bespoke",
+				},
+			})
+		assert.is_true(
+			bought.state == "fulfilled" and bought.value.body.items[1].characterId == second_id,
+			"borrowed armoury offer not sold"
+		)
+	end)
+
 	-- Level 30: gadgets join, rarity 2 and 3 weapons carry catalogue perks and blessings that fit.
 	it("adds gadgets and fitting perks and blessings at level 30", function()
 		store.state.progression = { [created_id] = { currentXp = 29000 } }

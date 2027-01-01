@@ -178,6 +178,10 @@ def select_record(record: dict) -> tuple[str, str, object] | None:
         entry, path = "master_items_download", "/items/versions/<version>/<catalogue>.json"
     storefront = STOREFRONT.fullmatch(url.path)
     if storefront:
+        # Recorders before 1.2.2 wrote a store two requests shared a second time with "<cycle>" in its offers.
+        # The adapter refuses a dataset holding one; the intact record or the adapter's own store serves instead.
+        if "<cycle>" in json.dumps(value["body"]):
+            return None
         entry = "storefront_" + storefront.group(1)
     if HAVOC_STATUS.fullmatch(path):
         entry = "havoc_status"

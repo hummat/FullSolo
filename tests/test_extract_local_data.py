@@ -221,6 +221,19 @@ class ExtractorBoundary(unittest.TestCase):
         self.assertEqual(files[name]["request_path"], path)
         self.assertEqual(json.loads((folder / name).read_text()), {"public_filtered": []})
 
+    def test_skips_a_store_the_recorder_damaged(self):
+        path = f"/store/storefront/credits_store_dauntless?accountId={ACCOUNT}&characterId={SECOND}&personal=true"
+        intact = {"personal": [{"offerId": "offer"}]}
+        damaged = {"personal": [{"offerId": "offer", "_store_front": {"data": "<cycle>"}}]}
+        folder, files = self.extract_records(
+            http_record(1, path, intact),
+            http_record(2, path, damaged),
+            http_record(3, path.replace(SECOND, FIRST), damaged),
+        )
+        name = f"storefront_credits_store_dauntless.{SECOND}.json"
+        self.assertEqual(list(files), [name])
+        self.assertEqual(json.loads((folder / name).read_text()), intact)
+
     def test_ignores_non_get_and_failed_character_requests(self):
         _, files = self.extract_records(
             http_record(1, CHARACTERS_PATH + FIRST + "/data/narrative", {"data": []}, method="PUT"),
